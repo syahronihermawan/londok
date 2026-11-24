@@ -1,0 +1,56 @@
+# DevDock
+
+**A terminal-native AI coding workspace and orchestration tool.**
+
+DevDock is a local-first Go application for managing development projects, workspaces, local processes, and coding agents from one CLI/TUI.
+
+The goal is to make a multi-project, multi-agent development workflow easier to start, inspect, control, and eventually orchestrate—without requiring a terminal multiplexer.
+
+## Product principles
+
+- **Local-first:** projects, processes, and agent execution run on the user's machine.
+- **Terminal-native:** CLI and TUI are the primary interfaces.
+- **Process ownership:** DevDock starts and supervises processes itself.
+- **Provider-aware, not provider-locked:** Claude Code is the first agent integration; other providers may follow.
+- **Human-in-the-loop:** important actions, especially Git integration and agent permissions, remain reviewable and explicit.
+- **Incremental:** begin with reliable project and process management before multi-agent orchestration.
+
+## Status
+
+Milestones 1–4 are implemented: configuration and `doctor` diagnostics, read-only project/workspace commands, process supervision with logs, an interactive TUI, PTY-backed interactive processes you can attach to and detach from (`Ctrl-]`), interactive Claude Code agents whose state (idle, working, waiting for input) DevDock tracks separately from their processes, and tasks with validation criteria and history, stored in SQLite, that an agent can be started on, in an isolated Git worktree per task with review before you merge, and multi-agent runs that start agents on tasks as their dependencies are completed, a bounded number at a time. Agents run interactively (you answer their permission prompts) or headless (one prompt, only pre-approved tools, optional spend cap). Tasks can be created and edited in the TUI or the CLI. Processes run only while DevDock runs. See the [roadmap](docs/ROADMAP.md).
+
+Read `CLAUDE.md` and the documents in `docs/` before implementation.
+
+## Quick start
+
+Requires Go 1.26 or newer, on Linux.
+
+```bash
+make build
+./bin/devdock --config configs/config.example.yaml doctor
+./bin/devdock --config configs/config.example.yaml project inspect example-app
+./bin/devdock --config configs/config.example.yaml       # open the TUI
+./bin/devdock workspace start <project> <workspace>   # or run a workspace in the foreground; Ctrl-C to stop
+```
+
+Copy `configs/config.example.yaml` to `~/.config/devdock/config.yaml` and edit it to register your own projects.
+
+## Documentation
+
+- [Product requirements](docs/PRD.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Technical specification](docs/TECHNICAL_SPEC.md)
+- [Data model](docs/DATA_MODEL.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Development guide](docs/DEVELOPMENT_GUIDE.md)
+- [Decisions](docs/DECISIONS.md)
+
+## Important non-goal
+
+DevDock does **not** use tmux. It owns process lifecycle and interactive terminal attachment through native process management and PTY support.
+
+## License
+
+Not selected yet. Do not assume a license until the repository owner chooses one.
+
+**Devdock is not a final name btw**

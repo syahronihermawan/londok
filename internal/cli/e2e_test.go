@@ -1,0 +1,300 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/term"
+	"github.com/charmbracelet/x/vt"
+	"github.com/creack/pty"
+)
+
+// The test binary can run as the devdock CLI itself (mainEnv) so the TUI can
+// be driven end to end through a real PTY.
+const mainEnv = "DEVDOCK_CLI_MAIN"
+
+func runMain() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	code := Execute(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+// runTTYHelper echoes input lines and reports its terminal, like a tiny shell.
+func runTTYHelper() {
+	w, h, _ := term.GetSize(os.Stdin.Fd())
+	fmt.Printf("tty=%v size=%dx%d\n", term.IsTerminal(os.Stdin.Fd()), w, h)
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if code, ok := strings.CutPrefix(line, "exit "); ok {
+			n, _ := strconv.Atoi(code)
+			os.Exit(n)
+		}
+		fmt.Println("got: " + line)
+	}
+	os.Exit(0)
+}
+
+// screen is a terminal emulator fed with the TUI's output, so tests can
+// assert on what a user would see. The emulator is test-only.
+type screen struct {
+	mu  sync.Mutex
+	emu *vt.Emulator
+}
+
+func (s *screen) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.emu.Write(p)
+}
+
+func (s *screen) text() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.emu.String()
+}
+
+type tuiSession struct {
+	t      *testing.T
+	cmd    *exec.Cmd
+	pty    *os.File
+	screen *screen
+	// exited is closed when the process has exited; exitErr is then set.
+	exited  chan struct{}
+	exitErr error
+}
+
+func startTUI(t *testing.T, cfg string, cols, rows int) *tuiSession {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "--config", cfg)
+	cmd.Env = append(os.Environ(), mainEnv+"=1", "TERM=xterm-256color")
+	// Never touch the developer's own state or task database: unless the
+	// test chose locations, use temporary ones.
+	for _, v := range []string{"XDG_STATE_HOME", "XDG_DATA_HOME"} {
+		if os.Getenv(v) == "" || !strings.HasPrefix(os.Getenv(v), os.TempDir()) {
+			cmd.Env = append(cmd.Env, v+"="+t.TempDir())
+		}
+	}
+	blocking, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As in the supervisor: with a blocking descriptor, Close would not take
+	// effect while the reader below is blocked, so the terminal could never
+	// be hung up.
+	fd, err := syscall.Dup(int(blocking.Fd()))
+	blocking.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.SetNonblock(fd, true); err != nil {
+		t.Fatal(err)
+	}
+	master := os.NewFile(uintptr(fd), "/dev/ptmx")
+	s := &tuiSession{t: t, cmd: cmd, pty: master, screen: &screen{emu: vt.NewEmulator(cols, rows)}, exited: make(chan struct{})}
+	go func() {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := master.Read(buf)
+			s.screen.Write(buf[:n])
+			if err != nil {
+				return
+			}
+		}
+	}()
+	// Answer the TUI's terminal queries as a real terminal would.
+	go func() {
+		buf := make([]byte, 1024)
+		for {
+			n, err := s.screen.emu.Read(buf)
+			if n > 0 {
+				master.Write(buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		s.exitErr = cmd.Wait()
+		close(s.exited)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-s.exited:
+		default:
+			cmd.Process.Kill()
+			<-s.exited
+		}
+		// The emulator is not closed: vt.Emulator.Close races with a
+		// concurrent Read, and the reply goroutine ends with the test binary.
+		master.Close()
+	})
+	return s
+}
+
+func (s *tuiSession) send(keys string) {
+	s.t.Helper()
+	if _, err := s.pty.WriteString(keys); err != nil {
+		s.t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+}
+
+// waitFor waits until the screen shows every text.
+func (s *tuiSession) waitFor(texts ...string) string {
+	s.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		screen := s.screen.text()
+		missing := ""
+		for _, text := range texts {
+			if !strings.Contains(screen, text) {
+				missing = text
+				break
+			}
+		}
+		if missing == "" {
+			return screen
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("screen never showed %q:\n%s", missing, screen)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+var pidPattern = regexp.MustCompile(`web\s+running\s+pid (\d+)`)
+
+func TestTUIEndToEnd(t *testing.T) {
+	if _, err := exec.LookPath("stty"); err != nil {
+		t.Skip("needs a Unix PTY environment")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.yaml")
+	src := fmt.Sprintf(`version: 1
+projects:
+  - name: app
+    path: %[1]s
+    workspaces:
+      - name: dev
+        processes:
+          - name: web
+            mode: managed
+            executable: %[2]s
+            env: {%[3]s: serve}
+          - name: shell
+            mode: interactive
+            executable: %[2]s
+            env: {%[3]s: tty}
+            auto_start: false
+`, dir, exe, helperEnv)
+	if err := os.WriteFile(cfg, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+
+	s := startTUI(t, cfg, 100, 30)
+	s.waitFor("Workspaces", "app", "dev", "web", "shell", "not started")
+
+	// Start the workspace: only web has auto_start.
+	s.send("s")
+	screen := s.waitFor("started app/dev (1 processes)", "ready")
+	m := pidPattern.FindStringSubmatch(screen)
+	if m == nil {
+		t.Fatalf("no pid for web on screen:\n%s", screen)
+	}
+	webPID, _ := strconv.Atoi(m[1])
+
+	// Start the interactive process, then attach to it.
+	s.send("\t")
+	s.send("\x1b[B")
+	s.send("\r")
+	s.waitFor("started shell")
+	s.send("\r")
+	s.waitFor("[devdock] attached; press Ctrl-] to detach", "tty=true size=100x30")
+	s.send("hello\r")
+	s.waitFor("got: hello")
+
+	// Detach: back to the TUI, the process keeps running.
+	s.send("\x1d")
+	s.waitFor("detached from shell; it is still running", "Workspaces")
+	screen = s.waitFor("shell")
+	if !strings.Contains(screen, "attached") && !strings.Contains(screen, "interactive") {
+		t.Errorf("process list missing:\n%s", screen)
+	}
+
+	// Reattach: recent output is replayed.
+	s.send("\r")
+	s.waitFor("[devdock] attached", "got: hello")
+	s.send("exit 0\r")
+	s.waitFor("shell exited", "Workspaces")
+
+	// Quit with web still running: confirm, then everything stops.
+	s.send("q")
+	s.waitFor("Quit DevDock?", "web", "[y] Stop all and quit")
+	s.send("y")
+	select {
+	case <-s.exited:
+		if s.exitErr != nil {
+			t.Fatalf("devdock exited with %v\n%s", s.exitErr, s.screen.text())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+	}
+	s.screen.mu.Lock()
+	alt, hidden := s.screen.emu.IsAltScreen(), s.screen.emu.CursorHidden()
+	s.screen.mu.Unlock()
+	if alt || hidden {
+		t.Errorf("terminal not restored: alt screen %v, cursor hidden %v", alt, hidden)
+	}
+	if !errors.Is(syscall.Kill(webPID, 0), syscall.ESRCH) {
+		t.Errorf("web (pid %d) still running after quit", webPID)
+	}
+}
+
+func TestTUIStopsProcessesOnHangup(t *testing.T) {
+	cfg := writeWorkspaceConfig(t, helperProc{name: "web", mode: "serve"})
+	s := startTUI(t, cfg, 100, 30)
+	s.waitFor("Workspaces")
+	s.send("s")
+	screen := s.waitFor("started app/dev")
+	m := pidPattern.FindStringSubmatch(screen)
+	if m == nil {
+		t.Fatalf("no pid on screen:\n%s", screen)
+	}
+	webPID, _ := strconv.Atoi(m[1])
+
+	// Closing the terminal hangs up devdock, which must stop its processes.
+	s.pty.Close()
+	select {
+	case <-s.exited:
+	case <-time.After(20 * time.Second):
+		t.Fatal("devdock did not exit after hangup")
+	}
+	if !errors.Is(syscall.Kill(webPID, 0), syscall.ESRCH) {
+		t.Errorf("web (pid %d) still running after hangup", webPID)
+	}
+}

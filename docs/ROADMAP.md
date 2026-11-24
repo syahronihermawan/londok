@@ -1,0 +1,172 @@
+# Roadmap
+
+## Roadmap principles
+
+- Build reliable local execution before agent orchestration.
+- Complete and validate one milestone before starting the next.
+- Keep the MVP useful without requiring an AI provider account.
+- Do not use tmux or another terminal multiplexer.
+- Avoid premature database and plugin-system work.
+- Every milestone needs tests and explicit acceptance criteria.
+
+## MVP boundary
+
+The first useful MVP consists of **M1 through M3**: foundation, process/workspace management, and an interactive TUI with PTY-backed terminal support.
+
+Agent lifecycle integration and multi-agent orchestration are later milestones. A generic process definition may launch any executable, but that alone does not count as structured agent integration.
+
+## M1 — Foundation
+
+**Status:** implemented (2026-11-23).
+
+Scope:
+- initialize Go module after choosing repository module path;
+- establish package boundaries;
+- add CLI skeleton and version command;
+- implement config loading, defaults, and validation;
+- define core project, workspace, process-definition types;
+- add `doctor` diagnostics;
+- establish formatting, tests, and Makefile tasks.
+
+Acceptance:
+- application builds;
+- config can be loaded and validated;
+- invalid config produces actionable errors;
+- CLI help/version/doctor work;
+- domain and config tests pass.
+
+## M2 — Process and Workspace Management
+
+**Status:** implemented (2026-11-23). Decisions in ADR-008.
+
+Scope:
+- process runner abstraction and OS adapter;
+- start and stop managed processes;
+- capture stdout/stderr;
+- process state and exit information;
+- workspace start/stop use cases;
+- explicit partial-startup rollback policy;
+- bounded logs and cleanup behavior.
+
+Constraints from ADR-005:
+- the supervisor is an independent component driven by commands and IDs that publishes events; it does not expose `*os.Process`, `*exec.Cmd`, or PTY file descriptors;
+- processes live only as long as the owning DevDock process; CLI commands that need a persistent supervisor are deferred until a daemon exists.
+
+
+Acceptance:
+- multiple processes can be started for a workspace;
+- process output and exit status are observable;
+- cancellation and termination work;
+- failure during startup has predictable behavior;
+- no process goroutine or pipe leaks in tested paths;
+- integration tests use short-lived helper commands.
+
+## M3 — Interactive TUI and PTY
+
+**Status:** implemented (2026-11-23). Decisions in ADR-009. With M3, the MVP boundary (M1–M3) is reached; detach/reattach is guaranteed only while DevDock runs (ADR-005).
+
+Scope:
+- select and inspect projects/workspaces;
+- display process state;
+- start/stop workspaces;
+- launch interactive PTY-backed commands;
+- attach/detach from an interactive session;
+- propagate terminal resize and restore terminal state;
+- keep TUI responsive during process activity.
+
+Acceptance:
+- user can navigate projects and workspaces;
+- user can start/stop processes from TUI;
+- user can attach to and detach from an interactive process;
+- detach does not unintentionally stop the process;
+- PTY resources are cleaned up correctly;
+- no tmux or multiplexer is required.
+
+Important design gate:
+Before promising that interactive processes survive DevDock exiting or crashing, design and test a reliable process supervisor/reattachment strategy. The MVP may initially guarantee detach/reattach only while the DevDock supervisor remains running.
+
+## M4 — Agent Integration (Claude Code first)
+
+**Status:** implemented (2026-11-24): interactive sessions (ADR-010) and headless runs (ADR-014).
+
+Scope:
+- verify current Claude Code CLI capabilities;
+- implement Claude provider adapter;
+- support interactive and headless modes where reliable;
+- capture structured events where available;
+- map provider events into normalized agent states;
+- associate agent sessions with projects/workspaces/processes.
+
+Acceptance:
+- Claude provider can be started and stopped through the application layer;
+- provider-specific code is isolated;
+- process and agent states remain separate;
+- unsupported or uncertain status is reported as unknown;
+- permission defaults are conservative.
+
+## M5 — Task Management and Persistence
+
+**Status:** implemented (2026-11-24). Decisions in ADR-011.
+
+Scope:
+- task creation and lifecycle;
+- agent assignment references;
+- SQLite evaluation and introduction if justified;
+- event/history records;
+- task validation criteria.
+
+Acceptance:
+- tasks can be created, listed, updated, and cancelled;
+- task state is independent of process and agent state;
+- history survives restart if persistence is introduced.
+
+## M6 — Git Worktrees
+
+**Status:** implemented (2026-11-24). Decisions in ADR-012.
+
+Scope:
+- create isolated worktrees and branches;
+- associate worktrees with tasks/agents;
+- inspect dirty state;
+- support safe cleanup;
+- provide review-oriented workflow.
+
+Acceptance:
+- worktree creation is repeatable and conflict-aware;
+- dirty worktrees are protected from accidental deletion;
+- no automatic merge occurs;
+- tests use temporary Git repositories.
+
+## M7 — Multi-Agent Orchestration
+
+**Status:** implemented (2026-11-24). Decisions in ADR-013; headless agents (ADR-014) can be orchestrated too.
+
+Scope:
+- task dependency graph;
+- bounded parallel execution;
+- agent assignment and handoff;
+- approval requests;
+- validation and result aggregation;
+- resource/concurrency limits.
+
+Acceptance:
+- dependencies are respected;
+- concurrency is bounded;
+- agent failures and blocked tasks are visible;
+- destructive or high-impact actions require human approval;
+- task completion is based on explicit criteria and review, not process exit alone.
+
+## Open items
+
+- `project add/update/remove` are MVP requirements in the PRD but have no milestone yet. Decide whether the CLI edits the YAML file (preserving comments via `yaml.Node`) or configuration stays hand-edited.
+- A background supervisor daemon (ADR-005, Option B) is unscheduled.
+
+## Out of scope until separately approved
+
+- web dashboard;
+- remote/cloud execution;
+- team collaboration;
+- custom terminal emulator;
+- automatic merge;
+- unrestricted autonomous execution;
+- generalized third-party plugin marketplace.

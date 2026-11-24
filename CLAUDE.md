@@ -1,0 +1,68 @@
+# DevDock — Claude Code Project Instructions
+
+You are working on **DevDock**, a local-first, terminal-native AI coding workspace and orchestration application written in Go.
+
+## Start here
+
+Before proposing or changing implementation, read:
+
+1. `docs/PRD.md`
+2. `docs/ARCHITECTURE.md`
+3. `docs/TECHNICAL_SPEC.md`
+4. `docs/DATA_MODEL.md`
+5. `docs/ROADMAP.md`
+6. `docs/DEVELOPMENT_GUIDE.md`
+7. `docs/DECISIONS.md`
+
+Treat these documents as the current product and architecture baseline. If they conflict, do not silently choose one: explain the conflict and propose a resolution.
+
+## Product direction
+
+DevDock manages projects, workspaces, local processes, coding agents, and eventually multi-agent tasks through a CLI and interactive TUI.
+
+**DevDock does not use tmux.** Do not add tmux as a dependency, execution backend, optional integration, or assumed prerequisite. Process execution and lifecycle are owned by DevDock.
+
+The product is local-first. The initial agent provider is Claude Code, but provider-specific behavior must not leak into the domain layer.
+
+## Engineering principles
+
+- Use idiomatic, readable Go; prefer simple designs over speculative abstractions.
+- Keep the architecture a modular monolith. Do not introduce microservices.
+- Keep domain logic independent of CLI, TUI, PTY, process, agent-provider, Git, and storage implementations.
+- Use interfaces at meaningful boundaries, not for every struct.
+- Pass `context.Context` through operations that can block or be cancelled.
+- Handle process termination, cancellation, output collection, and cleanup explicitly.
+- Never build shell commands by concatenating untrusted input. Prefer `exec.CommandContext` with argument arrays. Use a shell only when shell semantics are explicitly required.
+- Validate configured project paths and working directories. Do not silently run commands from an unexpected directory.
+- Do not assume a running process means an agent is working, or that an exited process means its task succeeded. Track process, agent, and task state separately.
+- Do not automatically merge Git branches or approve potentially destructive agent actions.
+- Do not enable unsafe agent permissions by default.
+- Avoid adding dependencies without explaining their purpose and maintenance trade-offs.
+- Do not add a web dashboard, cloud execution, custom terminal emulator, or unrelated features to the MVP.
+
+## Workflow expectations
+
+- Work milestone by milestone according to `docs/ROADMAP.md`.
+- Before implementation, inspect the existing repository and report its current state.
+- For a new milestone, first present a concise plan, affected packages, risks, and tests. Wait for approval when the user has asked for review-first or has not authorized implementation.
+- Keep changes scoped to the approved milestone. Do not silently expand scope.
+- Add or update tests with behavior changes.
+- Run `gofmt`, `go test ./...`, and `go vet ./...` when applicable. Report commands that could not be run and why.
+- Do not claim tests passed unless they were actually run.
+- Update documentation when an approved implementation changes an architectural decision.
+
+## Repository state
+
+- Module path: `github.com/helloEmsah/devdock`; `go.mod` declares `go 1.26.0` (see ADR-004).
+- Milestones 1–7 are implemented, including headless Claude Code agents (ADR-014) and the TUI task form (ADR-015). Check `docs/ROADMAP.md` for milestone status rather than assuming later milestones exist.
+- Do not commit, push, or create remotes unless the user asks.
+
+## Definition of done
+
+A change is complete when it:
+1. Implements only the approved scope.
+2. Handles errors and cleanup intentionally.
+3. Has relevant tests.
+4. Is formatted and passes applicable checks.
+5. Updates relevant documentation.
+6. Summarizes files changed, behavior added, tests run, and known limitations.

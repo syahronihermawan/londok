@@ -1,0 +1,293 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/helloEmsah/devdock/internal/agent"
+	"github.com/helloEmsah/devdock/internal/app"
+	"github.com/helloEmsah/devdock/internal/config"
+	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/helloEmsah/devdock/internal/git"
+	"github.com/helloEmsah/devdock/internal/storage/sqlite"
+	"github.com/helloEmsah/devdock/internal/supervisor"
+	"github.com/helloEmsah/devdock/internal/tui"
+)
+
+// shutdownTimeout bounds the final cleanup. It exceeds the supervisor's stop
+// grace period plus its kill wait.
+const shutdownTimeout = 30 * time.Second
+
+func (a *program) newWorkspaceStartCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "start <project> <workspace>",
+		Short: "Start a workspace and supervise it in the foreground",
+		Long: `Start every auto_start process of a workspace and stream their output.
+Interactive processes are skipped: attach to them from the TUI instead.
+
+Processes run only while this command runs; they are not left running when it
+exits. Press Ctrl-C to stop them (SIGTERM, then SIGKILL after 10 seconds), or
+press Ctrl-C twice to kill them immediately.
+
+If any process fails to start or exits with an error within the first second,
+the processes already started are stopped again.
+
+Output is also written to log files under $XDG_STATE_HOME/devdock/logs
+(default ~/.local/state/devdock/logs).`,
+		Args: usageArgs(cobra.ExactArgs(2)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.runWorkspace(cmd, args[0], args[1])
+		},
+	}
+}
+
+// newService wires a supervisor that logs under the state directory, and
+// agent providers whose hooks call back into this executable.
+func (a *program) newService(cfg *config.Config, sessions app.AgentSessionStore) (*app.WorkspaceService, error) {
+	stateDir, err := config.StateDir(a.getenv, a.homeDir)
+	if err != nil {
+		return nil, err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("locate devdock executable for agent hooks: %w", err)
+	}
+	sup := supervisor.New(supervisor.Options{LogDir: filepath.Join(stateDir, "logs")})
+	return app.NewWorkspaceService(cfg.Projects, sup, app.Options{
+		Providers:   agent.Providers(),
+		AgentDir:    filepath.Join(stateDir, "agents"),
+		HookCommand: []string{exe, "internal", "agent-hook"},
+		Sessions:    sessions,
+	}), nil
+}
+
+// runTUI opens the TUI. Processes started from it are stopped when it exits,
+// however it exits.
+func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
+	cfg, err := a.loadConfig()
+	if err != nil {
+		return fmt.Errorf("%w\nRun 'devdock doctor' to check your setup", err)
+	}
+	// The TUI still works without the task database; the Tasks view then
+	// explains the problem.
+	var tasks tui.Tasks
+	var sessions app.AgentSessionStore
+	dataDir, storeErr := config.DataDir(a.getenv, a.homeDir)
+	var store *sqlite.Store
+	if storeErr == nil {
+		store, storeErr = sqlite.Open(ctx, filepath.Join(dataDir, DatabaseFile))
+	}
+	if storeErr == nil {
+		defer store.Close()
+		sessions = store
+	}
+	svc, err := a.newService(cfg, sessions)
+	if err != nil {
+		return err
+	}
+	var orch tui.Orchestrator
+	if storeErr == nil {
+		ts := app.NewTaskService(store, cfg.Projects, svc, app.TaskOptions{Git: git.Git{}})
+		tasks = ts
+		orch = app.NewOrchestrator(ts, svc, cfg.Orchestration.MaxAgents)
+	}
+	runErr := tui.Run(ctx, svc, tasks, orch, storeErr, cfg.Projects, in, out)
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	return errors.Join(runErr, svc.Shutdown(sctx))
+}
+
+func (a *program) runWorkspace(cmd *cobra.Command, project, workspace string) error {
+	ctx := cmd.Context()
+	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+
+	cfg, err := a.loadConfig()
+	if err != nil {
+		return err
+	}
+	svc, err := a.newService(cfg, nil)
+	if err != nil {
+		return err
+	}
+
+	// Subscribe before starting so no output is missed. The printer is the
+	// only writer to out until it finishes; this goroutine writes to errOut.
+	sub := svc.Subscribe(4096)
+	changed := make(chan struct{}, 1)
+	printed := make(chan struct{})
+	go func() {
+		defer close(printed)
+		printEvents(out, sub.Events(), prefixWidth(cfg, project, workspace), changed)
+	}()
+	shutdown := func() error {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+		defer cancel()
+		err := svc.Shutdown(sctx)
+		<-printed
+		return err
+	}
+
+	res, err := svc.StartWorkspace(ctx, project, workspace, app.StartOptions{SkipInteractive: true})
+	for _, name := range res.SkippedInteractive {
+		fmt.Fprintf(errOut, "devdock: skipped %s: interactive processes and agents need the TUI (run devdock without arguments)\n", name)
+	}
+	if err != nil {
+		if serr := shutdown(); serr != nil {
+			fmt.Fprintf(errOut, "devdock: cleanup: %v\n", serr)
+		}
+		return err
+	}
+	if len(res.Started) == 0 {
+		fmt.Fprintf(errOut, "devdock: nothing to start in %s/%s (no process has auto_start enabled)\n", project, workspace)
+		return shutdown()
+	}
+	fmt.Fprintf(errOut, "devdock: %s/%s started; press Ctrl-C to stop\n", project, workspace)
+
+	if waitForExitOrInterrupt(ctx, svc, res.Started, changed) {
+		stopWorkspace(ctx, errOut, svc, project, workspace)
+	}
+	if err := shutdown(); err != nil {
+		fmt.Fprintf(errOut, "devdock: cleanup: %v\n", err)
+		return errReported
+	}
+
+	failed := false
+	for _, id := range res.Started {
+		if st, err := svc.Status(id); err == nil && st.State != domain.StateExited {
+			failed = true
+		}
+	}
+	if failed {
+		fmt.Fprintln(errOut, "devdock: one or more processes failed")
+		return errReported
+	}
+	return nil
+}
+
+// waitForExitOrInterrupt waits until every started run has finished or ctx is
+// cancelled, reporting whether it was cancelled.
+func waitForExitOrInterrupt(ctx context.Context, svc *app.WorkspaceService, ids []domain.ProcessID, changed <-chan struct{}) bool {
+	for {
+		running := false
+		for _, id := range ids {
+			if st, err := svc.Status(id); err == nil && !st.State.Terminal() {
+				running = true
+				break
+			}
+		}
+		if !running {
+			return false
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return true
+		}
+	}
+}
+
+// stopWorkspace stops the workspace gracefully, escalating to an immediate
+// kill if another interrupt arrives. The first interrupt was consumed by the
+// context, so listening starts now.
+func stopWorkspace(ctx context.Context, errOut io.Writer, svc *app.WorkspaceService, project, workspace string) {
+	fmt.Fprintln(errOut, "\ndevdock: stopping; press Ctrl-C again to kill immediately")
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+
+	stopCtx := context.WithoutCancel(ctx)
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.StopWorkspace(stopCtx, project, workspace, app.StopOptions{})
+		done <- err
+	}()
+	var err error
+	select {
+	case err = <-done:
+	case <-sigs:
+		fmt.Fprintln(errOut, "devdock: killing")
+		if _, kerr := svc.StopWorkspace(stopCtx, project, workspace, app.StopOptions{Force: true}); kerr != nil {
+			fmt.Fprintf(errOut, "devdock: %v\n", kerr)
+		}
+		err = <-done
+	}
+	if err != nil {
+		fmt.Fprintf(errOut, "devdock: %v\n", err)
+	}
+}
+
+const devdockPrefix = "devdock"
+
+// printEvents writes process output and state changes as prefixed lines
+// until events is closed, signalling changed after each state change.
+func printEvents(w io.Writer, events <-chan domain.ProcessEvent, width int, changed chan<- struct{}) {
+	names := map[domain.ProcessID]string{}
+	notify := func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	}
+	for ev := range events {
+		switch ev.Type {
+		case domain.EventState:
+			names[ev.ID] = ev.Status.Process
+			if msg := describeState(ev.Status); msg != "" {
+				fmt.Fprintf(w, "%-*s | %s: %s\n", width, devdockPrefix, ev.Status.Process, msg)
+			}
+			notify()
+		case domain.EventOutput:
+			name, ok := names[ev.ID]
+			if !ok {
+				name = string(ev.ID)
+			}
+			fmt.Fprintf(w, "%-*s | %s\n", width, name, ev.Line.Text)
+		case domain.EventLagged:
+			fmt.Fprintf(w, "%-*s | %d events dropped; full output is in the log files\n", width, devdockPrefix, ev.Dropped)
+			notify()
+		}
+	}
+}
+
+func describeState(st domain.ProcessStatus) string {
+	switch st.State {
+	case domain.StateRunning:
+		msg := fmt.Sprintf("running (pid %d)", st.PID)
+		if st.LogPath != "" {
+			msg += ", log " + st.LogPath
+		}
+		if st.LogErr != "" {
+			msg += ", log file unavailable: " + st.LogErr
+		}
+		return msg
+	case domain.StateStopping:
+		return "stopping"
+	case domain.StateExited, domain.StateFailed:
+		return fmt.Sprintf("%s (%s)", st.State, app.DescribeExit(st))
+	case domain.StateUnknown:
+		return "state unknown: " + st.Err
+	default:
+		return ""
+	}
+}
+
+func prefixWidth(cfg *config.Config, project, workspace string) int {
+	width := len(devdockPrefix)
+	if p, ok := cfg.Project(project); ok {
+		if ws, ok := p.Workspace(workspace); ok {
+			for _, def := range ws.Processes {
+				width = max(width, len(def.Name))
+			}
+		}
+	}
+	return width
+}
