@@ -322,7 +322,7 @@ func (s *TaskService) runDir(ctx context.Context, t domain.Task, configured stri
 }
 
 func (s *TaskService) project(name string) (domain.Project, error) {
-	for _, p := range s.projects {
+	for _, p := range s.projects.all() {
 		if p.Name == name {
 			return p, nil
 		}

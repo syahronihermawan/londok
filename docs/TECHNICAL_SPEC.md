@@ -41,6 +41,9 @@ devdock version
 devdock doctor
 devdock project list
 devdock project inspect <project>
+devdock project add <name> <path> [--workspace <name>]
+devdock project update <project> [--name <name>] [--path <path>]
+devdock project remove <project>                 # never touches the project's files
 devdock workspace list [project]
 devdock workspace start <project> <workspace>   # foreground; Ctrl-C stops, twice kills; skips interactive processes
 devdock task add <project> "<title>" [--workspace W] [--description D | --description-file F] [--criterion TEXT]... [--verify PROCESS=TEXT]...
@@ -61,14 +64,13 @@ devdock task depend|undepend <task> --on <task>[,<task>...]
 devdock task graph
 ```
 
-In the TUI, `t` switches to the Tasks view, where `n` and `e` open the task form (ADR-015); `w` there starts the assigned agent on the selected task after showing its prompt, `g` creates its worktree, and `x` removes a clean worktree. `o` opens the Run view: `R` starts or pauses a multi-agent run (after confirmation), `i` attaches to the agent waiting longest in the inbox.
+In the TUI, `?` shows every key of the current view and `m` the last message in full. In the Workspaces view, `n` adds a project and `D` removes one (ADR-017), and `pgup`/`pgdn`/`home`/`end` scroll the output. `t` switches to the Tasks view, where `n` and `e` open the task form (ADR-015); `w` there starts the assigned agent on the selected task after showing its prompt, `g` creates its worktree, and `x` removes a clean worktree. `o` opens the Run view: `R` starts or pauses a multi-agent run (after confirmation), `i` attaches to the agent waiting longest in the inbox.
 
 Global flag: `--config <path>`. Exit codes: `0` success, `1` failure, `2` usage error.
 
 Proposed for later milestones (names may be refined):
 
 ```text
-devdock project add <name> <path>            # milestone not yet assigned; see ROADMAP open items
 devdock workspace stop <project> <workspace>   # requires a persistent supervisor (ADR-005)
 devdock process list [project [workspace]]   # requires a persistent supervisor (ADR-005)
 devdock process logs <process-id>            # requires a persistent supervisor (ADR-005)

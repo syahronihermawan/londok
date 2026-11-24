@@ -40,24 +40,41 @@ type Service interface {
 	Shutdown(ctx context.Context) error
 }
 
+// Options are what the TUI works with besides the workspace service.
+type Options struct {
+	Projects []domain.Project
+	// Tasks may be nil, for example when the task database cannot be
+	// opened; TasksErr then explains why in the Tasks view.
+	Tasks        Tasks
+	TasksErr     error
+	Orchestrator Orchestrator
+	// ProjectManager adds and removes projects; nil disables that.
+	ProjectManager ProjectManager
+	// ConfigPath is the configuration file, named in hints.
+	ConfigPath string
+	// WorkDir is where DevDock was opened, suggested for a new project.
+	WorkDir string
+	// Shell is the starter workspace's shell for new projects.
+	Shell string
+}
+
 // Run shows the TUI until the user quits or ctx is cancelled. When the user
 // quits with processes running, they are stopped first. The caller should
 // still shut the service down afterwards for the other exit paths.
-//
-// tasks may be nil, for example when the task database cannot be opened;
-// tasksErr then explains why in the Tasks view.
-func Run(ctx context.Context, svc Service, tasks Tasks, orch Orchestrator, tasksErr error, projects []domain.Project, in *os.File, out *os.File) error {
+func Run(ctx context.Context, svc Service, opts Options, in *os.File, out *os.File) error {
 	sub := svc.Subscribe(4096)
 	defer sub.Close()
-	m := newModel(ctx, svc, projects, sub)
-	m.tasks = tasks
-	m.orch = orch
-	if e, ok := tasks.(TaskEditor); ok {
+	m := newModel(ctx, svc, opts.Projects, sub)
+	m.tasks = opts.Tasks
+	m.orch = opts.Orchestrator
+	if e, ok := opts.Tasks.(TaskEditor); ok {
 		m.editor = e
 	}
-	if tasksErr != nil {
-		m.taskErr = tasksErr.Error()
+	if opts.TasksErr != nil {
+		m.taskErr = opts.TasksErr.Error()
 	}
+	m.projectMgr = opts.ProjectManager
+	m.configPath, m.workDir, m.shell = opts.ConfigPath, opts.WorkDir, opts.Shell
 	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out))
 	_, err := p.Run()
 	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
@@ -150,12 +167,24 @@ type model struct {
 	now    func() time.Time
 	logID  domain.ProcessID
 	logs   []string
+	// logScroll is how many lines the output is scrolled up from the
+	// newest; 0 follows new output.
+	logScroll int
 
 	width, height int
 	message       string
 	messageIsErr  bool
 	quit          int
-	showHelp      bool
+	popup         *popup
+	// unhandledKey is the last key no view used; tests check that every
+	// key in the help is handled.
+	unhandledKey string
+
+	projectMgr ProjectManager
+	projForm   *projectForm
+	configPath string
+	workDir    string
+	shell      string
 
 	view       int
 	tasks      Tasks
@@ -185,11 +214,7 @@ func newModel(ctx context.Context, svc Service, projects []domain.Project, sub a
 		procByID: map[domain.ProcessID]domain.ProcessStatus{},
 		agents:   map[string]domain.AgentStatus{}, now: time.Now,
 		reviews: map[domain.TaskID]*app.WorktreeReview{}, reviewErr: map[domain.TaskID]string{}}
-	for _, p := range projects {
-		for _, w := range p.Workspaces {
-			m.rows = append(m.rows, wsRow{project: p, workspace: w})
-		}
-	}
+	m.rows = buildRows(projects)
 	m.refreshStatuses()
 	m.refreshAgents()
 	m.loadLogs()
@@ -289,7 +314,7 @@ func (m *model) entryStatus(row wsRow, e entry) (domain.ProcessStatus, bool) {
 }
 
 func (m *model) loadLogs() {
-	m.logs = nil
+	m.logs, m.logScroll = nil, 0
 	_, _, st, ok := m.selectedProcess()
 	if !ok {
 		m.logID = ""
@@ -353,6 +378,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cmd, ok := m.handleRunMsg(msg); ok {
 		return m, cmd
 	}
+	if m.projForm != nil {
+		switch msg := msg.(type) {
+		case projectsChangedMsg:
+			m.projForm.saving = false
+			if msg.err != nil {
+				m.projForm.err = msg.err.Error()
+				return m, nil
+			}
+			m.projForm = nil
+		case tea.KeyPressMsg, tea.PasteMsg:
+			return m, m.updateProjectForm(msg)
+		}
+	}
 	if m.form != nil {
 		switch msg := msg.(type) {
 		case formSavedMsg:
@@ -380,6 +418,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case eventMsg:
 		m.handleEvent(domain.ProcessEvent(msg))
+		if m.quit == quitConfirm && len(m.running()) == 0 {
+			// The last process ended while the user was asked whether to
+			// stop it: nothing is left to stop.
+			return m, tea.Quit
+		}
 		return m, m.waitEvent()
 
 	case eventsClosed:
@@ -436,6 +479,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if first {
 			return m, m.loadReview()
 		}
+
+	case projectsChangedMsg:
+		if msg.err != nil {
+			m.setMessage(msg.err.Error(), true)
+			return m, nil
+		}
+		m.setProjects(m.projectMgr.Projects(), msg.selectProject)
+		m.setMessage(msg.text, false)
+		return m, m.loadTasks()
 
 	case editFormMsg:
 		if msg.err != nil {
@@ -508,6 +560,9 @@ func (m *model) handleEvent(ev domain.ProcessEvent) {
 		}
 	case domain.EventOutput:
 		if ev.ID == m.logID {
+			if m.logScroll > 0 {
+				m.logScroll++ // keep the scrolled view where it is
+			}
 			m.logs = append(m.logs, cleanLine(ev.Line.Text))
 			if len(m.logs) > logLines {
 				m.logs = slices.Delete(m.logs, 0, len(m.logs)-logLines)
@@ -521,6 +576,10 @@ func (m *model) handleEvent(ev domain.ProcessEvent) {
 
 func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
+	m.unhandledKey = ""
+	if m.popup != nil && m.quit == quitNone {
+		return m, m.handlePopupKey(key)
+	}
 	if m.confirm != nil {
 		c := m.confirm
 		switch key {
@@ -550,11 +609,18 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	if key == "q" || key == "ctrl+c" {
+	switch key {
+	case "q", "ctrl+c":
 		if len(m.running()) == 0 {
 			return m, tea.Quit
 		}
 		m.quit = quitConfirm
+		return m, nil
+	case "?":
+		m.openHelp()
+		return m, nil
+	case "m":
+		m.openMessage()
 		return m, nil
 	}
 	if m.view == viewTasks {
@@ -574,8 +640,22 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "o":
 		m.view = viewRun
 		return m, m.loadPlan()
-	case "?":
-		m.showHelp = !m.showHelp
+	case "n":
+		if m.projectMgr == nil {
+			m.setMessage("adding projects is not available", true)
+			return m, nil
+		}
+		m.projForm = newProjectForm(m.workDir, m.width)
+	case "D":
+		m.confirmRemoveProject()
+	case "pgup":
+		m.scrollLogs(m.logHeight() - 1)
+	case "pgdown":
+		m.scrollLogs(-(m.logHeight() - 1))
+	case "home":
+		m.scrollLogs(len(m.logs))
+	case "end", "G":
+		m.logScroll = 0
 	case "tab", "left", "right", "h", "l":
 		m.focus = 1 - m.focus
 	case "up", "k":
@@ -596,8 +676,15 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.attach()
 	case "d":
 		return m, m.stopProcess()
+	default:
+		m.unhandledKey = key
 	}
 	return m, nil
+}
+
+// scrollLogs scrolls the output up by n lines (down if negative).
+func (m *model) scrollLogs(n int) {
+	m.logScroll = clamp(m.logScroll+n, 0, max(len(m.logs)-m.logHeight(), 0))
 }
 
 func (m *model) move(delta int) {
@@ -610,13 +697,29 @@ func (m *model) move(delta int) {
 	m.loadLogs()
 }
 
+// hasWorkspace reports whether a row is a workspace, and says so if not.
+func (m *model) hasWorkspace(row wsRow) bool {
+	if row.workspace.Name == "" {
+		m.setMessage("project "+row.project.Name+" has no workspaces yet; add one in "+m.configName(), true)
+		return false
+	}
+	return true
+}
+
+func (m *model) configName() string {
+	if m.configPath == "" {
+		return "the config file"
+	}
+	return m.configPath
+}
+
 func clamp(v, lo, hi int) int {
 	return max(lo, min(v, hi))
 }
 
 func (m *model) startWorkspace() tea.Cmd {
 	row, ok := m.selectedRow()
-	if !ok {
+	if !ok || !m.hasWorkspace(row) {
 		return nil
 	}
 	name := row.project.Name + "/" + row.workspace.Name
@@ -636,7 +739,7 @@ func (m *model) startWorkspace() tea.Cmd {
 
 func (m *model) stopWorkspace() tea.Cmd {
 	row, ok := m.selectedRow()
-	if !ok {
+	if !ok || !m.hasWorkspace(row) {
 		return nil
 	}
 	name := row.project.Name + "/" + row.workspace.Name

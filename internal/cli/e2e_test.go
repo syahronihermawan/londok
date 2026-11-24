@@ -80,11 +80,18 @@ type tuiSession struct {
 
 func startTUI(t *testing.T, cfg string, cols, rows int) *tuiSession {
 	t.Helper()
+	return startTUIIn(t, cfg, "", cols, rows)
+}
+
+// startTUIIn starts the TUI in directory dir ("" for the current one).
+func startTUIIn(t *testing.T, cfg, dir string, cols, rows int) *tuiSession {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(exe, "--config", cfg)
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), mainEnv+"=1", "TERM=xterm-256color")
 	// Never touch the developer's own state or task database: unless the
 	// test chose locations, use temporary ones.

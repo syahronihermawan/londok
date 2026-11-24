@@ -220,6 +220,8 @@ func (m *model) handleRunKey(key string) (tea.Model, tea.Cmd) {
 			return m, m.attachTo(a.ProcessID, a.Agent)
 		}
 		m.setMessage("no agent is waiting for input", false)
+	default:
+		m.unhandledKey = key
 	}
 	return m, nil
 }
@@ -344,11 +346,5 @@ func (m *model) runFooter(w int) string {
 	case m.messageIsErr:
 		style = lipgloss.NewStyle().Foreground(colorRed)
 	}
-	first, _, _ := strings.Cut(msg, "\n")
-	verb := "start"
-	if m.runActive {
-		verb = "pause"
-	}
-	help := "R " + verb + " run · enter attach · i inbox · t tasks · o workspaces · q quit"
-	return style.Render(ansi.Truncate(first, w, "…")) + "\n" + faint.Render(ansi.Truncate(help, w, "…"))
+	return statusLine(msg, style, w) + "\n" + faint.Render(ansi.Truncate(runHints(m.runActive), w, "…"))
 }

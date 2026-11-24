@@ -1,0 +1,278 @@
+package tui
+
+import (
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/helloEmsah/devdock/internal/terminal"
+)
+
+// The key tables below are the single source for the help popup and the
+// footers, so neither can drift from the other.
+
+// binding is a key, or keys, and what it does.
+type binding struct {
+	// keys are Bubble Tea key names; the help test presses each of them.
+	keys  []string
+	label string // how the keys are shown
+	desc  string
+}
+
+type helpSection struct {
+	title    string
+	bindings []binding
+}
+
+func bind(label, desc string, keys ...string) binding {
+	return binding{keys: keys, label: label, desc: desc}
+}
+
+var generalHelp = helpSection{"General", []binding{
+	bind("?", "show or hide this help", "?"),
+	bind("m", "show the last message in full", "m"),
+	bind("q ctrl+c", "quit", "q", "ctrl+c"),
+}}
+
+var workspaceHelp = []helpSection{
+	{"Navigation", []binding{
+		bind("↑/↓ j/k", "move", "up", "down", "j", "k"),
+		bind("tab ←/→ h/l", "switch pane", "tab", "left", "right", "h", "l"),
+	}},
+	{"Workspace", []binding{
+		bind("s", "start workspace (its auto_start processes)", "s"),
+		bind("x", "stop workspace", "x"),
+	}},
+	{"Process", []binding{
+		bind("enter", "start, or attach if interactive and running", "enter"),
+		bind("a", "attach", "a"),
+		bind("d", "stop process", "d"),
+	}},
+	{"Output", []binding{
+		bind("pgup/pgdn", "scroll the output", "pgup", "pgdown"),
+		bind("home", "oldest output", "home"),
+		bind("end G", "follow new output", "end", "G"),
+	}},
+	{"Project", []binding{
+		bind("n", "add project", "n"),
+		bind("D", "remove project (its files are not touched)", "D"),
+	}},
+	{"Views", []binding{
+		bind("t", "tasks", "t"),
+		bind("o", "multi-agent run", "o"),
+	}},
+	{"While attached", []binding{
+		{label: terminal.DetachKeyName, desc: "detach; press twice to send it to the program"},
+	}},
+	generalHelp,
+}
+
+var taskHelp = []helpSection{
+	{"Navigation", []binding{
+		bind("↑/↓ j/k", "move", "up", "down", "j", "k"),
+		bind("r", "refresh the worktree summary", "r"),
+	}},
+	{"Task", []binding{
+		bind("n", "new task", "n"),
+		bind("e", "edit task", "e"),
+		bind("s", "mark in progress", "s"),
+		bind("b", "mark blocked", "b"),
+		bind("f", "mark failed", "f"),
+		bind("d", "complete (done)", "d"),
+		bind("c", "cancel", "c"),
+	}},
+	{"Criteria", []binding{
+		bind("1-9", "check or uncheck a criterion", "1"),
+		bind("v", "verify: run the process criteria", "v"),
+	}},
+	{"Work", []binding{
+		bind("w", "work on the task with its agent", "w"),
+		bind("g", "create the task's worktree", "g"),
+		bind("x", "remove the task's worktree", "x"),
+	}},
+	{"Views", []binding{
+		bind("t esc", "workspaces", "t", "esc"),
+		bind("o", "multi-agent run", "o"),
+	}},
+	generalHelp,
+}
+
+var runHelp = []helpSection{
+	{"Navigation", []binding{
+		bind("↑/↓ j/k", "move", "up", "down", "j", "k"),
+	}},
+	{"Run", []binding{
+		bind("R", "start or pause the run", "R"),
+		bind("enter a", "attach to the task's agent", "enter", "a"),
+		bind("i", "attach to the agent waiting longest (inbox)", "i"),
+	}},
+	{"Views", []binding{
+		bind("t", "tasks", "t"),
+		bind("o esc", "workspaces", "o", "esc"),
+	}},
+	generalHelp,
+}
+
+// Footer hints: the most used keys of each view.
+var (
+	workspaceHints = "s start · x stop · enter start/attach · n add project · t tasks · o run · ? help · q quit"
+	taskHints      = "n new · e edit · d done · w work · v verify · t workspaces · ? help · q quit"
+)
+
+func runHints(active bool) string {
+	if active {
+		return "R pause run · enter attach · i inbox · t tasks · ? help · q quit"
+	}
+	return "R start run · enter attach · i inbox · t tasks · ? help · q quit"
+}
+
+func (m *model) helpFor() (string, []helpSection) {
+	switch m.view {
+	case viewTasks:
+		return "Tasks", taskHelp
+	case viewRun:
+		return "Multi-agent run", runHelp
+	}
+	return "Workspaces", workspaceHelp
+}
+
+// popup is a scrollable box shown over the current view.
+type popup struct {
+	title  string
+	lines  []string
+	scroll int
+}
+
+func (m *model) openHelp() {
+	view, sections := m.helpFor()
+	labelW := 0
+	for _, s := range sections {
+		for _, b := range s.bindings {
+			labelW = max(labelW, lipgloss.Width(b.label))
+		}
+	}
+	var lines []string
+	for i, s := range sections {
+		if i > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, bold.Render(s.title))
+		for _, b := range s.bindings {
+			pad := strings.Repeat(" ", labelW-lipgloss.Width(b.label))
+			lines = append(lines, "  "+lipgloss.NewStyle().Foreground(colorCyan).Render(b.label)+pad+"  "+b.desc)
+		}
+	}
+	m.popup = &popup{title: "Keys: " + view, lines: lines}
+}
+
+func (m *model) openMessage() {
+	if m.message == "" {
+		m.setMessage("no message to show", false)
+		return
+	}
+	title := "Message"
+	if m.messageIsErr {
+		title = "Error"
+	}
+	w := m.popupWidth() - 4
+	var lines []string
+	for _, l := range strings.Split(m.message, "\n") {
+		lines = append(lines, strings.Split(ansi.Wordwrap(l, w, " /,"), "\n")...)
+	}
+	m.popup = &popup{title: title, lines: lines}
+}
+
+func (m *model) popupWidth() int {
+	w := m.width
+	if w == 0 {
+		w = 100
+	}
+	return clamp(w-4, 20, 80)
+}
+
+// popupHeight is how many lines of the popup fit on the screen.
+func (m *model) popupHeight() int {
+	h := m.height
+	if h == 0 {
+		h = 30
+	}
+	return max(h-6, 3) // border, title, blank line, hint
+}
+
+func (m *model) handlePopupKey(key string) tea.Cmd {
+	p := m.popup
+	page := m.popupHeight()
+	last := max(len(p.lines)-page, 0)
+	switch key {
+	case "esc", "q", "?", "m", "enter":
+		m.popup = nil
+	case "up", "k":
+		p.scroll--
+	case "down", "j":
+		p.scroll++
+	case "pgup":
+		p.scroll -= page
+	case "pgdown", "space":
+		p.scroll += page
+	case "home", "g":
+		p.scroll = 0
+	case "end", "G":
+		p.scroll = last
+	}
+	if m.popup != nil {
+		p.scroll = clamp(p.scroll, 0, last)
+	}
+	return nil
+}
+
+func (m *model) renderPopup() string {
+	p := m.popup
+	w := m.popupWidth()
+	page := m.popupHeight()
+	lines := p.lines
+	more := len(lines) > page
+	if more {
+		lines = lines[p.scroll:min(p.scroll+page, len(lines))]
+	}
+	lines = slices.Clone(lines)
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, w-4, "…")
+	}
+	hint := "esc close"
+	if more {
+		hint = "j/k scroll · " + hint
+	}
+	body := bold.Render(p.title) + "\n\n" + strings.Join(lines, "\n") + "\n\n" + faint.Render(hint)
+	return lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(colorCyan).
+		Padding(0, 1).
+		Width(w).
+		Render(body)
+}
+
+// overlay draws top centered over base, a w×h screen.
+func overlay(base, top string, w, h int) string {
+	x := max((w-lipgloss.Width(top))/2, 0)
+	y := max((h-lipgloss.Height(top))/2, 0)
+	c := lipgloss.NewCanvas(w, h)
+	c.Compose(lipgloss.NewCompositor(
+		lipgloss.NewLayer(base),
+		lipgloss.NewLayer(top).X(x).Y(y).Z(1),
+	))
+	return c.Render()
+}
+
+// statusLine renders a message's first line, noting when there is more.
+func statusLine(msg string, style lipgloss.Style, w int) string {
+	first, rest, multi := strings.Cut(msg, "\n")
+	more := multi && strings.TrimSpace(rest) != ""
+	hint := faint.Render("  (m: more)")
+	if more || lipgloss.Width(first) > w {
+		return style.Render(ansi.Truncate(first, max(w-lipgloss.Width(hint), 10), "…")) + hint
+	}
+	return style.Render(first)
+}

@@ -265,7 +265,7 @@ func TestOrchestratorRemembersEndedSessionsAcrossRestarts(t *testing.T) {
 	// A new DevDock (new services, same database) does not start it again.
 	restarted := newWorktreeFixture(t, f.repo, f.repo)
 	restarted.store = f.store
-	restarted.svc = NewTaskService(f.store, restarted.svc.projects, restarted.ws, TaskOptions{Git: f.svc.git})
+	restarted.svc = NewTaskService(f.store, restarted.svc.projects.all(), restarted.ws, TaskOptions{Git: f.svc.git})
 	orch := NewOrchestrator(restarted.svc, restarted.ws, 2)
 	started, err := orch.Step(bg, domain.TerminalSize{})
 	if err != nil || len(started) != 0 {

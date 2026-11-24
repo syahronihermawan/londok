@@ -42,7 +42,7 @@ type Options struct {
 
 // WorkspaceService starts and stops configured workspaces and processes.
 type WorkspaceService struct {
-	projects     []domain.Project
+	projects     projectList
 	sup          Supervisor
 	lookPath     func(string) (string, error)
 	startupGrace time.Duration
@@ -59,7 +59,7 @@ type WorkspaceService struct {
 // NewWorkspaceService returns a service for the given configured projects.
 func NewWorkspaceService(projects []domain.Project, sup Supervisor, opts Options) *WorkspaceService {
 	s := &WorkspaceService{
-		projects:     projects,
+		projects:     projectList{list: projects},
 		sup:          sup,
 		lookPath:     opts.LookPath,
 		startupGrace: opts.StartupGrace,
@@ -380,8 +380,12 @@ func (s *WorkspaceService) Shutdown(ctx context.Context) error {
 	return err
 }
 
+// SetProjects replaces the configured projects. Running processes keep the
+// definitions they were started with.
+func (s *WorkspaceService) SetProjects(projects []domain.Project) { s.projects.set(projects) }
+
 func (s *WorkspaceService) workspace(project, workspace string) (domain.Workspace, error) {
-	for _, p := range s.projects {
+	for _, p := range s.projects.all() {
 		if p.Name != project {
 			continue
 		}
