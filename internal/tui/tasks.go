@@ -243,6 +243,9 @@ func (m *model) handleTaskKey(key string) (tea.Model, tea.Cmd) {
 			return m, m.confirmWork(t)
 		}
 	default:
+		if !(len(key) == 1 && key[0] >= '1' && key[0] <= '9') {
+			m.unhandledKey = key
+		}
 		if len(key) == 1 && key[0] >= '1' && key[0] <= '9' && ok {
 			n := int(key[0] - '0')
 			if n > len(t.Criteria) {
@@ -449,9 +452,7 @@ func (m *model) taskFooter(w int) string {
 	case m.messageIsErr:
 		style = lipgloss.NewStyle().Foreground(colorRed)
 	}
-	first, _, _ := strings.Cut(msg, "\n")
-	help := "n new · e edit · s start · b block · f fail · d done · c cancel · 1-9 criterion · v verify · g worktree · w work · o run · t workspaces · q quit"
-	return style.Render(ansi.Truncate(first, w, "…")) + "\n" + faint.Render(ansi.Truncate(help, w, "…"))
+	return statusLine(msg, style, w) + "\n" + faint.Render(ansi.Truncate(taskHints, w, "…"))
 }
 
 func (m *model) confirmDialog() string {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -73,8 +74,17 @@ func (a *program) newService(cfg *config.Config, sessions app.AgentSessionStore)
 // runTUI opens the TUI. Processes started from it are stopped when it exits,
 // however it exits.
 func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
-	cfg, err := a.loadConfig()
+	path, err := a.configPath()
 	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		// First run: start empty; adding a project creates the file.
+		cfg = &config.Config{Path: path, Version: config.SupportedVersion,
+			Orchestration: config.Orchestration{MaxAgents: config.DefaultMaxAgents}}
+	case err != nil:
 		return fmt.Errorf("%w\nRun 'devdock doctor' to check your setup", err)
 	}
 	// The TUI still works without the task database; the Tasks view then
@@ -95,12 +105,20 @@ func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
 		return err
 	}
 	var orch tui.Orchestrator
+	var ts *app.TaskService
+	var taskStore app.TaskStore // a nil *sqlite.Store must not become a non-nil interface
 	if storeErr == nil {
-		ts := app.NewTaskService(store, cfg.Projects, svc, app.TaskOptions{Git: git.Git{}})
-		tasks = ts
+		ts = app.NewTaskService(store, cfg.Projects, svc, app.TaskOptions{Git: git.Git{}})
+		tasks, taskStore = ts, store
 		orch = app.NewOrchestrator(ts, svc, cfg.Orchestration.MaxAgents)
 	}
-	runErr := tui.Run(ctx, svc, tasks, orch, storeErr, cfg.Projects, in, out)
+	projects := app.NewProjectService(cfg.Projects, a.configFile(cfg.Path), taskStore,
+		app.ProjectOptions{HomeDir: a.homeDir, Workspaces: svc, Tasks: ts})
+	workDir, _ := os.Getwd()
+	runErr := tui.Run(ctx, svc, tui.Options{
+		Projects: cfg.Projects, Tasks: tasks, TasksErr: storeErr, Orchestrator: orch,
+		ProjectManager: projects, ConfigPath: cfg.Path, WorkDir: workDir, Shell: a.shell(),
+	}, in, out)
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
 	return errors.Join(runErr, svc.Shutdown(sctx))

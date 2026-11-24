@@ -369,7 +369,10 @@ func TestLayoutFitsTerminal(t *testing.T) {
 	for _, size := range [][2]int{{120, 40}, {80, 24}, {40, 12}, {200, 60}} {
 		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 		for _, help := range []bool{false, true} {
-			m.showHelp = help
+			m.popup = nil
+			if help {
+				m.openHelp()
+			}
 			view := m.render()
 			lines := strings.Split(view, "\n")
 			if len(lines) != size[1] {
@@ -471,5 +474,23 @@ func TestAgentTaskInstance(t *testing.T) {
 	run(t, m, press(m, keyEnter))
 	if got := svc.called(); got != "attach lib/dev/claude.t1#1 120x40" {
 		t.Errorf("calls = %q, want an attach to the task session", got)
+	}
+}
+
+func TestQuitDialogClosesWhenNothingIsLeft(t *testing.T) {
+	st := running("app", "dev", "shell", 1, domain.ModeInteractive)
+	svc := &fakeService{statuses: []domain.ProcessStatus{st}}
+	m := newTestModel(t, svc)
+	press(m, char('q'))
+	if m.quit != quitConfirm {
+		t.Fatal("no quit dialog with a running process")
+	}
+	st.State = domain.StateExited
+	_, cmd := m.Update(eventMsg(domain.ProcessEvent{Type: domain.EventState, ID: st.ID, Status: st}))
+	if cmd == nil {
+		t.Fatal("no command")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Error("should quit once nothing is running")
 	}
 }

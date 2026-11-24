@@ -270,3 +270,30 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - Saving goes through the same task service as the CLI (create or edit, then assign, then dependencies), so validation and history are identical.
 - Text fields use `charm.land/bubbles/v2` v2.2.1 (`textinput`, `textarea`), which brings small transitive modules including clipboard support.
 - `ctrl+s` reaches DevDock in a real terminal because the TUI runs in raw mode, where flow control is off (checked in an end-to-end test).
+
+## ADR-016: Registering projects from the CLI
+
+**Status:** Accepted (2026-11-24)
+
+**Decisions:**
+- `devdock project add <name> <path> [--workspace <name>]`, `update <project> [--name] [--path]`, and `remove <project>` change the config file; there is no separate project registry. `list` and `inspect` already existed.
+- The file is edited surgically: only the lines of the project concerned change, so comments, blank lines, quoting, and indentation elsewhere are kept. Positions come from parsing the file as YAML nodes. Projects written in flow style (`[{...}]`) or other unexpected layouts are refused with a request to edit by hand.
+- Every edit is checked before it is written: the result must parse as a valid configuration that differs from the original exactly as intended (other projects and settings unchanged). The file is replaced atomically, keeps its permissions, follows a symlink to its target, and is not replaced if it changed after it was read. A missing file is created by `add` (mode 0600).
+- `add` resolves the path (absolute, `~/`, or relative to the current directory) and requires an existing directory. Duplicate names are refused; a path already registered under another name is allowed with a warning. `--workspace` adds a starter workspace with an interactive shell (`$SHELL`) and a Claude Code agent with manual permissions.
+- `remove` never touches the project's files and is refused while the project has open tasks or active worktrees; closed tasks stay in the task history.
+- A project with tasks cannot be renamed (tasks, worktrees, and history refer to it by name), and one with active worktrees cannot be moved.
+- The checks live in `app.ProjectService`, behind an `app.ProjectConfig` port that `config.File` implements, so the TUI can use them (M9).
+- A DevDock that is already running keeps the configuration it loaded until restarted. (Amended by ADR-017: changes made in the TUI take effect at once; CLI changes still reach a running TUI only after a restart.)
+
+## ADR-017: Projects in the TUI, help popup, and output scrolling
+
+**Status:** Accepted (2026-11-24)
+
+**Decisions:**
+- In the Workspaces view, `n` opens a form to add a project (name and path suggested from the directory DevDock was opened in; starter workspace `dev` unless cleared) and `D` removes the selected project after confirmation. Both go through `app.ProjectService`, so the CLI's checks apply. Renaming and moving stay CLI-only.
+- Changes take effect without a restart: after a change, `ProjectService` reads the projects back from the config file and hands them to the workspace and task services (`SetProjects`, guarded by a lock), and the TUI rebuilds its list. Running processes keep the definitions they were started with. A project with running processes or agents is not removed.
+- Projects without workspaces are listed, as "(no workspaces)", so they can be seen and removed.
+- Without a config file the TUI opens empty and offers to add a project; adding one creates the file. An invalid config file still stops DevDock, so it is never overwritten.
+- `?` opens a help popup over the current view in every view, grouped by section and scrollable; `esc`, `q`, or `?` closes it. The keys live in one table per view (`internal/tui/keymap.go`) that also provides the footer hints, and a test presses every listed key to check that its view handles it. The popup is drawn with Lip Gloss layers over the view.
+- `m` shows the last message in full; the footer marks a message with more lines than it shows.
+- The output pane scrolls with `pgup`/`pgdn`, `home` (oldest), and `end`/`G` (follow). While scrolled, new output does not move the view, and the title says how many newer lines there are.

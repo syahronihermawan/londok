@@ -156,9 +156,41 @@ Acceptance:
 - destructive or high-impact actions require human approval;
 - task completion is based on explicit criteria and review, not process exit alone.
 
+## M8 — Project Registration
+
+**Status:** implemented (2026-11-24). Decisions in ADR-016. Completes the PRD's MVP project-management requirements.
+
+Scope:
+- `devdock project add`, `update`, and `remove`, editing the config file in place;
+- an optional starter workspace on `add`;
+- refusing changes that would orphan tasks or worktrees.
+
+Acceptance:
+- comments and layout outside the changed project are kept;
+- an edit that would not read back as intended is not written;
+- project files are never touched.
+
+## M9 — Project Registration in the TUI, and TUI Polish
+
+**Status:** implemented (2026-11-24). Decisions in ADR-017.
+
+Scope:
+- add (`n`) and remove (`D`) projects from the TUI, through the same use cases as the CLI, taking effect without a restart;
+- opening the TUI without a config file;
+- a help popup (`?`) in every view, from one key table that also drives the footers;
+- the last message in full (`m`);
+- scrolling process output.
+
+## M10 — Workspaces and Processes in the TUI
+
+**Status:** planned; needs a plan.
+
+Scope:
+- add, edit, and remove workspaces and processes without editing YAML;
+- possibly suggest processes from a project's scripts (`package.json`, `Makefile`).
+
 ## Open items
 
-- `project add/update/remove` are MVP requirements in the PRD but have no milestone yet. Decide whether the CLI edits the YAML file (preserving comments via `yaml.Node`) or configuration stays hand-edited.
 - A background supervisor daemon (ADR-005, Option B) is unscheduled.
 
 ## Out of scope until separately approved

@@ -12,7 +12,6 @@ import (
 
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/terminal"
 )
 
 const (
@@ -47,11 +46,40 @@ func (m *model) render() string {
 	if w < minWidth || h < minHeight {
 		return fmt.Sprintf("Terminal too small: need at least %dx%d.", minWidth, minHeight)
 	}
+	base := m.renderView(w, h)
+	if m.popup != nil && m.quit == quitNone {
+		return overlay(base, m.renderPopup(), w, h)
+	}
+	return base
+}
+
+// layout splits the Workspaces view's height: the top panes, the output
+// pane, and a two-line footer.
+func (m *model) layout(h int) (topH, logH int) {
+	bodyH := h - 2
+	topH = clamp(bodyH/2, 5, bodyH-4)
+	return topH, bodyH - topH
+}
+
+// logHeight is how many output lines the output pane shows.
+func (m *model) logHeight() int {
+	h := m.height
+	if h == 0 {
+		h = 30
+	}
+	_, logH := m.layout(h)
+	return max(logH-3, 1)
+}
+
+func (m *model) renderView(w, h int) string {
 	if m.quit != quitNone {
 		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, m.quitDialog())
 	}
 	if m.form != nil {
 		return m.renderForm(w, h)
+	}
+	if m.projForm != nil {
+		return m.renderProjectForm(w, h)
 	}
 	if m.confirm != nil {
 		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, m.confirmDialog())
@@ -62,19 +90,13 @@ func (m *model) render() string {
 	if m.view == viewRun {
 		return m.renderRun(w, h)
 	}
-	footer := m.footer(w, true)
-	if h-lipgloss.Height(footer) < 10 {
-		// Too short for the full help; keep the panes usable.
-		footer = m.footer(w, false)
-	}
-	bodyH := h - lipgloss.Height(footer)
-	topH := clamp(bodyH/2, 5, bodyH-4)
+	topH, logH := m.layout(h)
 	leftW := clamp(w/4, 20, 36)
 	top := lipgloss.JoinHorizontal(lipgloss.Top,
 		m.workspacePane(leftW, topH),
 		m.processPane(w-leftW, topH),
 	)
-	return lipgloss.JoinVertical(lipgloss.Left, top, m.logPane(w, bodyH-topH), footer)
+	return lipgloss.JoinVertical(lipgloss.Left, top, m.logPane(w, logH), m.footer(w))
 }
 
 // pane renders a bordered box of exactly w×h cells. The first line is the
@@ -116,37 +138,44 @@ func window(lines []string, sel, height int) []string {
 func (m *model) workspacePane(w, h int) string {
 	var lines []string
 	sel := 0
-	row := 0
-	for _, p := range m.projects {
-		lines = append(lines, bold.Render(p.Name))
-		for _, ws := range p.Workspaces {
-			wr := wsRow{project: p, workspace: ws}
-			entries := wr.entries()
-			running, waiting := 0, 0
-			for _, e := range entries {
-				key := defKey(p.Name, ws.Name, e.Name)
-				if st, ok := m.entryStatus(wr, e); ok && !st.State.Terminal() {
-					running++
-				}
-				if st, ok := m.agents[key]; ok && st.State == domain.AgentWaitingForInput {
-					waiting++
-				}
-			}
-			flag := ""
-			if waiting > 0 {
-				flag = " " + lipgloss.NewStyle().Foreground(colorMagenta).Bold(true).Render(fmt.Sprintf("⚑%d", waiting))
-			}
-			text := fmt.Sprintf("  %s %s%s", ws.Name, faint.Render(fmt.Sprintf("%d/%d", running, len(entries))), flag)
+	for row, wr := range m.rows {
+		p, ws := wr.project, wr.workspace
+		if row == 0 || m.rows[row-1].project.Name != p.Name {
+			lines = append(lines, bold.Render(p.Name))
+		}
+		if ws.Name == "" {
+			text := faint.Render("  (no workspaces)")
 			if row == m.wsCursor {
 				sel = len(lines)
-				text = m.highlight(fmt.Sprintf("› %s %d/%d", ws.Name, running, len(entries)), m.focus == paneWorkspaces) + flag
+				text = m.highlight("› (no workspaces)", m.focus == paneWorkspaces)
 			}
 			lines = append(lines, text)
-			row++
+			continue
 		}
+		entries := wr.entries()
+		running, waiting := 0, 0
+		for _, e := range entries {
+			key := defKey(p.Name, ws.Name, e.Name)
+			if st, ok := m.entryStatus(wr, e); ok && !st.State.Terminal() {
+				running++
+			}
+			if st, ok := m.agents[key]; ok && st.State == domain.AgentWaitingForInput {
+				waiting++
+			}
+		}
+		flag := ""
+		if waiting > 0 {
+			flag = " " + lipgloss.NewStyle().Foreground(colorMagenta).Bold(true).Render(fmt.Sprintf("⚑%d", waiting))
+		}
+		text := fmt.Sprintf("  %s %s%s", ws.Name, faint.Render(fmt.Sprintf("%d/%d", running, len(entries))), flag)
+		if row == m.wsCursor {
+			sel = len(lines)
+			text = m.highlight(fmt.Sprintf("› %s %d/%d", ws.Name, running, len(entries)), m.focus == paneWorkspaces) + flag
+		}
+		lines = append(lines, text)
 	}
 	if len(m.rows) == 0 {
-		lines = []string{faint.Render("No workspaces configured.")}
+		lines = []string{faint.Render("No projects yet."), faint.Render("Press n to add one.")}
 	}
 	return pane("Workspaces", window(lines, sel, h-3), w, h, m.focus == paneWorkspaces)
 }
@@ -162,6 +191,14 @@ func (m *model) processPane(w, h int) string {
 	row, ok := m.selectedRow()
 	if !ok {
 		return pane("Processes", nil, w, h, m.focus == paneProcesses)
+	}
+	if row.workspace.Name == "" {
+		lines := []string{
+			faint.Render("This project has no workspaces yet."),
+			faint.Render("Add one under it in " + m.configName() + ","),
+			faint.Render("or remove the project with D and add it again with a workspace."),
+		}
+		return pane(row.project.Name, lines, w, h, m.focus == paneProcesses)
 	}
 	entries := row.entries()
 	nameW := 0
@@ -309,41 +346,27 @@ func (m *model) logPane(w, h int) string {
 		title = fmt.Sprintf("Output: %s (run %d)", def.Name, st.Run)
 	}
 	innerH := max(h-3, 0)
-	lines := m.logs
-	if len(lines) > innerH {
-		lines = lines[len(lines)-innerH:]
+	end := len(m.logs) - clamp(m.logScroll, 0, max(len(m.logs)-innerH, 0))
+	lines := m.logs[max(end-innerH, 0):end]
+	if end < len(m.logs) {
+		title += fmt.Sprintf(" · scrolled, %d newer lines (end: follow)", len(m.logs)-end)
 	}
 	return pane(title, lines, w, h, false)
 }
 
-// footer renders the status line and help; the full help only if allowed.
-func (m *model) footer(w int, allowFullHelp bool) string {
+// footer renders the status line and the most used keys.
+func (m *model) footer(w int) string {
 	msg := m.message
 	style := lipgloss.NewStyle().Foreground(colorGreen)
 	switch {
+	case msg == "" && len(m.projects) == 0:
+		msg, style = "Press n to add your first project.", faint
 	case msg == "":
-		msg = "Select a workspace and press s to start it."
-		style = faint
+		msg, style = "Select a workspace and press s to start it, or ? for all keys.", faint
 	case m.messageIsErr:
 		style = lipgloss.NewStyle().Foreground(colorRed)
 	}
-	// Errors can span lines; show the first line in the footer.
-	first, _, _ := strings.Cut(msg, "\n")
-	lines := []string{style.Render(ansi.Truncate(first, w, "…"))}
-	if m.showHelp && allowFullHelp {
-		for _, l := range []string{
-			"↑/↓ j/k  move            tab  switch pane       s  start workspace   x  stop workspace",
-			"enter    start / attach  a    attach            d  stop process      ?  toggle help",
-			"t        tasks view      o    multi-agent run   q  quit",
-			terminal.DetachKeyName + " (while attached) detach; press twice to send it to the program",
-		} {
-			lines = append(lines, faint.Render(ansi.Truncate(l, w, "…")))
-		}
-	} else {
-		lines = append(lines, faint.Render(ansi.Truncate(
-			"s start · x stop · enter start/attach · a attach · d stop process · tab pane · t tasks · o run · ? help · q quit", w, "…")))
-	}
-	return strings.Join(lines, "\n")
+	return statusLine(msg, style, w) + "\n" + faint.Render(ansi.Truncate(workspaceHints, w, "…"))
 }
 
 func (m *model) quitDialog() string {

@@ -80,7 +80,7 @@ type TaskOptions struct {
 // as evidence but never change a task's state by themselves.
 type TaskService struct {
 	store    TaskStore
-	projects []domain.Project
+	projects projectList
 	// ws runs criterion processes and agents; nil disables both.
 	ws               *WorkspaceService
 	criterionTimeout time.Duration
@@ -90,7 +90,7 @@ type TaskService struct {
 
 // NewTaskService returns a service over store for the configured projects.
 func NewTaskService(store TaskStore, projects []domain.Project, ws *WorkspaceService, opts TaskOptions) *TaskService {
-	s := &TaskService{store: store, projects: projects, ws: ws, criterionTimeout: opts.CriterionTimeout, now: opts.Now, git: opts.Git}
+	s := &TaskService{store: store, projects: projectList{list: projects}, ws: ws, criterionTimeout: opts.CriterionTimeout, now: opts.Now, git: opts.Git}
 	if s.criterionTimeout <= 0 {
 		s.criterionTimeout = DefaultCriterionTimeout
 	}
@@ -641,8 +641,11 @@ func criterion(t *domain.Task, n int) (*domain.Criterion, error) {
 	return &t.Criteria[n-1], nil
 }
 
+// SetProjects replaces the configured projects.
+func (s *TaskService) SetProjects(projects []domain.Project) { s.projects.set(projects) }
+
 func (s *TaskService) lookup(project, workspace string) (*domain.Workspace, error) {
-	for _, p := range s.projects {
+	for _, p := range s.projects.all() {
 		if p.Name != project {
 			continue
 		}
