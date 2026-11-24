@@ -1,0 +1,259 @@
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/helloEmsah/devdock/internal/app"
+	"github.com/helloEmsah/devdock/internal/domain"
+)
+
+func interactiveSpec(t *testing.T, name, mode string, size domain.TerminalSize) app.LaunchSpec {
+	spec := helperSpec(t, name, mode)
+	spec.Mode = domain.ModeInteractive
+	spec.TerminalSize = size
+	return spec
+}
+
+// collector accumulates a session's output.
+type collector struct {
+	sess app.TerminalSession
+	buf  strings.Builder
+}
+
+// waitFor reads output until it contains text, failing after a deadline.
+func (c *collector) waitFor(t *testing.T, text string) {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for !strings.Contains(c.buf.String(), text) {
+		select {
+		case chunk, ok := <-c.sess.Output():
+			if !ok {
+				t.Fatalf("output ended before %q; got %q", text, c.buf.String())
+			}
+			c.buf.Write(chunk)
+		case <-timeout:
+			t.Fatalf("timed out waiting for %q; got %q", text, c.buf.String())
+		}
+	}
+}
+
+// waitClosed reads until the output channel is closed.
+func (c *collector) waitClosed(t *testing.T) {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case chunk, ok := <-c.sess.Output():
+			if !ok {
+				return
+			}
+			c.buf.Write(chunk)
+		case <-timeout:
+			t.Fatalf("output not closed; got %q", c.buf.String())
+		}
+	}
+}
+
+func mustAttach(t *testing.T, s *Supervisor, id domain.ProcessID, size domain.TerminalSize) *collector {
+	t.Helper()
+	sess, err := s.Attach(context.Background(), id, size)
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	return &collector{sess: sess}
+}
+
+func TestInteractiveProcessHasTerminal(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "tty", domain.TerminalSize{Cols: 100, Rows: 30}))
+	waitOutput(t, s, id, "tty=true size=100x30")
+	st, _ := s.Status(id)
+	if st.Mode != domain.ModeInteractive || st.State != domain.StateRunning || st.LogPath == "" {
+		t.Errorf("status = %+v", st)
+	}
+}
+
+func TestInteractiveDefaultSize(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "tty", domain.TerminalSize{}))
+	waitOutput(t, s, id, "tty=true size=80x24")
+}
+
+func TestAttachDetachReattach(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "tty", domain.TerminalSize{Cols: 80, Rows: 24}))
+	waitOutput(t, s, id, "tty=true size=80x24")
+
+	c := mustAttach(t, s, id, domain.TerminalSize{Cols: 120, Rows: 40})
+	if !strings.Contains(string(c.sess.Initial()), "tty=true") {
+		t.Errorf("Initial should replay recent output, got %q", c.sess.Initial())
+	}
+	c.waitFor(t, "winch 120x40")
+	if st, _ := s.Status(id); !st.Attached {
+		t.Error("status not attached")
+	}
+	if _, err := s.Attach(context.Background(), id, domain.TerminalSize{}); !errors.Is(err, app.ErrAlreadyAttached) {
+		t.Errorf("second Attach = %v, want ErrAlreadyAttached", err)
+	}
+
+	if _, err := c.sess.Write([]byte("hello\n")); err != nil {
+		t.Fatal(err)
+	}
+	c.waitFor(t, "got: hello")
+	if err := c.sess.Resize(domain.TerminalSize{Cols: 90, Rows: 20}); err != nil {
+		t.Fatal(err)
+	}
+	c.waitFor(t, "winch 90x20")
+
+	if err := c.sess.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c.sess.Close() // idempotent
+	if _, err := c.sess.Write([]byte("x")); !errors.Is(err, app.ErrDetached) {
+		t.Errorf("Write after Close = %v, want ErrDetached", err)
+	}
+	st, _ := s.Status(id)
+	if st.Attached || st.State != domain.StateRunning {
+		t.Fatalf("after detach: %+v, want running and not attached", st)
+	}
+
+	// Output produced while detached is kept and replayed on reattach.
+	again := mustAttach(t, s, id, domain.TerminalSize{Cols: 90, Rows: 20})
+	if !strings.Contains(string(again.sess.Initial()), "got: hello") {
+		t.Errorf("reattach Initial = %q, want replay", again.sess.Initial())
+	}
+	again.sess.Write([]byte("again\n"))
+	again.waitFor(t, "got: again")
+	again.sess.Close()
+}
+
+func TestAttachErrors(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	managed := mustStart(t, s, helperSpec(t, "web", "sleep"))
+	if _, err := s.Attach(context.Background(), managed, domain.TerminalSize{}); !errors.Is(err, app.ErrNotInteractive) {
+		t.Errorf("Attach(managed) = %v, want ErrNotInteractive", err)
+	}
+	if _, err := s.Attach(context.Background(), "proj/ws/none#1", domain.TerminalSize{}); !errors.Is(err, app.ErrNotFound) {
+		t.Errorf("Attach(unknown) = %v, want ErrNotFound", err)
+	}
+	done := mustStart(t, s, interactiveSpec(t, "short", "exit", domain.TerminalSize{}))
+	waitFinished(t, s, done)
+	if _, err := s.Attach(context.Background(), done, domain.TerminalSize{}); !errors.Is(err, app.ErrNotRunning) {
+		t.Errorf("Attach(finished) = %v, want ErrNotRunning", err)
+	}
+}
+
+func TestAttachFullScreenProgram(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "editor", "fullscreen", domain.TerminalSize{Cols: 80, Rows: 24}))
+	waitOutput(t, s, id, "screen")
+
+	c := mustAttach(t, s, id, domain.TerminalSize{Cols: 80, Rows: 24})
+	initial := string(c.sess.Initial())
+	if initial != "\x1b[?1049h\x1b[?2004h" {
+		t.Errorf("Initial = %q, want only the mode restore (no replay into the alternate screen)", initial)
+	}
+	// The size is nudged so the program redraws, then restored.
+	c.waitFor(t, "redraw 80x23")
+	c.waitFor(t, "redraw 80x24")
+	c.sess.Close()
+}
+
+func TestInteractiveStop(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "tty", domain.TerminalSize{}))
+	waitOutput(t, s, id, "tty=true")
+	c := mustAttach(t, s, id, domain.TerminalSize{})
+
+	if err := s.Stop(context.Background(), id, app.StopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	c.waitClosed(t)
+	st, _ := s.Status(id)
+	if st.State != domain.StateExited || st.Signal != "hangup" {
+		t.Errorf("status = %+v, want exited by SIGHUP", st)
+	}
+}
+
+func TestInteractiveExitWhileAttached(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "tty", domain.TerminalSize{}))
+	waitOutput(t, s, id, "tty=true")
+	c := mustAttach(t, s, id, domain.TerminalSize{})
+	c.sess.Write([]byte("exit 4\n"))
+	c.waitClosed(t)
+	st := waitFinished(t, s, id)
+	if st.State != domain.StateFailed || st.ExitCode == nil || *st.ExitCode != 4 {
+		t.Errorf("status = %+v, want failed with code 4", st)
+	}
+	if lines, _ := s.Logs(id, -1); len(lines) == 0 || !strings.Contains(lines[0].Text, "tty=true") {
+		t.Errorf("logs = %+v", lines)
+	}
+}
+
+func TestInteractiveNoLeaks(t *testing.T) {
+	if _, err := os.Stat("/proc/self/fd"); err != nil {
+		t.Skip("needs /proc/self/fd")
+	}
+	goroutines := countGoroutines()
+	fds := countFDs(t)
+
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "tty", domain.TerminalSize{}))
+	waitOutput(t, s, id, "tty=true")
+	c := mustAttach(t, s, id, domain.TerminalSize{})
+	c.sess.Write([]byte("hi\n"))
+	c.waitFor(t, "got: hi")
+	c.sess.Close()
+	short := mustStart(t, s, interactiveSpec(t, "short", "exit", domain.TerminalSize{}))
+	waitFinished(t, s, short)
+	if err := s.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	waitFor(t, "goroutines to return to baseline", 5*time.Second, func() bool {
+		return countGoroutines() <= goroutines
+	})
+	if got := countFDs(t); got > fds {
+		t.Errorf("open file descriptors: %d before, %d after", fds, got)
+	}
+}
+
+// TestPTYReaderStopsWhenDescendantHoldsTerminal covers a leader that exits
+// while a descendant keeps the terminal open: the run must still finish (the
+// master is closed after WaitDelay) and the descendant must be cleaned up.
+// It resizes first, so the race detector also checks resizing against the
+// master being closed.
+func TestPTYReaderStopsWhenDescendantHoldsTerminal(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	pids := pidFile(t)
+	// The grandchild ignores SIGHUP, so it survives the leader's exit and
+	// keeps the terminal open.
+	spec := helperSpec(t, "parent", "spawn", pids, "wait", "ignore-hup")
+	spec.Mode = domain.ModeInteractive
+	id := mustStart(t, s, spec)
+	grandchild := readPID(t, pids)
+	waitOutput(t, s, id, "spawned")
+
+	c := mustAttach(t, s, id, domain.TerminalSize{Cols: 100, Rows: 30})
+	if err := c.sess.Resize(domain.TerminalSize{Cols: 90, Rows: 20}); err != nil {
+		t.Fatal(err)
+	}
+	c.sess.Close()
+
+	st, _ := s.Status(id)
+	if err := syscall.Kill(st.PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	st = waitFinished(t, s, id)
+	if st.Signal != "killed" {
+		t.Errorf("status = %+v", st)
+	}
+	waitFor(t, "grandchild to be cleaned up", 5*time.Second, func() bool { return processGone(grandchild) })
+}

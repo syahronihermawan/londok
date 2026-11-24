@@ -1,0 +1,70 @@
+# DevDock configuration (schema version 1).
+#
+# Copy to ~/.config/devdock/config.yaml (or $XDG_CONFIG_HOME/devdock/config.yaml),
+# or point DevDock at it with --config or $DEVDOCK_CONFIG.
+# This file is also a test fixture: it must always be valid.
+version: 1
+
+# Multi-agent runs (TUI: o, then R) start agents on ready tasks, at most
+# max_agents at a time, each in its task's worktree.
+orchestration:
+  max_agents: 2 # 1-16, default 2
+
+projects:
+  - name: example-app
+    path: ~/Projects/example-app # absolute or ~/-relative
+    workspaces:
+      - name: development
+        processes:
+          - name: frontend
+            mode: managed     # required: managed (pipes) | interactive (PTY)
+            executable: pnpm  # run directly, never through a shell
+            args: ["run", "dev"]
+            working_dir: .    # relative to the project root; defaults to the root
+            env:              # overrides on top of the inherited environment; no secrets
+              PORT: "3000"
+            auto_start: true  # defaults to true
+
+          - name: backend
+            mode: managed
+            executable: go
+            args: ["run", "./cmd/api"]
+            working_dir: ../example-api # may be outside the project root
+            auto_start: true
+
+          - name: unit-tests
+            mode: managed
+            executable: pnpm
+            args: ["run", "test"]
+            working_dir: .
+            auto_start: false
+
+          # Interactive processes run in a PTY. Start and attach to them from
+          # the TUI (run devdock with no arguments; Ctrl-] detaches).
+          # `devdock workspace start` skips them.
+          - name: shell
+            mode: interactive
+            executable: bash
+            auto_start: false
+
+        # Coding agents run interactively in a PTY, like interactive processes.
+        # DevDock tracks their state (idle, working, waiting for input) from
+        # the agent's own events. Only Claude Code is supported.
+        agents:
+          - name: claude
+            provider: claude
+            working_dir: .
+            permission_mode: manual # ask before every action; bypassPermissions is rejected
+            # model: sonnet
+            # allowed_tools: ["Read", "Grep"]
+            auto_start: false       # agents default to false
+
+          # A headless agent works on one task without a terminal: nothing
+          # can be approved during the run, so only allowed_tools (and the
+          # permission mode) grant actions. Run it with: devdock task work <task>
+          - name: fixer
+            provider: claude
+            mode: headless
+            permission_mode: manual
+            allowed_tools: ["Read", "Grep", "Edit"]
+            max_budget_usd: 1.00    # caps the session's spend

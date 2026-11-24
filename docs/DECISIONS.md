@@ -1,0 +1,272 @@
+# Architecture Decision Records
+
+This file records decisions that shape the initial product. Add a dated entry when a decision is made or materially changed.
+
+## ADR-001: No terminal multiplexer dependency
+
+**Status:** Accepted
+
+**Decision:** DevDock will not use tmux, Zellij, or another terminal multiplexer as an execution backend or runtime dependency.
+
+**Context:** DevDock's purpose is to own project, process, and agent lifecycle management. Depending on a multiplexer would make the product a wrapper around an external session manager and would complicate agent orchestration.
+
+**Consequences:**
+- DevDock owns process lifecycle using Go and OS facilities.
+- Interactive terminal applications use PTY-backed sessions.
+- Process supervision, output streaming, cancellation, cleanup, and reattachment need explicit design and tests.
+- DevDock must not promise survival across application exit/crash until a robust supervisor strategy exists.
+
+## ADR-002: Local-first modular monolith
+
+**Status:** Accepted
+
+**Decision:** Build one local Go application with CLI and TUI interfaces over shared application use cases.
+
+**Consequences:**
+- No microservices or cloud backend in the MVP.
+- Infrastructure boundaries remain replaceable.
+- Local state and configuration are owned by the application.
+
+## ADR-003: Claude Code as first agent provider
+
+**Status:** Accepted (2026-11-24); implemented for interactive sessions in M4 (ADR-010)
+
+**Decision:** Claude Code is the first provider integration, while the domain and application layers remain provider-neutral.
+
+**Consequences:**
+- Verify current CLI and structured-event capabilities before implementation.
+- Do not assume other providers expose identical behavior.
+- Keep provider-specific code in its adapter.
+
+## ADR-004: Module path, toolchain, and M1 dependencies
+
+**Status:** Accepted (2026-11-23); amended (2026-11-23, M3) — see the correction below.
+
+**Decision:**
+- Module path: `github.com/helloEmsah/devdock`. The product name is not final; a rename is a mechanical import-path change.
+- ~~`go.mod` declares `go 1.25.0`, the oldest Go release still supported upstream.~~ **Correction (M3):** that claim was wrong. When it was made, Go 1.27 and 1.26 were the supported releases and Go 1.25 had reached end of life; only the local toolchain (1.26) had been checked, not the official release list. `go.mod` now declares `go 1.26.0`, the oldest supported release, which the M3 dependencies also require.
+- CLI: `github.com/spf13/cobra` v1.10.2 (pulls `spf13/pflag` and `inconshreveable/mousetrap`). Viper is not used.
+- YAML: `go.yaml.in/yaml/v3` v3.0.6, maintained by the YAML organization as the continuation of `gopkg.in/yaml.v3`, which has had no release since 2022. Cobra already depends on it. v4.0.0 was released 2026-11-04 and is too new to adopt.
+
+**Consequences:**
+- No TUI or PTY library is added until M3.
+- Dependency upgrades are deliberate and recorded here.
+
+## ADR-005: Runtime ownership in the MVP
+
+**Status:** Accepted (2026-11-23)
+
+**Context:** The CLI shape implies that runtime state (running processes, logs, PTYs) persists across separate CLI invocations. Without a long-lived owner, processes started by one invocation are orphaned or killed when it exits, and later invocations cannot see them.
+
+**Decision:**
+- **MVP (Option A):** the DevDock TUI process owns and supervises its child processes. They live only as long as that DevDock process.
+- **Future direction (Option B):** a background supervisor daemon in the same binary, exposed to the CLI and TUI over a Unix socket. This is not scheduled; it requires its own design and approval.
+- The M2 supervisor is an independent component addressed by DevDock-generated IDs, accepting commands and publishing events. It must not expose `*os.Process`, `*exec.Cmd`, or PTY file descriptors to the application or TUI layers, so that it can later move behind a socket by changing only the transport.
+
+**Consequences:**
+- Runtime processes are **not** guaranteed to survive DevDock exiting or crashing. On graceful exit DevDock stops its children; after a crash, managed processes in their own process group may be left running.
+- CLI runtime commands that need a persistent supervisor (`process list`, `process logs`, `process stop`, and a detached `workspace start`) are deferred until the daemon exists. A foreground CLI command that owns its processes for its own lifetime remains possible.
+
+## ADR-006: Configuration schema version 1
+
+**Status:** Accepted (2026-11-23)
+
+**Decision:**
+- The config file is versioned (`version: 1`, required). Unknown versions are rejected before strict decoding, so a future schema reports "unsupported version" rather than unknown fields.
+- Unknown fields are errors. New fields can therefore be added later without breaking existing files.
+- Names of projects, workspaces, and processes must match `^[a-z0-9][a-z0-9._-]{0,62}$` and are unique within their parent.
+- `mode` is required (`managed` or `interactive`). `auto_start` defaults to `true`. `working_dir` defaults to the project root.
+- Project `path` must be absolute or start with `~/`. `~user` is rejected. Paths are cleaned but symlinks are not resolved.
+- A relative `working_dir` resolves against the project root and may point outside it. It must exist and be a directory before launch; `project inspect` and `doctor` always show the resolved absolute path.
+- `env` holds literal overrides with no interpolation. `project inspect` shows only variable names.
+- Validation is two-tier: structural validation when loading (pure, collects all problems with line numbers), and environmental checks (paths exist, executables resolve) in `doctor` and before launch.
+- Config path precedence: `--config`, `$DEVDOCK_CONFIG`, `$XDG_CONFIG_HOME/devdock/config.yaml`, `~/.config/devdock/config.yaml`.
+- Config structs are separate from domain types; the config package converts one into the other.
+
+## ADR-007: CLI conventions
+
+**Status:** Accepted (2026-11-23)
+
+**Decision:**
+- Running `devdock` without a subcommand will launch the TUI once it exists (M3). Until then it prints help.
+- Definitions are addressed by name: `<project>`, `<project> <workspace>`. Runtime listing commands take `[project [workspace]]`, because workspace names are only unique within a project.
+- Exit codes: `0` success, `1` failure, `2` usage error.
+
+## ADR-008: Process supervision in M2
+
+**Status:** Accepted (2026-11-23)
+
+**Decision:**
+- `internal/supervisor` is the only package holding `*exec.Cmd` or `*os.Process`. It implements the `app.Supervisor` port: commands addressed by `ProcessID` (`project/workspace/process#run`), plain-data snapshots, and an event stream with increasing sequence numbers. Commands are synchronous; per-command correlation IDs are left to a future daemon transport.
+- Only `managed` processes can be started. `interactive` processes are rejected with an explicit error until PTY support lands (M3).
+- Each process runs in its own process group (`Setpgid`) with stdin from `/dev/null`. Stop sends SIGTERM to the group, waits 10 s, sends SIGKILL, waits 5 s, then reports state `unknown`. A forced stop sends SIGKILL immediately. When a process exits on its own, anything left in its group is terminated the same way.
+- Signals reach the group only before the leader is reaped; the leader itself is signalled through `os.Process` (pidfd-backed on Linux). A residual race between reap and bookkeeping is accepted and documented.
+- `cmd.WaitDelay` (2 s) bounds waiting for output pipes held open by descendants.
+- Final states: `exited` = exit code 0, or ended after DevDock asked it to stop; `failed` = could not launch, or ended with a non-zero code or signal without a stop request.
+- One active run per process definition. At most 5 finished runs per definition are kept in memory.
+- Output: lines (split at 64 KiB) go to an in-memory ring of 1000 lines and to `$XDG_STATE_HOME/devdock/logs/<project>/<workspace>/<process>/<timestamp>-run<N>.log`, capped at 10 MiB per run, keeping the 5 newest files per process. Log failures never affect the process. Environment variables are never logged.
+- Event subscribers have bounded queues; a slow subscriber loses events and receives an `EventLagged` instead of blocking the supervisor.
+- Workspace start: every process is checked (mode, working directory, executable) before any starts; processes start in configuration order; a 1 s startup grace period follows. A launch failure, a non-zero exit during the grace period, or cancellation rolls back the started processes in reverse order. No readiness probes.
+- All durations and limits above are constants, not configuration, in the MVP. Adding fields such as `stop_timeout` later is a non-breaking schema change.
+- `devdock workspace start` runs in the foreground: Ctrl-C (or SIGTERM/SIGHUP) stops gracefully, a second Ctrl-C kills.
+
+**Not used:** `PR_SET_CHILD_SUBREAPER` (needs a `wait(-1)` loop that conflicts with `os/exec`), `Pdeathsig` (tied to the spawning OS thread), cgroups.
+
+**Consequences:**
+- Descendants that call `setsid` or otherwise leave the process group escape cleanup.
+- If DevDock is killed without a chance to shut down (SIGKILL, crash), managed processes keep running (ADR-005).
+
+## ADR-009: Interactive TUI and PTY sessions (M3)
+
+**Status:** Accepted (2026-11-23)
+
+**Dependencies** (each at least two weeks old when chosen, compatible with `go 1.26.0`):
+- `charm.land/bubbletea/v2` v2.1.1: TUI event loop. Bubble Tea now publishes under the `charm.land` module path. v2 is maintained; v1's last release was in 2025. `tea.Exec` hands the terminal to an attach session and takes it back.
+- `charm.land/lipgloss/v2` v2.0.6: layout and styling.
+- `github.com/creack/pty` v1.1.24: PTY creation and resize.
+- `github.com/muesli/cancelreader` and `github.com/charmbracelet/x/term`, `x/ansi`: already required by Bubble Tea; used directly for cancellable terminal reads, raw mode, and stripping escape codes from log lines.
+- `github.com/charmbracelet/x/vt` v0.1.0: **tests only**, to assert on what the end-to-end TUI test renders. It is not linked into DevDock; DevDock still contains no terminal emulator.
+- Bubbles was approved but not needed at first: the lists, log tail, and help line are a few dozen lines each. It was added later for the task form (ADR-015).
+
+**Decisions:**
+- Running `devdock` without arguments in a terminal opens the TUI; otherwise it prints help.
+- Interactive processes run as session leaders (`Setsid`, `Setctty`) on a new PTY, so their process group ID equals their PID and the M2 stop and cleanup logic applies. Their stop signal is SIGHUP (as when a terminal window closes), because interactive shells ignore SIGTERM; SIGKILL follows after the grace period.
+- The PTY master is duplicated as a non-blocking descriptor registered with Go's poller. A spike showed that closing the blocking descriptor returned by creack/pty does not interrupt a pending read, which would leak the reader goroutine. Window-size changes use `SyscallConn().Control` rather than `pty.Setsize`, whose use of `Fd()` raced with closing the master (found by the race detector).
+- The supervisor drains the master continuously, keeping 256 KiB of raw output, a mode tracker, and the usual line log, whether or not anyone is attached. While a session is attached, a slow client slows the program, as a real terminal would.
+- Attach is a handoff, not an embedded pane: Bubble Tea releases the terminal, DevDock proxies raw bytes in both directions, then Bubble Tea redraws. One client may attach to a process at a time.
+- Detach key: `Ctrl-]`, recognized in the legacy byte form and in the kitty keyboard and modifyOtherKeys encodings. Pressing it twice within 300 ms sends it to the program.
+- On attach, DevDock re-applies the terminal modes the program enabled (alternate screen, cursor keys, mouse, bracketed paste, focus events, cursor visibility, kitty keyboard flags). For full-screen programs it nudges the PTY size so the program redraws; for others it replays up to 16 KiB of recent output. On detach it resets those modes.
+- Stdin reads during attach use `cancelreader`, so detaching does not swallow the next keystroke meant for the TUI.
+- `devdock workspace start` (CLI) skips interactive processes with a warning, since it cannot attach to them.
+- Quitting the TUI while processes run asks for confirmation, then stops them all; pressing `q` again while stopping kills them. Closing the terminal (SIGHUP) or SIGTERM also stops them.
+
+**Limitations:**
+- Without a terminal emulator, a reattached line-based program shows only the replayed tail, and a full-screen program depends on redrawing when its size changes. Programs that ignore SIGWINCH show a blank screen until they next draw.
+- Background jobs of an interactive shell that ignore SIGHUP and leave its process group are not cleaned up.
+- Tested with bash and vim through a PTY driver; coding-agent CLIs were not exercised.
+
+## ADR-010: Claude Code interactive agents (M4)
+
+**Status:** Accepted (2026-11-24)
+
+**Scope:** interactive agent sessions only. Headless runs were deferred here and added later (ADR-014).
+
+**Verified against Claude Code 2.1.311** (spike with the cheapest model, in a temporary directory; recorded payloads are anonymized fixtures in `internal/agent/claude/testdata/`):
+- `--session-id <uuid>` sets the session identity; every hook payload's `session_id` matches it, so DevDock owns the provider session ID.
+- `--settings '<json>'` adds hooks without replacing the user's own. Claude Code runs each hook command through a shell, with the event's JSON object on stdin.
+- Events used: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop`, `SessionEnd` (with `reason`), and `Notification` with `notification_type` `idle_prompt` (after about 60 s idle) or `permission_prompt`.
+- Events carrying `agent_id` come from subagents (for example a background verification agent running after `Stop`) and do not describe the main agent.
+- `--permission-mode manual` appears in payloads as `"default"`.
+- Unknown event names in `--settings` do not break the other hooks.
+- On first use in a directory, Claude Code shows a workspace-trust dialog (default "No, exit") before any hook runs.
+
+**Decisions:**
+- Agents are configured per workspace under `agents:` (provider, optional mode/working_dir/model/permission_mode/allowed_tools/auto_start). Agent and process names share one namespace. `permission_mode` defaults to `manual`; `bypassPermissions` is rejected, and DevDock never passes `--dangerously-skip-permissions`, `--tmux`, or `--bg`. Agents default to `auto_start: false`.
+- An agent session is an interactive PTY process run by the supervisor; attach, detach, and stop work as for any interactive process.
+- Hooks run `devdock internal agent-hook --events <file>`, which appends the payload as one JSON line to a per-session file under `$XDG_STATE_HOME/devdock/agents/`. The command never creates files, rejects non-objects and payloads over 1 MiB, and always exits 0 so a recording failure cannot disturb the agent. DevDock polls each session's file every 200 ms. No socket or daemon is involved.
+- `internal/agent/claude` is the only package that knows Claude Code's flags and payloads. It maps them to provider-neutral `domain.AgentEvent`s; anything it does not recognize carries no state. Agent state transitions live in `domain.NextAgentState`.
+- Agent state is separate from process state: `starting` until the first event, then `idle`, `working`, or `waiting_for_input`; `stopped` on `SessionEnd` or a clean exit; `failed` on an abnormal exit without `SessionEnd`; `unknown` when it cannot be determined (for example a process not confirmed stopped at shutdown).
+- The TUI polls agent states every 500 ms, shows them in place of the PID with the age of the last event, highlights `waiting_for_input`, and flags workspaces with waiting agents.
+- `doctor` checks the provider executable and warns when its version differs from the verified one.
+- Agent state is kept in memory only until persistence is introduced (M5).
+
+**Limitations:**
+- When the user denies a permission request or interrupts a turn, Claude Code sends no hook event (verified, including no `idle_prompt` afterwards). The agent then keeps showing `waiting_for_input` or `working` until the next prompt or the end of the session; the event age shown in the TUI makes this visible.
+- Before the trust dialog is answered, the agent stays `starting`.
+- A different Claude Code version may rename or reshape events; unrecognized events leave the state unchanged and `doctor` warns.
+- Starting DevDock from inside a Claude Code session passes Claude's child-session marker to the agent, which then reports that transcript saving is off. This does not happen when DevDock is started from a normal terminal.
+
+## ADR-011: Tasks and SQLite persistence (M5)
+
+**Status:** Accepted (2026-11-24)
+
+**Persistence:** SQLite through `modernc.org/sqlite` v1.62.0 (pure Go, no C toolchain), at `$XDG_DATA_HOME/devdock/devdock.db` (default `~/.local/share/devdock/devdock.db`). It was chosen over JSON files because the CLI and the TUI write at the same time, and because tasks, history, agent sessions, and (from M6/M7) worktrees and dependencies are relational. The database runs in WAL mode with a 5 s busy timeout and foreign keys on. Schema changes are numbered migrations embedded in the binary; existing migrations never change, and a database from a newer DevDock is refused. All access goes through the `app.TaskStore` port (`internal/storage/sqlite`).
+
+**Decisions:**
+- Tasks have sequential IDs shown as `T<n>` (`AUTOINCREMENT`, never reused). They reference configuration by name: project, optional workspace, and an assignee `workspace/agent`. A task whose project is no longer configured is kept and flagged.
+- Task state (`pending`, `assigned`, `in_progress`, `blocked`, `completed`, `failed`, `cancelled`) changes only on the user's request, through explicit transitions (`domain.CanTransitionTask`); completed and failed tasks can be reopened, cancelled tasks cannot. Process and agent outcomes never change a task's state.
+- Concurrent writers are detected with a version number per task (optimistic concurrency); the service retries a few times by re-reading.
+- Criteria are either checked by the user or verified by running a managed process of the task's workspace (10 min timeout). Run results are recorded as evidence. Completing a task with unmet criteria is refused unless forced, and a forced completion is recorded in the history.
+- History records creation, edits, assignment, state changes, criterion checks and runs, and agent starts. Agent sessions are recorded (provider session ID, agent, linked task, start/end, final state), best effort, whenever a session starts or ends. Prompts, agent output, environment, and secrets are not stored.
+- "Work on a task" starts the assigned agent with the task (title, description, criteria, and a note that the user decides completion) as its first prompt, passed as one argument after `--` (verified with Claude Code 2.1.311, including prompts starting with `-`; at most 32 KiB). It is available only in the TUI, after a popup showing the prompt, because agent sessions live only as long as the DevDock process that started them (ADR-005). The CLI's `devdock task prompt` prints the prompt. Starting work moves the task to `in_progress`.
+- Tasks are created and edited with the CLI; the TUI's Tasks view (`t`) shows tasks and changes their state, criteria, and work. (Amended by ADR-015: the TUI can create and edit tasks too.)
+- `devdock task export` writes every task with its history and sessions as JSON, as a simple backup.
+
+**Limitations:**
+- Agent session records are written best effort; if the database is unavailable, sessions still work and the TUI's Tasks view explains the problem.
+- There is no task deletion; cancel instead.
+
+## ADR-012: Task worktrees (M6)
+
+**Status:** Accepted (2026-11-24)
+
+**Verified with Git 2.56.1:** `worktree list --porcelain` output; `worktree remove` refusing a worktree with modified or untracked files unless `--force`; `worktree add -b` refusing an existing branch; `status --porcelain=v1 -z`; `rev-list --count`.
+
+**Decisions:**
+- One worktree per task. It goes next to the repository, in `<parent>/<repo>.worktrees/T<n>-<slug>`, on branch `devdock/T<n>-<slug>`; the slug is the task title in lowercase ASCII, at most 40 characters. Existing directories are never overwritten. If the branch exists from an earlier worktree (and is not checked out elsewhere), it is checked out again so work continues.
+- The branch starts from the branch checked out in the project's repository (or the checked-out commit if HEAD is detached), unless `--base` names another ref. Both the ref and the commit it resolved to are recorded.
+- A project that is a subdirectory of a repository gets a worktree of the whole repository; processes and agents use the same subdirectory inside it.
+- When a task has an active worktree, its criteria processes and its agent run in the corresponding directory inside the worktree, and the agent's prompt says it works on a separate branch and should commit there without merging or pushing.
+- `devdock task review` shows uncommitted changes, commits on the branch, and the diff since the base, and prints the commands to merge the branch. DevDock never commits, merges, pushes, resets, or cleans.
+- Removing a worktree with uncommitted or untracked changes is refused unless `--force` (CLI only; the TUI never forces), and a forced removal is recorded with the number of discarded changes. Branches are never deleted automatically; `--delete-branch` uses `git branch -d`, which refuses unmerged branches. A worktree whose directory was deleted by hand is cleaned out of Git's records with `git worktree prune`, which only affects records of missing directories.
+- `internal/git` runs `git -C <dir> ...` from argument lists with `GIT_TERMINAL_PROMPT=0`, `LC_ALL=C`, and `GIT_OPTIONAL_LOCKS=0`; refs from users are passed after `--end-of-options`. It uses the user's Git configuration; tests use an empty one.
+- Worktree records live in the task database (migration 2); creation and removal are task history entries.
+- `doctor` reports git and whether each project is in a repository, as warnings: nothing else needs Git.
+
+**Limitations:**
+- Claude Code asks whether to trust each new worktree directory the first time an agent starts there.
+- Dependencies that are not committed (for example `node_modules`) are not present in a new worktree; install them with a process of your own.
+- A process definition has one active run at a time, so the same process cannot run in the repository and in a worktree simultaneously.
+
+## ADR-013: Multi-agent orchestration (M7)
+
+**Status:** Accepted (2026-11-24)
+
+**Decisions:**
+- Tasks can depend on other tasks of the same project (`devdock task depend <task> --on ...`, migration 3). A dependency that would create a cycle is refused; the check runs inside the database transaction that adds it.
+- Readiness is a pure function (`domain.Assess`) of a task, its dependencies, and its sessions. A task is ready when it is pending or assigned, has an assignee, every dependency is `completed` (reviewed by the user, not merely finished by an agent), and it has never had an agent session. Otherwise the reason is shown: waiting for a dependency, blocked (by the user, or a dependency failed or was cancelled), unassigned, needs review (a session ended), needs attention (a session failed or an agent could not be started), or in progress without a session.
+- `app.Orchestrator` keeps no plan: each step recomputes readiness from the task database and the running sessions, then starts agents on ready tasks in dependency order while fewer than `orchestration.max_agents` (config, default 2, 1–16) sessions run. All running agent sessions count, including ones started by hand. Recorded sessions mean a task is never started twice, even after DevDock restarts.
+- Every orchestrated task works in its own worktree, created if needed; tasks whose project cannot have one (not a Git repository, conflicting branch or directory) are blocked with the reason.
+- Agent sessions started for a task run as their own process instance (`<agent>.t<task>`), so several tasks assigned to the same agent definition can run in parallel.
+- Handoff: an agent's first prompt lists the tasks it builds on, with their state and branch, and says if a branch is not merged into the code the task starts from; the run plan shows the same warning. Worktrees still start from the checked-out branch, so the user merges reviewed work first.
+- When a task's session ends, the run verifies its process criteria once, in the background, as evidence.
+- Runs happen only in the TUI (`o` for the Run view, `R` to start or pause), because agent sessions live only as long as the DevDock process (ADR-005). Starting a run asks for confirmation and lists the tasks that would start, their agents and permission modes, and merge warnings. The Run view has an inbox of agents waiting for input (`i` attaches to the longest-waiting). `devdock task graph` shows the plan from the CLI, without running sessions.
+- Never automatic: merging, pushing, removing worktrees, forcing, completing or failing or blocking tasks, and retrying failed starts or sessions. Pausing a run leaves running agents alone.
+
+**Limitations:**
+- Headless agents are still deferred, so every orchestrated agent is an interactive session whose permission prompts the user answers through the inbox.
+- Readiness is checked every agent poll (500 ms); there are no priorities beyond dependency and ID order.
+- A run stops when the TUI exits; starting it again resumes from the recorded state.
+- With several sessions of one agent definition running, the Workspaces view shows that agent's most recently started session; the Run view lists each task's session.
+
+## ADR-014: Headless agents
+
+**Status:** Accepted (2026-11-24)
+
+**Verified against Claude Code 2.1.311** (two runs with the cheapest model, capped with `--max-budget-usd 0.05`, in a temporary directory):
+- Hooks run in print mode (`-p`) as in interactive sessions; the prompt after `--` is accepted, including one starting with `-`.
+- With `--permission-prompts none`, an action needing approval triggers `PermissionRequest` and is denied at once; no `PermissionDenied` event follows.
+- The process exits 0 even when the agent could not do what it was asked. Exit status says the session ended, not that the work succeeded.
+- The model may use a different tool than expected (it wrote a file with `Bash` rather than `Write`), so `allowed_tools` must name the tools the agent actually needs.
+
+**Decisions:**
+- Agents may have `mode: headless`. A headless session runs `claude --print --permission-prompts none` with the task as its prompt, as a managed process (no PTY, stdin from `/dev/null`). Only `allowed_tools` and the permission mode grant actions; nothing is ever approved on the fly. `bypassPermissions` stays rejected.
+- `max_budget_usd` caps a headless session's spend (`--max-budget-usd`); it applies to headless agents only. `doctor` warns about a headless agent without one. DevDock sets no default budget.
+- Headless agents need a task: they cannot `auto_start`, and starting one without a prompt is refused. The prompt adds a note that nothing can be approved during the run.
+- State comes from the same hooks as interactive sessions, with two differences (`domain.NextAgentStateFor`): a permission request is recorded as denied (`Denied`, shown as "denied: Bash") and the agent keeps working, never waiting for input; and the session ends `completed` on exit 0 (or after `SessionEnd`), `failed` on a failing exit. `completed` means only that the session ran to its end.
+- `devdock task work <task>` runs a headless agent in the foreground: it streams the agent's output, stops it on Ctrl-C, verifies the task's process criteria when it ends, and leaves the task for review. Interactive agents are still started from the TUI. Headless agents can also be started from the TUI (`w`) and by multi-agent runs, which then need no inbox answers.
+
+**Limitations:**
+- Only the final text of a headless session is shown (Claude Code's default text output); intermediate steps are visible through the agent state and the hook events.
+- Denials are known only by tool name.
+
+## ADR-015: Creating and editing tasks in the TUI
+
+**Status:** Accepted (2026-11-24)
+
+**Decisions:**
+- The Tasks view opens a form to create a task (`n`) or edit the selected one (`e`): project, workspace, title, description, criteria, assignee, and dependencies. `tab`/`shift+tab` move between fields, `←`/`→` choose, `ctrl+s` saves, `esc` cancels; a project's only workspace is preselected. Errors keep the form open.
+- Criteria are one per line; a line `run:<process> <text>` is verified by running that process. Editing keeps existing criteria and adds new ones, matching `devdock task edit`. A task's project and workspace cannot be changed.
+- Saving goes through the same task service as the CLI (create or edit, then assign, then dependencies), so validation and history are identical.
+- Text fields use `charm.land/bubbles/v2` v2.2.1 (`textinput`, `textarea`), which brings small transitive modules including clipboard support.
+- `ctrl+s` reaches DevDock in a real terminal because the TUI runs in raw mode, where flow control is off (checked in an end-to-end test).

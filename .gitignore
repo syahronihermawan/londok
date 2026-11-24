@@ -1,0 +1,13 @@
+# Build output
+/bin/
+/devdock
+/dist/
+
+# Test and coverage output
+/coverage.out
+
+# Runtime logs and local secrets
+*.log
+.env
+.env.*
+!.env.example

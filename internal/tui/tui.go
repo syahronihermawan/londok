@@ -1,0 +1,776 @@
+// Package tui implements DevDock's interactive terminal UI with Bubble Tea.
+//
+// All state lives in the model and changes only in Update. Blocking work
+// (starting and stopping processes) runs in tea.Cmds, and supervisor events
+// arrive as messages, so the UI stays responsive while processes start,
+// stop, or produce output.
+package tui
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/helloEmsah/devdock/internal/app"
+	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/helloEmsah/devdock/internal/terminal"
+)
+
+// Service is the part of the application layer the TUI uses.
+type Service interface {
+	Processes() []domain.ProcessStatus
+	StartWorkspace(ctx context.Context, project, workspace string, opts app.StartOptions) (app.StartResult, error)
+	StopWorkspace(ctx context.Context, project, workspace string, opts app.StopOptions) ([]app.StopResult, error)
+	StartProcess(ctx context.Context, project, workspace, process string, opts app.StartOptions) (domain.ProcessID, error)
+	StopProcess(ctx context.Context, id domain.ProcessID, opts app.StopOptions) error
+	Logs(id domain.ProcessID, maxLines int) ([]domain.LogLine, error)
+	Attach(ctx context.Context, id domain.ProcessID, size domain.TerminalSize) (app.TerminalSession, error)
+	StartAgent(ctx context.Context, project, workspace, agent string, opts app.StartOptions) (domain.AgentID, error)
+	Agents() []domain.AgentStatus
+	Subscribe(buffer int) app.Subscription
+	Shutdown(ctx context.Context) error
+}
+
+// Run shows the TUI until the user quits or ctx is cancelled. When the user
+// quits with processes running, they are stopped first. The caller should
+// still shut the service down afterwards for the other exit paths.
+//
+// tasks may be nil, for example when the task database cannot be opened;
+// tasksErr then explains why in the Tasks view.
+func Run(ctx context.Context, svc Service, tasks Tasks, orch Orchestrator, tasksErr error, projects []domain.Project, in *os.File, out *os.File) error {
+	sub := svc.Subscribe(4096)
+	defer sub.Close()
+	m := newModel(ctx, svc, projects, sub)
+	m.tasks = tasks
+	m.orch = orch
+	if e, ok := tasks.(TaskEditor); ok {
+		m.editor = e
+	}
+	if tasksErr != nil {
+		m.taskErr = tasksErr.Error()
+	}
+	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out))
+	_, err := p.Run()
+	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+const (
+	logLines       = 500
+	paneWorkspaces = 0
+	paneProcesses  = 1
+	quitNone       = 0
+	quitConfirm    = 1
+	quitStopping   = 2
+)
+
+type (
+	eventMsg     domain.ProcessEvent
+	eventsClosed struct{}
+	opDoneMsg    struct {
+		text string
+		err  error
+	}
+	attachReadyMsg struct {
+		name string
+		sess app.TerminalSession
+	}
+	attachDoneMsg struct {
+		name   string
+		result terminal.Result
+		err    error
+	}
+	shutdownDoneMsg struct{ err error }
+	agentTickMsg    struct{}
+)
+
+// agentPoll is how often agent states are refreshed. Agent state comes from
+// the agent's own event files, which are not part of the supervisor's event
+// stream.
+const agentPoll = 500 * time.Millisecond
+
+// wsRow is a selectable workspace in the left pane.
+type wsRow struct {
+	project   domain.Project
+	workspace domain.Workspace
+}
+
+// entry is a row in the process pane: a process or an agent definition.
+// Agents run as interactive processes, so most actions treat both alike.
+type entry struct {
+	Name      string
+	Mode      domain.Mode
+	AutoStart bool
+	// Agent is set for agents; Provider names their provider.
+	Agent    bool
+	Provider string
+}
+
+// entries lists the workspace's processes followed by its agents.
+func (r wsRow) entries() []entry {
+	var list []entry
+	for _, def := range r.workspace.Processes {
+		list = append(list, entry{Name: def.Name, Mode: def.Mode, AutoStart: def.AutoStart})
+	}
+	for _, def := range r.workspace.Agents {
+		list = append(list, entry{Name: def.Name, Mode: def.Mode, AutoStart: def.AutoStart, Agent: true, Provider: def.Provider})
+	}
+	return list
+}
+
+type model struct {
+	ctx      context.Context
+	svc      Service
+	sub      app.Subscription
+	projects []domain.Project
+	rows     []wsRow
+
+	focus      int
+	wsCursor   int
+	procCursor int
+
+	// statuses holds the latest run of each process definition, keyed by
+	// "project/workspace/process".
+	statuses map[string]domain.ProcessStatus
+	procByID map[domain.ProcessID]domain.ProcessStatus
+	// agents holds the latest session of each agent definition, keyed like
+	// statuses.
+	agents map[string]domain.AgentStatus
+	now    func() time.Time
+	logID  domain.ProcessID
+	logs   []string
+
+	width, height int
+	message       string
+	messageIsErr  bool
+	quit          int
+	showHelp      bool
+
+	view       int
+	tasks      Tasks
+	taskErr    string
+	taskList   []domain.Task
+	taskCursor int
+	confirm    *confirm
+	// reviews caches each task's worktree summary; a nil entry means the
+	// task has no worktree.
+	reviews   map[domain.TaskID]*app.WorktreeReview
+	reviewErr map[domain.TaskID]string
+
+	editor TaskEditor
+	form   *taskForm
+
+	orch      Orchestrator
+	runActive bool
+	stepping  bool
+	runPlan   app.RunPlan
+	runCursor int
+	// allAgents is every known agent session, for the inbox.
+	allAgents []domain.AgentStatus
+}
+
+func newModel(ctx context.Context, svc Service, projects []domain.Project, sub app.Subscription) *model {
+	m := &model{ctx: ctx, svc: svc, sub: sub, projects: projects, statuses: map[string]domain.ProcessStatus{},
+		procByID: map[domain.ProcessID]domain.ProcessStatus{},
+		agents:   map[string]domain.AgentStatus{}, now: time.Now,
+		reviews: map[domain.TaskID]*app.WorktreeReview{}, reviewErr: map[domain.TaskID]string{}}
+	for _, p := range projects {
+		for _, w := range p.Workspaces {
+			m.rows = append(m.rows, wsRow{project: p, workspace: w})
+		}
+	}
+	m.refreshStatuses()
+	m.refreshAgents()
+	m.loadLogs()
+	return m
+}
+
+func (m *model) Init() tea.Cmd { return tea.Batch(m.waitEvent(), agentTick()) }
+
+func agentTick() tea.Cmd {
+	return tea.Tick(agentPoll, func(time.Time) tea.Msg { return agentTickMsg{} })
+}
+
+func (m *model) refreshAgents() {
+	clear(m.agents)
+	m.allAgents = m.svc.Agents()
+	for _, st := range m.allAgents {
+		key := defKey(st.Project, st.Workspace, st.Agent)
+		// Sessions of task instances have their own run numbers, so the
+		// latest session is the most recently started one.
+		if cur, ok := m.agents[key]; ok && cur.StartedAt.After(st.StartedAt) {
+			continue
+		}
+		m.agents[key] = st
+	}
+}
+
+func (m *model) waitEvent() tea.Cmd {
+	return func() tea.Msg {
+		ev, ok := <-m.sub.Events()
+		if !ok {
+			return eventsClosed{}
+		}
+		return eventMsg(ev)
+	}
+}
+
+func defKey(project, workspace, process string) string {
+	return project + "/" + workspace + "/" + process
+}
+
+func statusKey(st domain.ProcessStatus) string {
+	return defKey(st.Project, st.Workspace, st.Process)
+}
+
+func (m *model) refreshStatuses() {
+	clear(m.statuses)
+	clear(m.procByID)
+	for _, st := range m.svc.Processes() {
+		m.recordStatus(st)
+	}
+}
+
+// recordStatus keeps the latest run per process name, and every run by ID.
+func (m *model) recordStatus(st domain.ProcessStatus) {
+	m.procByID[st.ID] = st
+	key := statusKey(st)
+	if cur, ok := m.statuses[key]; ok && cur.Run > st.Run {
+		return
+	}
+	m.statuses[key] = st
+}
+
+func (m *model) selectedRow() (wsRow, bool) {
+	if m.wsCursor < 0 || m.wsCursor >= len(m.rows) {
+		return wsRow{}, false
+	}
+	return m.rows[m.wsCursor], true
+}
+
+// selectedProcess returns the selected entry and the status of its latest
+// process run.
+func (m *model) selectedProcess() (wsRow, entry, domain.ProcessStatus, bool) {
+	row, ok := m.selectedRow()
+	entries := row.entries()
+	if !ok || m.procCursor < 0 || m.procCursor >= len(entries) {
+		return wsRow{}, entry{}, domain.ProcessStatus{}, false
+	}
+	def := entries[m.procCursor]
+	st, started := m.entryStatus(row, def)
+	return row, def, st, started
+}
+
+// entryStatus returns the latest process run of an entry. An agent's latest
+// session may run under a task instance name ("claude.t3"), so agents are
+// looked up through their session's process ID.
+func (m *model) entryStatus(row wsRow, e entry) (domain.ProcessStatus, bool) {
+	key := defKey(row.project.Name, row.workspace.Name, e.Name)
+	if e.Agent {
+		if a, ok := m.agents[key]; ok {
+			if st, ok := m.procByID[a.ProcessID]; ok {
+				return st, true
+			}
+		}
+	}
+	st, ok := m.statuses[key]
+	return st, ok
+}
+
+func (m *model) loadLogs() {
+	m.logs = nil
+	_, _, st, ok := m.selectedProcess()
+	if !ok {
+		m.logID = ""
+		return
+	}
+	m.logID = st.ID
+	lines, err := m.svc.Logs(st.ID, logLines)
+	if err != nil {
+		return
+	}
+	for _, l := range lines {
+		m.logs = append(m.logs, cleanLine(l.Text))
+	}
+}
+
+// cleanLine removes escape sequences and control characters so program
+// output cannot disturb the TUI layout.
+func cleanLine(s string) string {
+	s = ansi.Strip(s)
+	return stripControls(s)
+}
+
+func stripControls(s string) string {
+	b := []rune{}
+	for _, r := range s {
+		switch {
+		case r == '\t':
+			b = append(b, ' ', ' ', ' ', ' ')
+		case r < 0x20 || r == 0x7f:
+		default:
+			b = append(b, r)
+		}
+	}
+	return string(b)
+}
+
+func (m *model) running() []domain.ProcessStatus {
+	var list []domain.ProcessStatus
+	for _, st := range m.statuses {
+		if !st.State.Terminal() {
+			list = append(list, st)
+		}
+	}
+	slices.SortFunc(list, func(a, b domain.ProcessStatus) int { return cmp.Compare(a.ID, b.ID) })
+	return list
+}
+
+func (m *model) terminalSize() domain.TerminalSize {
+	size := domain.TerminalSize{Cols: m.width, Rows: m.height}
+	if !size.Valid() {
+		return domain.DefaultTerminalSize
+	}
+	return size
+}
+
+func (m *model) setMessage(text string, isErr bool) {
+	m.message, m.messageIsErr = text, isErr
+}
+
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if cmd, ok := m.handleRunMsg(msg); ok {
+		return m, cmd
+	}
+	if m.form != nil {
+		switch msg := msg.(type) {
+		case formSavedMsg:
+			m.form.saving = false
+			if msg.err != nil {
+				m.form.err = msg.err.Error()
+				return m, nil
+			}
+			m.form = nil
+			m.setMessage(msg.text, false)
+			return m, tea.Batch(m.loadTasks(), m.loadReview())
+		case tea.KeyPressMsg, tea.PasteMsg:
+			return m, m.updateForm(msg)
+		}
+	}
+	switch msg := msg.(type) {
+	case runStartMsg:
+		m.orch.ClearErrors()
+		m.runActive = true
+		m.setMessage("run started", false)
+		return m, m.step()
+
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+
+	case eventMsg:
+		m.handleEvent(domain.ProcessEvent(msg))
+		return m, m.waitEvent()
+
+	case eventsClosed:
+		// The supervisor shut down; nothing more will happen.
+		if m.quit == quitStopping {
+			return m, nil
+		}
+
+	case opDoneMsg:
+		if msg.err != nil {
+			m.setMessage(msg.err.Error(), true)
+		} else if msg.text != "" {
+			m.setMessage(msg.text, false)
+		}
+
+	case attachReadyMsg:
+		cmd := &attachCommand{ctx: m.ctx, sess: msg.sess}
+		return m, tea.Exec(cmd, func(err error) tea.Msg {
+			// Bubble Tea calls this after Run has returned.
+			return attachDoneMsg{name: msg.name, result: cmd.result, err: err}
+		})
+
+	case attachDoneMsg:
+		switch {
+		case msg.err != nil:
+			m.setMessage(fmt.Sprintf("attach to %s: %v", msg.name, msg.err), true)
+		case msg.result == terminal.Exited:
+			m.setMessage(msg.name+" exited", false)
+		default:
+			m.setMessage("detached from "+msg.name+"; it is still running", false)
+		}
+		m.refreshStatuses()
+		m.loadLogs()
+
+	case shutdownDoneMsg:
+		return m, tea.Quit
+
+	case agentTickMsg:
+		m.refreshAgents()
+		cmds := []tea.Cmd{agentTick(), m.runTick()}
+		if m.view == viewTasks {
+			cmds = append(cmds, m.loadTasks())
+		}
+		return m, tea.Batch(cmds...)
+
+	case tasksLoadedMsg:
+		if msg.err != nil {
+			m.setMessage(msg.err.Error(), true)
+			return m, nil
+		}
+		first := len(m.taskList) == 0
+		m.taskList = msg.tasks
+		m.taskCursor = clamp(m.taskCursor, 0, len(m.taskList)-1)
+		if first {
+			return m, m.loadReview()
+		}
+
+	case editFormMsg:
+		if msg.err != nil {
+			m.setMessage(msg.err.Error(), true)
+			return m, nil
+		}
+		m.form = editTaskForm(m.projects, m.width, msg.task, msg.deps)
+
+	case reviewMsg:
+		delete(m.reviewErr, msg.id)
+		m.reviews[msg.id] = msg.review
+		if msg.err != nil {
+			m.reviewErr[msg.id] = msg.err.Error()
+		}
+
+	case worktreePlanMsg:
+		if msg.err != nil {
+			m.setMessage(msg.err.Error(), true)
+			return m, nil
+		}
+		t, plan := msg.task, msg.plan
+		body := fmt.Sprintf("path:   %s\nbranch: %s (from %s)", plan.Path, plan.Branch, plan.BaseRef)
+		if plan.ReuseBranch {
+			body = fmt.Sprintf("path:   %s\nbranch: %s (existing branch, checked out again)", plan.Path, plan.Branch)
+		}
+		m.confirm = &confirm{
+			title: "Create a worktree for " + t.ID.String() + "?",
+			body:  body + "\n\nThe task's criteria and agent will then run there.",
+			cmd: m.taskOp("created a worktree for "+t.ID.String(), func(ctx context.Context) error {
+				_, err := m.tasks.CreateWorktree(ctx, t.ID, "")
+				return err
+			}),
+		}
+
+	case taskChangedMsg:
+		if msg.err != nil {
+			m.setMessage(msg.err.Error(), true)
+		} else {
+			m.setMessage(msg.text, false)
+		}
+		return m, tea.Batch(m.loadTasks(), m.loadReview())
+
+	case unmetMsg:
+		nums := make([]string, len(msg.unmet))
+		for i, n := range msg.unmet {
+			nums[i] = fmt.Sprint(n)
+		}
+		id := msg.task.ID
+		m.confirm = &confirm{
+			title: "Complete " + id.String() + " with unmet criteria?",
+			body:  fmt.Sprintf("Criteria %s are neither checked nor passed.\nThe history will record that they were unmet.", strings.Join(nums, ", ")),
+			cmd: m.taskOp(id.String()+" completed", func(ctx context.Context) error {
+				_, err := m.tasks.Complete(ctx, id, "", true)
+				return err
+			}),
+		}
+
+	case tea.KeyPressMsg:
+		return m.handleKey(msg)
+	}
+	return m, nil
+}
+
+func (m *model) handleEvent(ev domain.ProcessEvent) {
+	switch ev.Type {
+	case domain.EventState:
+		m.recordStatus(ev.Status)
+		if _, _, st, ok := m.selectedProcess(); ok && st.ID != m.logID {
+			m.loadLogs()
+		}
+	case domain.EventOutput:
+		if ev.ID == m.logID {
+			m.logs = append(m.logs, cleanLine(ev.Line.Text))
+			if len(m.logs) > logLines {
+				m.logs = slices.Delete(m.logs, 0, len(m.logs)-logLines)
+			}
+		}
+	case domain.EventLagged:
+		m.refreshStatuses()
+		m.loadLogs()
+	}
+}
+
+func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	if m.confirm != nil {
+		c := m.confirm
+		switch key {
+		case "y", "Y":
+			m.confirm = nil
+			return m, c.cmd
+		case "n", "N", "esc", "q":
+			m.confirm = nil
+		}
+		return m, nil
+	}
+	switch m.quit {
+	case quitConfirm:
+		switch key {
+		case "y", "Y", "enter":
+			m.quit = quitStopping
+			return m, m.shutdown()
+		case "n", "N", "esc", "q":
+			m.quit = quitNone
+		}
+		return m, nil
+	case quitStopping:
+		if key == "q" || key == "ctrl+c" {
+			m.setMessage("killing remaining processes", true)
+			return m, m.forceStopAll()
+		}
+		return m, nil
+	}
+
+	if key == "q" || key == "ctrl+c" {
+		if len(m.running()) == 0 {
+			return m, tea.Quit
+		}
+		m.quit = quitConfirm
+		return m, nil
+	}
+	if m.view == viewTasks {
+		if key == "o" {
+			m.view = viewRun
+			return m, m.loadPlan()
+		}
+		return m.handleTaskKey(key)
+	}
+	if m.view == viewRun {
+		return m.handleRunKey(key)
+	}
+	switch key {
+	case "t":
+		m.view = viewTasks
+		return m, m.loadTasks()
+	case "o":
+		m.view = viewRun
+		return m, m.loadPlan()
+	case "?":
+		m.showHelp = !m.showHelp
+	case "tab", "left", "right", "h", "l":
+		m.focus = 1 - m.focus
+	case "up", "k":
+		m.move(-1)
+	case "down", "j":
+		m.move(1)
+	case "s":
+		return m, m.startWorkspace()
+	case "x":
+		return m, m.stopWorkspace()
+	case "enter":
+		if m.focus == paneWorkspaces {
+			m.focus = paneProcesses
+			return m, nil
+		}
+		return m, m.activate()
+	case "a":
+		return m, m.attach()
+	case "d":
+		return m, m.stopProcess()
+	}
+	return m, nil
+}
+
+func (m *model) move(delta int) {
+	if m.focus == paneWorkspaces {
+		m.wsCursor = clamp(m.wsCursor+delta, 0, len(m.rows)-1)
+		m.procCursor = 0
+	} else if row, ok := m.selectedRow(); ok {
+		m.procCursor = clamp(m.procCursor+delta, 0, len(row.entries())-1)
+	}
+	m.loadLogs()
+}
+
+func clamp(v, lo, hi int) int {
+	return max(lo, min(v, hi))
+}
+
+func (m *model) startWorkspace() tea.Cmd {
+	row, ok := m.selectedRow()
+	if !ok {
+		return nil
+	}
+	name := row.project.Name + "/" + row.workspace.Name
+	m.setMessage("starting "+name+"…", false)
+	ctx, svc, size := m.ctx, m.svc, m.terminalSize()
+	return func() tea.Msg {
+		res, err := svc.StartWorkspace(ctx, row.project.Name, row.workspace.Name, app.StartOptions{TerminalSize: size})
+		if err != nil {
+			return opDoneMsg{err: err}
+		}
+		if len(res.Started) == 0 {
+			return opDoneMsg{text: "nothing to start in " + name + " (no process has auto_start enabled)"}
+		}
+		return opDoneMsg{text: fmt.Sprintf("started %s (%d processes)", name, len(res.Started))}
+	}
+}
+
+func (m *model) stopWorkspace() tea.Cmd {
+	row, ok := m.selectedRow()
+	if !ok {
+		return nil
+	}
+	name := row.project.Name + "/" + row.workspace.Name
+	m.setMessage("stopping "+name+"…", false)
+	ctx, svc := m.ctx, m.svc
+	return func() tea.Msg {
+		results, err := svc.StopWorkspace(ctx, row.project.Name, row.workspace.Name, app.StopOptions{})
+		if err != nil {
+			return opDoneMsg{err: err}
+		}
+		if len(results) == 0 {
+			return opDoneMsg{text: "nothing running in " + name}
+		}
+		return opDoneMsg{text: "stopped " + name}
+	}
+}
+
+// activate starts the selected process, or attaches to it if it is a
+// running interactive process.
+func (m *model) activate() tea.Cmd {
+	row, def, st, started := m.selectedProcess()
+	if def.Name == "" {
+		return nil
+	}
+	if started && !st.State.Terminal() {
+		if def.Mode == domain.ModeInteractive {
+			return m.attach()
+		}
+		m.setMessage(def.Name+" is running; its output is shown below", false)
+		return nil
+	}
+	m.setMessage("starting "+def.Name+"…", false)
+	ctx, svc, opts := m.ctx, m.svc, app.StartOptions{TerminalSize: m.terminalSize()}
+	return func() tea.Msg {
+		var err error
+		if def.Agent {
+			_, err = svc.StartAgent(ctx, row.project.Name, row.workspace.Name, def.Name, opts)
+		} else {
+			_, err = svc.StartProcess(ctx, row.project.Name, row.workspace.Name, def.Name, opts)
+		}
+		if err != nil {
+			return opDoneMsg{err: err}
+		}
+		return opDoneMsg{text: "started " + def.Name}
+	}
+}
+
+func (m *model) attach() tea.Cmd {
+	_, def, st, started := m.selectedProcess()
+	switch {
+	case def.Name == "":
+		return nil
+	case def.Mode == domain.ModeHeadless:
+		m.setMessage(def.Name+" is headless: it runs without a terminal; its output is shown below", false)
+		return nil
+	case def.Mode != domain.ModeInteractive:
+		m.setMessage(def.Name+" is not interactive; its output is shown below", true)
+		return nil
+	case !started || st.State != domain.StateRunning:
+		m.setMessage(def.Name+" is not running; press enter to start it", true)
+		return nil
+	}
+	ctx, svc, size := m.ctx, m.svc, m.terminalSize()
+	return func() tea.Msg {
+		sess, err := svc.Attach(ctx, st.ID, size)
+		if err != nil {
+			return opDoneMsg{err: err}
+		}
+		return attachReadyMsg{name: def.Name, sess: sess}
+	}
+}
+
+func (m *model) stopProcess() tea.Cmd {
+	_, def, st, started := m.selectedProcess()
+	if !started || st.State.Terminal() {
+		if def.Name != "" {
+			m.setMessage(def.Name+" is not running", true)
+		}
+		return nil
+	}
+	m.setMessage("stopping "+def.Name+"…", false)
+	ctx, svc := m.ctx, m.svc
+	return func() tea.Msg {
+		if err := svc.StopProcess(ctx, st.ID, app.StopOptions{}); err != nil {
+			return opDoneMsg{err: err}
+		}
+		return opDoneMsg{text: "stopped " + def.Name}
+	}
+}
+
+func (m *model) shutdown() tea.Cmd {
+	ctx, svc := context.WithoutCancel(m.ctx), m.svc
+	return func() tea.Msg {
+		return shutdownDoneMsg{err: svc.Shutdown(ctx)}
+	}
+}
+
+func (m *model) forceStopAll() tea.Cmd {
+	ctx, svc, running := context.WithoutCancel(m.ctx), m.svc, m.running()
+	return func() tea.Msg {
+		for _, st := range running {
+			_ = svc.StopProcess(ctx, st.ID, app.StopOptions{Force: true})
+		}
+		return nil
+	}
+}
+
+// attachCommand runs an attach session while Bubble Tea has released the
+// terminal.
+type attachCommand struct {
+	ctx    context.Context
+	sess   app.TerminalSession
+	in     io.Reader
+	out    io.Writer
+	result terminal.Result
+}
+
+func (c *attachCommand) SetStdin(r io.Reader)  { c.in = r }
+func (c *attachCommand) SetStdout(w io.Writer) { c.out = w }
+func (c *attachCommand) SetStderr(io.Writer)   {}
+
+func (c *attachCommand) Run() error {
+	in, ok := c.in.(*os.File)
+	if !ok {
+		in = os.Stdin
+	}
+	out := c.out
+	if out == nil {
+		out = os.Stdout
+	}
+	// Start from a clean screen; full-screen programs switch to the
+	// alternate screen themselves via the session's initial bytes.
+	fmt.Fprintf(out, "\x1b[2J\x1b[H\x1b[2m[devdock] attached; press %s to detach\x1b[0m\r\n", terminal.DetachKeyName)
+	var err error
+	c.result, err = terminal.Attach(c.ctx, in, out, c.sess)
+	return err
+}
