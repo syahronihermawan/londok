@@ -348,3 +348,14 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - Restarts and log checks follow the supervisor's events in the application layer; the supervisor is unchanged. A crash of a process that restarts rings the bell only; giving up also sends the desktop notification.
 - The CLI's foreground `workspace start` reports processes that did not start, and follows each process's latest run, so a restarted process counts as running.
 - The process form edits `depends_on`, the ready check (`port 5432`, `http <url>`, `log <text>`, optionally followed by `timeout 60s`), and the restart policy, so editing a process keeps them. A process others depend on cannot be removed or renamed.
+
+## ADR-022: Workspaces, processes, and agents from the CLI
+
+**Status:** Accepted (2026-11-25)
+
+**Decisions:**
+- `devdock workspace add/remove`, `devdock process add/edit/remove/suggest`, and `devdock agent add/edit/remove` change the config file through `app.ProjectService`, so the TUI's checks and the YAML editor's guarantees apply (ADR-016, ADR-018, ADR-020, ADR-021). Names are separate arguments: `<project> <workspace> <name>`.
+- A process's command comes after `--` and is passed on word for word, never through a shell; shell syntax in it gets the same warning as in the TUI. `--script <name>` makes the process from a project script (`process suggest` lists them).
+- `edit` changes only what is given: flags for settings, a new command after `--`. A list is cleared with an empty value (`--depends-on ""`); `--env KEY=VALUE` sets and `--unset-env KEY` removes variables.
+- Agent risks (ADR-020) are always printed. Risks that need confirmation and are new to the agent are asked about on a terminal; otherwise the command is refused unless `--yes` is given, so a script cannot quietly let an agent do more. New headless agents get the same $1.00 budget as in the TUI.
+- Commands report that a running DevDock sees the change after a restart. Without a daemon (ADR-005), the CLI cannot see processes or sessions running in an open TUI, so its checks for running processes and agents do not apply there; the checks on tasks, dependencies, and the configuration do.

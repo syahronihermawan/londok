@@ -2,14 +2,11 @@ package tui
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
@@ -737,42 +734,6 @@ func (f *processForm) update(m *model, msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// parseReady reads "port 5432", "http <url>", or "log <text>", optionally
-// followed by "timeout <duration>".
-func parseReady(text string) (domain.ReadyCheck, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return domain.ReadyCheck{}, nil
-	}
-	var c domain.ReadyCheck
-	if i := strings.LastIndex(text, " timeout "); i >= 0 {
-		d, err := time.ParseDuration(strings.TrimSpace(text[i+len(" timeout "):]))
-		if err != nil || d <= 0 {
-			return c, fmt.Errorf("ready check: %q is not a duration such as 30s", strings.TrimSpace(text[i+len(" timeout "):]))
-		}
-		c.Timeout, text = d, strings.TrimSpace(text[:i])
-	}
-	kind, value, _ := strings.Cut(text, " ")
-	value = strings.TrimSpace(value)
-	switch {
-	case value == "":
-		return c, errors.New("ready check: expected port <number>, http <url>, or log <text>")
-	case kind == "port":
-		port, err := strconv.Atoi(value)
-		if err != nil || port < 1 || port > 65535 {
-			return c, fmt.Errorf("ready check: %q is not a port", value)
-		}
-		c.Port = port
-	case kind == "http":
-		c.HTTP = value
-	case kind == "log":
-		c.Log = value
-	default:
-		return c, fmt.Errorf("ready check: unknown kind %q (expected port, http, or log)", kind)
-	}
-	return c, nil
-}
-
 // spec reads the form into a process.
 func (f *processForm) spec() (app.ProcessSpec, error) {
 	words, err := app.SplitCommand(f.command.Value())
@@ -790,7 +751,7 @@ func (f *processForm) spec() (app.ProcessSpec, error) {
 		}
 		env[strings.TrimSpace(k)] = v
 	}
-	ready, err := parseReady(f.ready.Value())
+	ready, err := app.ParseReadyCheck(f.ready.Value())
 	if err != nil {
 		return app.ProcessSpec{}, err
 	}

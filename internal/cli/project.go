@@ -258,7 +258,8 @@ func (a *program) newWorkspaceCommand() *cobra.Command {
 		},
 	}
 
-	return newGroupCommand("workspace", "Inspect and start configured workspaces", list, a.newWorkspaceStartCommand())
+	return newGroupCommand("workspace", "Inspect, start, add, and remove workspaces", list, a.newWorkspaceStartCommand(),
+		a.newWorkspaceAddCommand(), a.newWorkspaceRemoveCommand())
 }
 
 func findProject(cfg *config.Config, name string) (domain.Project, error) {

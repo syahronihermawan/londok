@@ -221,12 +221,14 @@ Scope:
 
 ## M14 — CLI Parity
 
-**Status:** planned; needs a plan.
+**Status:** implemented (2026-11-25). Decisions in ADR-022.
 
 Scope:
 - CLI commands for workspaces, processes, and agents (`devdock workspace add/remove`, `devdock process add/edit/remove`, `devdock agent add/edit/remove`), using the same use cases as the TUI.
 
 ## Open items
+
+- Candidates noted while building M11–M14, not yet planned: health checks while a process runs (restart a process that stops answering), configurable restart limits, starting a criterion's dependencies in `task verify`, and testing on macOS.
 
 - A background supervisor daemon (ADR-005, Option B), so processes outlive DevDock, is unscheduled: it is the largest remaining change.
 

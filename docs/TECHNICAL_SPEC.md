@@ -44,6 +44,14 @@ devdock project inspect <project>
 devdock project add <name> <path> [--workspace <name>]
 devdock project update <project> [--name <name>] [--path <path>]
 devdock project remove <project>                 # never touches the project's files
+devdock workspace add <project> <name> [--no-agent]
+devdock workspace remove <project> <workspace>
+devdock process add <project> <workspace> [name] [flags] -- <command> [args...]   # or --script <name>
+devdock process edit <project> <workspace> <process> [flags] [-- <command> [args...]]
+devdock process remove <project> <workspace> <process>
+devdock process suggest <project> <workspace>
+devdock agent add|edit <project> <workspace> <name> [flags] [--yes]
+devdock agent remove <project> <workspace> <agent>
 devdock workspace list [project]
 devdock workspace start <project> <workspace>   # foreground; Ctrl-C stops, twice kills; skips interactive processes
 devdock task add <project> "<title>" [--workspace W] [--description D | --description-file F] [--criterion TEXT]... [--verify PROCESS=TEXT]...
