@@ -239,15 +239,17 @@ projects:
 	s.send("\t")
 	s.send("\x1b[B")
 	s.send("\r")
-	s.waitFor("started shell")
+	// It starts at the main pane's size, and the pane shows its screen.
+	s.waitFor("started shell", "enter: attach", "tty=true size=66x25")
 	s.send("\r")
-	s.waitFor("[devdock] attached; press Ctrl-] to detach", "tty=true size=100x30")
+	s.waitFor("[devdock] attached; press Ctrl-] to detach", "tty=true size=66x25")
 	s.send("hello\r")
 	s.waitFor("got: hello")
 
-	// Detach: back to the TUI, the process keeps running.
+	// Detach: back to the TUI, the process keeps running, and the pane
+	// shows what it printed while attached.
 	s.send("\x1d")
-	s.waitFor("detached from shell; it is still running", "Workspaces")
+	s.waitFor("detached from shell; it is still running", "Workspaces", "got: hello")
 	screen = s.waitFor("shell")
 	if !strings.Contains(screen, "shell  running") || !strings.Contains(screen, "tty") {
 		t.Errorf("process list missing:\n%s", screen)

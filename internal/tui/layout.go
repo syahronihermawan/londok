@@ -465,6 +465,15 @@ func (m *model) mainPane(w, h int) string {
 	if !started {
 		return box(title, right, []string{faint.Render(" Not started; press enter to start it.")}, w, h, false)
 	}
+	if shown, ok := m.screenProcess(); ok {
+		if lines, ok := m.screenLines(shown.ID, w-2, innerH); ok {
+			hint := " · pgup: log"
+			if shown.State == domain.StateRunning {
+				hint = " · enter: attach" + hint
+			}
+			return box(title+hint, right, lines, w, h, false)
+		}
+	}
 	lines := m.out.lines(m.logs, w-2)
 	end := len(lines) - clamp(m.logScroll, 0, max(len(lines)-innerH, 0))
 	shown := lines[max(end-innerH, 0):end]

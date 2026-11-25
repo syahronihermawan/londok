@@ -194,7 +194,7 @@ func TestTaskConfirmations(t *testing.T) {
 		}
 	}
 	run(t, m, press(m, char('y')))
-	if got := tasks.called(); got != "complete T1 force=false; complete T1 force=true; work T1 120x40" {
+	if got := tasks.called(); got != "complete T1 force=false; complete T1 force=true; work T1 80x35" {
 		t.Errorf("calls = %q", got)
 	}
 	if !strings.Contains(m.message, "started dev/claude for T1") {

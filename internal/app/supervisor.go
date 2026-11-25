@@ -88,6 +88,13 @@ type Supervisor interface {
 	// Attach connects to a running interactive process. Only one session may
 	// be attached to a process at a time.
 	Attach(ctx context.Context, id domain.ProcessID, size domain.TerminalSize) (TerminalSession, error)
+	// Screen returns what an interactive process's terminal shows, one
+	// string per row, with colors and text attributes (SGR sequences) kept.
+	Screen(id domain.ProcessID) ([]string, error)
+	// ResizeTerminal changes the terminal size of an interactive process.
+	// While a session is attached, the session decides the size and this
+	// returns ErrAlreadyAttached.
+	ResizeTerminal(id domain.ProcessID, size domain.TerminalSize) error
 	// Subscribe delivers events published after the call. buffer bounds the
 	// queue; a subscriber that falls behind receives an EventLagged.
 	Subscribe(buffer int) Subscription

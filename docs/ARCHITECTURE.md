@@ -139,7 +139,7 @@ A PTY-backed interactive command differs from a normal process with captured pip
 
 Do not build a terminal emulator. Evaluate an established Go TUI/terminal rendering component and a maintained PTY library. The TUI must not block its event loop while waiting on PTY reads or process termination.
 
-Implemented approach (ADR-009): the TUI hands the whole terminal to an attach session via `tea.Exec`; `internal/terminal` proxies raw bytes to an `app.TerminalSession` and only tracks the mode-setting sequences needed to restore and reset the terminal.
+Implemented approach (ADR-009): the TUI hands the whole terminal to an attach session via `tea.Exec`; `internal/terminal` proxies raw bytes to an `app.TerminalSession` and only tracks the mode-setting sequences needed to restore and reset the terminal. Since ADR-023 the supervisor also feeds each interactive process's output to an established emulator library (`x/vt`), and the TUI shows that screen in its main pane without attaching.
 
 Treat PTY ownership and file-descriptor cleanup as explicit lifecycle concerns.
 

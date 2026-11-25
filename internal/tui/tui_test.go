@@ -28,9 +28,13 @@ type fakeService struct {
 	agents   []domain.AgentStatus
 	logs     map[domain.ProcessID][]domain.LogLine
 	calls    []string
-	err      error
-	sub      fakeSub
-	runtime  map[string]domain.ProcessRuntime
+	// screens are interactive processes' screens; resized records
+	// ResizeTerminal calls, apart from calls since it runs on every refresh.
+	screens map[domain.ProcessID][]string
+	resized []string
+	err     error
+	sub     fakeSub
+	runtime map[string]domain.ProcessRuntime
 	// needDeps makes StartProcess ask for dependencies unless it may start
 	// them.
 	needDeps []string
@@ -114,6 +118,23 @@ func (f *fakeService) Attach(_ context.Context, id domain.ProcessID, size domain
 }
 
 func (f *fakeService) Subscribe(int) app.Subscription { return f.sub }
+
+func (f *fakeService) Screen(id domain.ProcessID) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rows, ok := f.screens[id]
+	if !ok {
+		return nil, app.ErrNotInteractive
+	}
+	return rows, nil
+}
+
+func (f *fakeService) ResizeTerminal(id domain.ProcessID, size domain.TerminalSize) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resized = append(f.resized, string(id)+" "+sizeString(size))
+	return nil
+}
 
 func (f *fakeService) StartAgent(_ context.Context, p, w, a string, opts app.StartOptions) (domain.AgentID, error) {
 	f.record("start-agent " + p + "/" + w + "/" + a + " " + sizeString(opts.TerminalSize))
@@ -234,7 +255,7 @@ func TestStartAndStopWorkspace(t *testing.T) {
 	m := newTestModel(t, svc)
 	run(t, m, press(m, char('s')))
 	run(t, m, press(m, char('x')))
-	if got := svc.called(); got != "start-ws app/dev 120x40; stop-ws app/dev" {
+	if got := svc.called(); got != "start-ws app/dev 80x35; stop-ws app/dev" {
 		t.Errorf("calls = %q", got)
 	}
 	if m.message != "stopped app/dev" || m.messageIsErr {
@@ -324,7 +345,7 @@ func TestProcessActions(t *testing.T) {
 		t.Fatalf("enter on running interactive = %T, want attachReadyMsg", msg)
 	}
 	run(t, m, press(m, char('d')))
-	want := "start app/dev/web 120x40; attach app/dev/shell#2 120x40; stop app/dev/shell#2"
+	want := "start app/dev/web 80x35; attach app/dev/shell#2 120x40; stop app/dev/shell#2"
 	if got := svc.called(); got != want {
 		t.Errorf("calls = %q, want %q", got, want)
 	}
@@ -438,7 +459,7 @@ func TestAgentRows(t *testing.T) {
 		t.Errorf("agent row missing:\n%s", m.render())
 	}
 	run(t, m, press(m, keyEnter))
-	if got := svc.called(); got != "start-agent lib/dev/claude 120x40" {
+	if got := svc.called(); got != "start-agent lib/dev/claude 80x35" {
 		t.Errorf("calls = %q", got)
 	}
 

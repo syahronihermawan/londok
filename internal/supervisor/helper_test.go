@@ -97,6 +97,23 @@ func runHelper(mode string, args []string) {
 	case "fullscreen": // enable alternate screen and bracketed paste, redraw on resize
 		fmt.Print("\x1b[?1049h\x1b[?2004hscreen\r\n")
 		reportResizes("redraw")
+	case "screen": // draw without newlines, ask for the cursor position, show the reply, report resizes
+		old, _ := term.MakeRaw(os.Stdin.Fd())
+		fmt.Print("\x1b[2J\x1b[3;5Hdrawn\x1b[6n")
+		var reply []byte
+		b := make([]byte, 1)
+		for len(reply) < 16 {
+			if n, err := os.Stdin.Read(b); n == 0 || err != nil {
+				break
+			}
+			reply = append(reply, b[0])
+			if b[0] == 'R' {
+				break
+			}
+		}
+		term.Restore(os.Stdin.Fd(), old)
+		fmt.Printf("\x1b[1;1Hreply=%s\x1b[5;1H", strings.Trim(string(reply), "\x1b[R"))
+		reportResizes("winch")
 	case "env":
 		wd, _ := os.Getwd()
 		fmt.Println("var=" + os.Getenv("DD_TEST_VAR"))

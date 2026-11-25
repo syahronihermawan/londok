@@ -125,7 +125,7 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - `charm.land/lipgloss/v2` v2.0.6: layout and styling.
 - `github.com/creack/pty` v1.1.24: PTY creation and resize.
 - `github.com/muesli/cancelreader` and `github.com/charmbracelet/x/term`, `x/ansi`: already required by Bubble Tea; used directly for cancellable terminal reads, raw mode, and stripping escape codes from log lines.
-- `github.com/charmbracelet/x/vt` v0.1.0: **tests only**, to assert on what the end-to-end TUI test renders. It is not linked into DevDock; DevDock still contains no terminal emulator.
+- `github.com/charmbracelet/x/vt` v0.1.0: **tests only**, to assert on what the end-to-end TUI test renders. It is not linked into DevDock; DevDock still contains no terminal emulator. (Amended by ADR-023: the supervisor now uses it to keep each interactive process's screen.)
 - Bubbles was approved but not needed at first: the lists, log tail, and help line are a few dozen lines each. It was added later for the task form (ADR-015).
 
 **Decisions:**
@@ -360,3 +360,24 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - `edit` changes only what is given: flags for settings, a new command after `--`. A list is cleared with an empty value (`--depends-on ""`); `--env KEY=VALUE` sets and `--unset-env KEY` removes variables.
 - Agent risks (ADR-020) are always printed. Risks that need confirmation and are new to the agent are asked about on a terminal; otherwise the command is refused unless `--yes` is given, so a script cannot quietly let an agent do more. New headless agents get the same $1.00 budget as in the TUI.
 - Commands report that a running DevDock sees the change after a restart. Without a daemon (ADR-005), the CLI cannot see processes or sessions running in an open TUI, so its checks for running processes and agents do not apply there; the checks on tasks, dependencies, and the configuration do.
+
+## ADR-023: Interactive processes shown in the main pane
+
+**Status:** Accepted (2026-11-25). Amends ADR-009.
+
+**Context:** The main pane showed an interactive process's line log. Full-screen programs such as Claude Code redraw in place with cursor movement and rarely end a line, so their pane looked frozen while they worked. Showing what such a program draws needs a terminal emulator.
+
+**Spike** (Claude Code 2.1.311, bash, vim): `github.com/charmbracelet/x/vt` v0.1.0 rendered all three as in a real terminal (colors, wide characters, box drawing, alternate screen, carriage-return progress). It parses about 5 MB/s and renders a screen in under 0.2 ms. Its key encoder does not support the kitty keyboard protocol or modifyOtherKeys, so Shift+Enter is lost; that matters only for typing through it, which this decision does not add.
+
+**Decisions:**
+- `internal/supervisor` feeds every interactive process's output to an `x/vt` emulator, which keeps its screen (no scrollback), whether or not a client is attached. It is an established library, not an emulator of DevDock's own (PRD §8). Managed processes are unchanged.
+- The emulator answers the program's terminal queries (cursor position, modes) while no client is attached; an attached client's terminal answers instead. The supervisor resizes the emulator with the PTY.
+- `app.Supervisor` gains `Screen` (rows with SGR sequences kept, like log lines) and `ResizeTerminal` (refused while a session is attached, which owns the size then).
+- The TUI shows a running interactive process (a shell, an interactive agent) as its screen, refreshed every 100 ms, and fits its terminal to the main pane, also after zooming or detaching. Processes started from the TUI start at that size. Scrolling up (`pgup`, `home`, the wheel) or filtering shows the line log; `end` returns to the screen. A process that ended keeps showing its last screen, without resizes, while the supervisor keeps the run; one that never launched shows its log.
+- Attach is still the full-terminal handoff of ADR-009, sized to the whole terminal.
+
+**Consequences and limitations:**
+- Interactive programs see a terminal the size of the pane, and get a resize when attached and when detached.
+- Output of interactive processes passes through the emulator before the line log and the attached client, so a program writing faster than about 5 MB/s is slowed, as by a slow terminal.
+- The emulator's answers make programs see a capable terminal before anyone attaches; the attached terminal may support less.
+- Typing in the pane without attaching is not part of this decision.

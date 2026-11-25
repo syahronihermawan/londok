@@ -34,6 +34,8 @@ type Service interface {
 	StopProcess(ctx context.Context, id domain.ProcessID, opts app.StopOptions) error
 	Logs(id domain.ProcessID, maxLines int) ([]domain.LogLine, error)
 	Attach(ctx context.Context, id domain.ProcessID, size domain.TerminalSize) (app.TerminalSession, error)
+	Screen(id domain.ProcessID) ([]string, error)
+	ResizeTerminal(id domain.ProcessID, size domain.TerminalSize) error
 	StartAgent(ctx context.Context, project, workspace, agent string, opts app.StartOptions) (domain.AgentID, error)
 	Agents() []domain.AgentStatus
 	// Runtime is what DevDock does around each process (readiness,
@@ -237,6 +239,10 @@ type model struct {
 	// logScroll is how many lines the output is scrolled up from the
 	// newest; 0 follows new output.
 	logScroll int
+	// screen is the terminal screen of screenID, when the main pane shows
+	// one (screen.go).
+	screen   []string
+	screenID domain.ProcessID
 
 	width, height int
 	message       string
@@ -298,7 +304,7 @@ func newModel(ctx context.Context, svc Service, projects []domain.Project, sub a
 }
 
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.waitEvent(), agentTick(), tea.RequestBackgroundColor, m.refreshGit(), m.loadTasks())
+	return tea.Batch(m.waitEvent(), agentTick(), screenTick(), tea.RequestBackgroundColor, m.refreshGit(), m.loadTasks())
 }
 
 func agentTick() tea.Cmd {
@@ -403,6 +409,7 @@ func (m *model) entryStatus(row wsRow, e entry) (domain.ProcessStatus, bool) {
 
 func (m *model) loadLogs() {
 	m.logs, m.logScroll = nil, 0
+	defer m.refreshScreen()
 	_, _, st, ok := m.selectedProcess()
 	if !ok {
 		m.logID = ""
@@ -558,6 +565,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.refreshGit())
 		}
 		return m, tea.Batch(cmds...)
+
+	case screenTickMsg:
+		m.refreshScreen()
+		return m, screenTick()
 
 	case usageMsg:
 		m.recordUsage(msg)
@@ -938,7 +949,7 @@ func (m *model) startWorkspace() tea.Cmd {
 	}
 	name := row.project.Name + "/" + row.workspace.Name
 	m.setMessage("starting "+name+"…", false)
-	ctx, svc, size := m.ctx, m.svc, m.terminalSize()
+	ctx, svc, size := m.ctx, m.svc, m.screenSize()
 	return func() tea.Msg {
 		res, err := svc.StartWorkspace(ctx, row.project.Name, row.workspace.Name, app.StartOptions{TerminalSize: size})
 		if err != nil {
@@ -1000,7 +1011,7 @@ func (m *model) activate() tea.Cmd {
 // not running asks first whether to start them too.
 func (m *model) startEntry(row wsRow, def entry, withDeps bool) tea.Cmd {
 	ctx, svc := m.ctx, m.svc
-	opts := app.StartOptions{TerminalSize: m.terminalSize(), WithDependencies: withDeps}
+	opts := app.StartOptions{TerminalSize: m.screenSize(), WithDependencies: withDeps}
 	return func() tea.Msg {
 		var err error
 		if def.Agent {

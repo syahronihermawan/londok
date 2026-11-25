@@ -56,7 +56,7 @@ func (m *model) step() tea.Cmd {
 		return nil
 	}
 	m.stepping = true
-	ctx, orch, size := m.ctx, m.orch, m.terminalSize()
+	ctx, orch, size := m.ctx, m.orch, m.screenSize()
 	return func() tea.Msg {
 		started, err := orch.Step(ctx, size)
 		return stepMsg{started: started, err: err}

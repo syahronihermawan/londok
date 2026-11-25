@@ -418,6 +418,15 @@ func (s *WorkspaceService) Attach(ctx context.Context, id domain.ProcessID, size
 	return s.sup.Attach(ctx, id, size)
 }
 
+// Screen returns what an interactive process shows; see Supervisor.Screen.
+func (s *WorkspaceService) Screen(id domain.ProcessID) ([]string, error) { return s.sup.Screen(id) }
+
+// ResizeTerminal resizes an interactive process's terminal; see
+// Supervisor.ResizeTerminal.
+func (s *WorkspaceService) ResizeTerminal(id domain.ProcessID, size domain.TerminalSize) error {
+	return s.sup.ResizeTerminal(id, size)
+}
+
 // Subscribe delivers process events; see Supervisor.Subscribe.
 func (s *WorkspaceService) Subscribe(buffer int) Subscription { return s.sup.Subscribe(buffer) }
 

@@ -300,7 +300,7 @@ func (m *model) confirmWork(t domain.Task) tea.Cmd {
 	if len(lines) > promptPreviewLines {
 		lines = append(lines[:promptPreviewLines], "…")
 	}
-	size := m.terminalSize()
+	size := m.screenSize()
 	m.confirm = &confirm{
 		title: fmt.Sprintf("Start %s on %s?", t.Assignee, t.ID),
 		body:  "It will receive this prompt:\n\n" + strings.Join(lines, "\n"),

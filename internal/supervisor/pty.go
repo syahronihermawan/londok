@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/charmbracelet/x/vt"
 
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
@@ -26,20 +31,65 @@ const (
 )
 
 // ptyState is the terminal side of an interactive run. Its fields are
-// guarded by mu, except master, which is set once before any goroutine uses it.
+// guarded by mu, except master, which is set once before any goroutine uses
+// it, and screen and attached, which are safe for concurrent use. mu is never
+// held while calling screen, whose writes can wait for answer.
 type ptyState struct {
 	master *os.File
+	// screen emulates the terminal, so the screen can be shown without a
+	// client attached.
+	screen   *vt.SafeEmulator
+	attached atomic.Bool
 
 	mu      sync.Mutex
 	raw     []byte // recent raw output, at most rawOutputBytes
 	modes   *terminal.ModeTracker
 	session *ptySession
-	ended   bool // the reader has stopped
+	ended   bool                // the reader has stopped
+	size    domain.TerminalSize // the size last set
 }
 
-// readPTY copies PTY output to the raw buffer, the mode tracker, the line
-// log, and the attached session, until the PTY reports EOF or EIO (all
-// processes holding the terminal have exited) or the master is closed.
+func newPTYState(size domain.TerminalSize) *ptyState {
+	if !size.Valid() {
+		size = domain.DefaultTerminalSize
+	}
+	screen := vt.NewSafeEmulator(size.Cols, size.Rows)
+	screen.SetScrollbackSize(1) // only the screen is shown
+	return &ptyState{screen: screen, modes: terminal.NewModeTracker(), size: size}
+}
+
+// answer sends the emulator's replies to the program's terminal queries
+// (cursor position, modes) while no client is attached; an attached
+// client's terminal answers instead. Replies must always be read, since the
+// emulator waits until they are. It returns once readPTY closes the pipe.
+func (t *ptyState) answer() {
+	buf := make([]byte, 1024)
+	for {
+		n, err := t.screen.Read(buf)
+		if n > 0 && !t.attached.Load() {
+			_, _ = t.master.Write(buf[:n])
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// resize changes the terminal size seen by the program and the emulator.
+func (t *ptyState) resize(size domain.TerminalSize) error {
+	if err := setSize(t.master, size); err != nil {
+		return err
+	}
+	t.screen.Resize(size.Cols, size.Rows)
+	t.mu.Lock()
+	t.size = size
+	t.mu.Unlock()
+	return nil
+}
+
+// readPTY copies PTY output to the raw buffer, the mode tracker, the screen,
+// the line log, and the attached session, until the PTY reports EOF or EIO
+// (all processes holding the terminal have exited) or the master is closed.
 func (s *Supervisor) readPTY(p *proc, lines *lineWriter, done chan<- struct{}) {
 	defer close(done)
 	t := p.term
@@ -53,6 +103,7 @@ func (s *Supervisor) readPTY(p *proc, lines *lineWriter, done chan<- struct{}) {
 			t.modes.Feed(chunk)
 			sess := t.session
 			t.mu.Unlock()
+			_, _ = t.screen.Write(chunk)
 			lines.Write(chunk)
 			if sess != nil {
 				sess.deliver(chunk)
@@ -61,6 +112,11 @@ func (s *Supervisor) readPTY(p *proc, lines *lineWriter, done chan<- struct{}) {
 		if err != nil {
 			break
 		}
+	}
+	// Ends answer. The emulator itself stays readable for Screen. Closing
+	// the pipe rather than the emulator keeps answer's Read race-free.
+	if c, ok := t.screen.InputPipe().(io.Closer); ok {
+		_ = c.Close()
 	}
 	lines.Flush()
 	t.mu.Lock()
@@ -132,6 +188,7 @@ func (s *Supervisor) Attach(ctx context.Context, id domain.ProcessID, size domai
 	}
 	sess := &ptySession{s: s, p: p, initial: initial, out: make(chan []byte, 64), closed: make(chan struct{})}
 	t.session = sess
+	t.attached.Store(true)
 	t.mu.Unlock()
 
 	s.mu.Lock()
@@ -143,13 +200,63 @@ func (s *Supervisor) Attach(ctx context.Context, id domain.ProcessID, size domai
 		if alt && size.Rows > 1 {
 			// Make a full-screen program redraw: without a terminal emulator
 			// DevDock cannot repaint its screen itself.
-			_ = setSize(t.master, domain.TerminalSize{Cols: size.Cols, Rows: size.Rows - 1})
-			time.AfterFunc(redrawDelay, func() { _ = setSize(t.master, size) })
+			_ = t.resize(domain.TerminalSize{Cols: size.Cols, Rows: size.Rows - 1})
+			time.AfterFunc(redrawDelay, func() { _ = t.resize(size) })
 		} else {
-			_ = setSize(t.master, size)
+			_ = t.resize(size)
 		}
 	}
 	return sess, nil
+}
+
+// term returns the terminal of an interactive run.
+func (s *Supervisor) term(op string, id domain.ProcessID) (*ptyState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.procs[id]
+	switch {
+	case !ok:
+		return nil, fmt.Errorf("%s %s: %w", op, id, app.ErrNotFound)
+	case p.term == nil:
+		return nil, fmt.Errorf("%s %s: %w", op, id, app.ErrNotInteractive)
+	}
+	return p.term, nil
+}
+
+// Screen returns what an interactive run's terminal shows.
+func (s *Supervisor) Screen(id domain.ProcessID) ([]string, error) {
+	t, err := s.term("screen", id)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Split(t.screen.Render(), "\n"), nil
+}
+
+// ResizeTerminal changes the terminal size of an interactive run that no
+// client is attached to.
+func (s *Supervisor) ResizeTerminal(id domain.ProcessID, size domain.TerminalSize) error {
+	if !size.Valid() {
+		return fmt.Errorf("resize %s: invalid terminal size %dx%d", id, size.Cols, size.Rows)
+	}
+	t, err := s.term("resize", id)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	ended, attached, same := t.ended, t.session != nil, t.size == size
+	t.mu.Unlock()
+	switch {
+	case ended:
+		return fmt.Errorf("resize %s: %w", id, app.ErrNotRunning)
+	case attached:
+		return fmt.Errorf("resize %s: %w", id, app.ErrAlreadyAttached)
+	case same:
+		return nil
+	}
+	if err := t.resize(size); err != nil {
+		return fmt.Errorf("resize %s: %w", id, err)
+	}
+	return nil
 }
 
 // ptySession implements app.TerminalSession.
@@ -195,7 +302,7 @@ func (ss *ptySession) Resize(size domain.TerminalSize) error {
 	if !size.Valid() {
 		return fmt.Errorf("invalid terminal size %dx%d", size.Cols, size.Rows)
 	}
-	return setSize(ss.p.term.master, size)
+	return ss.p.term.resize(size)
 }
 
 // Close detaches. The process keeps running.
@@ -206,6 +313,7 @@ func (ss *ptySession) Close() error {
 		t.mu.Lock()
 		if t.session == ss {
 			t.session = nil
+			t.attached.Store(false)
 		}
 		t.mu.Unlock()
 		ss.s.mu.Lock()

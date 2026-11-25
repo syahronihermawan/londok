@@ -267,7 +267,7 @@ func TestMouse(t *testing.T) {
 		t.Fatal("double click did nothing")
 	}
 	m.Update(cmd())
-	if got := svc.called(); got != "start app/dev/shell 120x40" {
+	if got := svc.called(); got != "start app/dev/shell 80x35" {
 		t.Errorf("calls = %q", got)
 	}
 	m.procCursor = 0

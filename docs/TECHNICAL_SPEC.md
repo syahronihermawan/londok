@@ -72,7 +72,7 @@ devdock task depend|undepend <task> --on <task>[,<task>...]
 devdock task graph
 ```
 
-In the TUI, `?` shows every key of the current view and `m` the last message in full. The Workspaces view has panes `1`–`4` (projects, processes, agents, tasks) and a main pane with output or details (`i`), which zooms (`z`), filters (`/`), and wraps (`w`) (ADR-019). In it, `n` adds a project, workspace, process, or agent, `e` edits a process or agent, and `D` removes one of them (ADR-017, ADR-018, ADR-020); the mouse selects, opens (double click), and scrolls, and `pgup`/`pgdn`/`home`/`end` scroll the output. `t` switches to the Tasks view, where `n` and `e` open the task form (ADR-015); `w` there starts the assigned agent on the selected task after showing its prompt, `g` creates its worktree, and `x` removes a clean worktree. `o` opens the Run view: `R` starts or pauses a multi-agent run (after confirmation), `i` attaches to the agent waiting longest in the inbox.
+In the TUI, `?` shows every key of the current view and `m` the last message in full. The Workspaces view has panes `1`–`4` (projects, processes, agents, tasks) and a main pane with output or details (`i`), which zooms (`z`), filters (`/`), and wraps (`w`) (ADR-019); a running interactive process is shown as its screen until scrolled up or filtered (ADR-023). In it, `n` adds a project, workspace, process, or agent, `e` edits a process or agent, and `D` removes one of them (ADR-017, ADR-018, ADR-020); the mouse selects, opens (double click), and scrolls, and `pgup`/`pgdn`/`home`/`end` scroll the output. `t` switches to the Tasks view, where `n` and `e` open the task form (ADR-015); `w` there starts the assigned agent on the selected task after showing its prompt, `g` creates its worktree, and `x` removes a clean worktree. `o` opens the Run view: `R` starts or pauses a multi-agent run (after confirmation), `i` attaches to the agent waiting longest in the inbox.
 
 Global flag: `--config <path>`. Exit codes: `0` success, `1` failure, `2` usage error.
 
@@ -193,7 +193,7 @@ The TUI event loop must remain responsive. PTY reads and writes should be handle
 
 Decided in ADR-005: in the MVP, processes live only as long as the DevDock process that owns them. Surviving DevDock exit requires the future supervisor daemon.
 
-Implemented in M3 as described in ADR-009: session-leader PTY processes, a pollable master drained continuously, handoff attach with `Ctrl-]` to detach, mode restoration and redraw on reattach, and SIGHUP-first termination.
+Implemented in M3 as described in ADR-009: session-leader PTY processes, a pollable master drained continuously, handoff attach with `Ctrl-]` to detach, mode restoration and redraw on reattach, and SIGHUP-first termination. ADR-023 adds an emulated screen per interactive process, shown in the TUI's main pane and sized to it.
 
 ## 7. Agent provider integration
 

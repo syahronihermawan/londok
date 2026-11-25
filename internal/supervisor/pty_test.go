@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
 )
@@ -83,6 +85,80 @@ func TestInteractiveDefaultSize(t *testing.T) {
 	s := newSupervisor(t, testOptions(t))
 	id := mustStart(t, s, interactiveSpec(t, "shell", "tty", domain.TerminalSize{}))
 	waitOutput(t, s, id, "tty=true size=80x24")
+}
+
+// waitScreen waits until the screen satisfies ok.
+func waitScreen(t *testing.T, s *Supervisor, id domain.ProcessID, what string, ok func([]string) bool) []string {
+	t.Helper()
+	var rows []string
+	waitFor(t, what, 10*time.Second, func() bool {
+		var err error
+		rows, err = s.Screen(id)
+		return err == nil && ok(rows)
+	})
+	return rows
+}
+
+func screenHas(row int, text string) func([]string) bool {
+	return func(rows []string) bool { return row < len(rows) && strings.Contains(ansi.Strip(rows[row]), text) }
+}
+
+// The screen shows what the program drew, including text written without
+// newlines, and the emulator answers the program's queries while no client
+// is attached.
+func TestScreen(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "screen", domain.TerminalSize{Cols: 40, Rows: 10}))
+	rows := waitScreen(t, s, id, "the cursor position reply", screenHas(0, "reply=3;10"))
+	if len(rows) != 10 || ansi.StringWidth(rows[0]) != 40 {
+		t.Errorf("screen is %d rows, the first %d wide; want 10 rows of 40", len(rows), ansi.StringWidth(rows[0]))
+	}
+	if got := ansi.Strip(rows[2]); !strings.HasPrefix(got, "    drawn") {
+		t.Errorf("row 3 = %q", got)
+	}
+
+	if err := s.ResizeTerminal(id, domain.TerminalSize{Cols: 50, Rows: 12}); err != nil {
+		t.Fatal(err)
+	}
+	rows = waitScreen(t, s, id, "the resize", screenHas(4, "winch 50x12"))
+	if len(rows) != 12 || ansi.StringWidth(rows[0]) != 50 {
+		t.Errorf("after resize: %d rows, the first %d wide", len(rows), ansi.StringWidth(rows[0]))
+	}
+	if err := s.ResizeTerminal(id, domain.TerminalSize{}); err == nil {
+		t.Error("ResizeTerminal accepted an invalid size")
+	}
+
+	c := mustAttach(t, s, id, domain.TerminalSize{Cols: 60, Rows: 20})
+	if err := s.ResizeTerminal(id, domain.TerminalSize{Cols: 30, Rows: 10}); !errors.Is(err, app.ErrAlreadyAttached) {
+		t.Errorf("ResizeTerminal while attached = %v, want ErrAlreadyAttached", err)
+	}
+	// The emulator follows the attached terminal's size.
+	waitScreen(t, s, id, "the attached size", func(rows []string) bool { return len(rows) == 20 })
+	c.sess.Close()
+
+	if err := s.Stop(context.Background(), id, app.StopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResizeTerminal(id, domain.TerminalSize{Cols: 30, Rows: 10}); !errors.Is(err, app.ErrNotRunning) {
+		t.Errorf("ResizeTerminal after exit = %v, want ErrNotRunning", err)
+	}
+	if rows, err := s.Screen(id); err != nil || !screenHas(0, "reply=")(rows) {
+		t.Errorf("Screen after exit = %q, %v; want the last screen", rows, err)
+	}
+}
+
+func TestScreenErrors(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, helperSpec(t, "web", "sleep"))
+	if _, err := s.Screen(id); !errors.Is(err, app.ErrNotInteractive) {
+		t.Errorf("Screen of a managed process = %v", err)
+	}
+	if err := s.ResizeTerminal(id, domain.TerminalSize{Cols: 80, Rows: 24}); !errors.Is(err, app.ErrNotInteractive) {
+		t.Errorf("ResizeTerminal of a managed process = %v", err)
+	}
+	if _, err := s.Screen("app/dev/none#1"); !errors.Is(err, app.ErrNotFound) {
+		t.Errorf("Screen of an unknown process = %v", err)
+	}
 }
 
 func TestAttachDetachReattach(t *testing.T) {
