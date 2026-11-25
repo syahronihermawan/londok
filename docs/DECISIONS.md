@@ -234,7 +234,7 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - Never automatic: merging, pushing, removing worktrees, forcing, completing or failing or blocking tasks, and retrying failed starts or sessions. Pausing a run leaves running agents alone.
 
 **Limitations:**
-- Headless agents are still deferred, so every orchestrated agent is an interactive session whose permission prompts the user answers through the inbox.
+- Headless agents are still deferred, so every orchestrated agent is an interactive session whose permission prompts the user answers through the inbox. (Resolved by ADR-014: headless agents can be orchestrated and need no inbox answers.)
 - Readiness is checked every agent poll (500 ms); there are no priorities beyond dependency and ID order.
 - A run stops when the TUI exits; starting it again resumes from the recorded state.
 - With several sessions of one agent definition running, the Workspaces view shows that agent's most recently started session; the Run view lists each task's session.
@@ -303,7 +303,7 @@ This file records decisions that shape the initial product. Add a dated entry wh
 **Status:** Accepted (2026-11-25)
 
 **Decisions:**
-- In the Workspaces view, `n` opens a menu to add a project, a workspace in the selected project, or a process in the selected workspace; `D` opens a menu to remove the selected process (when the process pane is focused), workspace, or project; `e` edits the selected process. A menu with one choice runs it directly. Agents are not edited here yet (M11).
+- In the Workspaces view, `n` opens a menu to add a project, a workspace in the selected project, or a process in the selected workspace; `D` opens a menu to remove the selected process (when the process pane is focused), workspace, or project; `e` edits the selected process. A menu with one choice runs it directly. Agents are not edited here yet (added in M12, ADR-020).
 - A new workspace needs something to run, so it starts with a shell, and optionally a Claude Code agent with manual permissions, as in ADR-016.
 - The process form takes the command as one line, split into executable and arguments the way a shell quotes words (`app.SplitCommand`), but run without a shell. Shell syntax (`&&`, `|`, `>`, `$VAR`, ...) is passed on literally; the form warns about it and suggests running a shell explicitly (`bash -c '...'`). Processes added from the TUI default to `auto_start: false`.
 - Suggestions come from the project's `package.json` scripts, run through the package manager named in `packageManager` or found from a lockfile (in the project or a parent directory up to the repository root), and from `Makefile` targets (`internal/detect`, which only reads files, at most 1 MiB each). Commands the workspace already runs are not suggested.

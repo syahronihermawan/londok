@@ -22,11 +22,11 @@ These are candidates to evaluate, not automatic requirements.
 |---|---|---|
 | CLI | Cobra | Adopted in M1 (ADR-004) |
 | TUI | Bubble Tea v2 (`charm.land/bubbletea/v2`) | Adopted in M3 (ADR-009) |
-| TUI components | Bubbles | Evaluated; not needed in M3 (ADR-009) |
+| TUI components | Bubbles v2 (`charm.land/bubbles/v2`) | Not needed in M3 (ADR-009); adopted for the task form (ADR-015) |
 | Styling | Lip Gloss v2 (`charm.land/lipgloss/v2`) | Adopted in M3 (ADR-009) |
 | YAML | `go.yaml.in/yaml/v3` | Adopted in M1 (ADR-004); maintained continuation of `gopkg.in/yaml.v3` |
 | PTY | `github.com/creack/pty` | Adopted in M3 (ADR-009); master made pollable |
-| SQLite | `modernc.org/sqlite` | Consider later if pure-Go driver is desirable |
+| SQLite | `modernc.org/sqlite` | Adopted in M5 (ADR-011); pure Go, no C toolchain |
 | Testing | Go standard library | Prefer standard testing first; add helpers only when justified |
 
 Review current maintenance, license, Go compatibility, platform support, and API behavior before adding dependencies.
@@ -91,7 +91,7 @@ CLI commands and TUI actions must call the same application use cases.
 
 ## 4. Configuration (schema version 1)
 
-Path precedence: `--config`, `$DEVDOCK_CONFIG`, `$XDG_CONFIG_HOME/devdock/config.yaml`, `~/.config/devdock/config.yaml`. A missing file is an error that points to `configs/config.example.yaml`; DevDock does not create it automatically. Decisions are recorded in ADR-006.
+Path precedence: `--config`, `$DEVDOCK_CONFIG`, `$XDG_CONFIG_HOME/devdock/config.yaml`, `~/.config/devdock/config.yaml`. For commands that read it, a missing file is an error that points to `configs/config.example.yaml`. The TUI opens empty instead, and adding a project (`devdock project add` or `n` in the TUI) creates the file (ADR-016, ADR-017). Decisions are recorded in ADR-006.
 
 Example:
 
@@ -134,7 +134,7 @@ Fields:
 | `projects[].name` | yes | — | `^[a-z0-9][a-z0-9._-]{0,62}$`, unique |
 | `projects[].path` | yes | — | absolute or `~/`-relative; cleaned; symlinks not resolved |
 | `workspaces[].name` | yes | — | name rule, unique within project |
-| `workspaces[].processes` | yes | — | at least one process |
+| `workspaces[].processes` | no | none | a workspace needs at least one process or agent |
 | `processes[].name` | yes | — | name rule, unique within workspace |
 | `processes[].mode` | yes | — | `managed` (pipes) or `interactive` (PTY; started and attached from the TUI) |
 | `processes[].executable` | yes | — | run directly, never via a shell; a value containing `/` is relative to `working_dir` |
@@ -197,7 +197,7 @@ Implemented in M3 as described in ADR-009: session-leader PTY processes, a polla
 
 ## 7. Agent provider integration
 
-Implemented for interactive Claude Code sessions in M4; the verified capabilities, event mapping, and limitations are recorded in ADR-010. The original pre-implementation checklist follows.
+Implemented for interactive Claude Code sessions in M4 and for headless runs afterwards; the verified capabilities, event mapping, and limitations are recorded in ADR-010 and ADR-014. The original pre-implementation checklist follows.
 
 Start with Claude Code. Before implementation:
 - verify current Claude Code CLI invocation modes and supported structured output;

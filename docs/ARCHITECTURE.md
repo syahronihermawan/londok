@@ -34,7 +34,7 @@ The diagram shows dependency direction, not a requirement to create an interface
 
 ## 4. Package layout
 
-Current (M7):
+Current (M14):
 
 ```text
 cmd/devdock/          entry point: signal-aware context, exit code
@@ -47,46 +47,20 @@ internal/
   storage/
     sqlite/           TaskStore on SQLite: migrations, tasks, history, agent sessions, worktrees
   git/                Git CLI adapter for worktrees (never commits, merges, or pushes)
-  agent/              supported agent providers
+  agent/              registry of supported agent providers
     claude/           Claude Code adapter: flags, hook settings, event parsing
   supervisor/         OS process and PTY supervision implementing app.Supervisor
+  procstat/           per-process-group CPU and memory from /proc (Linux only)
+  detect/             process suggestions from package.json scripts and Makefile targets (reads files only)
   terminal/           terminal protocol for attach: mode tracking, detach key, raw proxy
   tui/                Bubble Tea UI over app.WorkspaceService
   doctor/             environmental diagnostics
   cli/                Cobra commands; runs the TUI when started without arguments
 ```
 
-Ports are defined in the package that consumes them (`app.Supervisor`), not in a central `ports` package. The CLI wires `supervisor.New` into `app.NewWorkspaceService`; the TUI will do the same.
+Ports are defined in the package that consumes them (`app.Supervisor`), not in a central `ports` package. The CLI wires the adapters (`supervisor.New`, the SQLite store, the Git adapter, the providers) into the `app` services and hands them to the TUI.
 
-Suggested eventual layout:
-
-```text
-cmd/devdock/
-internal/
-  app/
-    project/
-    workspace/
-    process/
-    agent/
-    task/
-  domain/
-  ports/
-  infrastructure/
-    process/
-    pty/
-    agent/
-      claude/
-    git/
-    storage/
-  config/
-  cli/
-  tui/
-docs/
-configs/
-.claude/rules/
-```
-
-Keep packages cohesive. The exact layout may be refined after implementation planning. Avoid empty packages created only to match this diagram.
+Ports stay in the consuming package; split packages only when one becomes hard to work in. Keep packages cohesive and avoid empty packages.
 
 ## 5. Domain boundaries
 
@@ -173,7 +147,7 @@ Treat PTY ownership and file-descriptor cleanup as explicit lifecycle concerns.
 
 Agent providers translate provider-specific commands, configuration, output, and events into DevDock's application-level model.
 
-Start with Claude Code only. Keep provider-specific flags, JSON event schemas, and process details inside `infrastructure/agent/claude`.
+Start with Claude Code only. Keep provider-specific flags, JSON event schemas, and process details inside `internal/agent/claude`.
 
 Use documented structured/headless interfaces when available. Interactive terminal mode may be useful for direct user control, but it is not automatically a reliable machine-readable orchestration API.
 

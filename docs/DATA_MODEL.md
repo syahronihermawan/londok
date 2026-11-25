@@ -46,6 +46,8 @@ Suggested fields:
 - `EnvironmentOverrides`
 - `Mode` (`managed` or `interactive`)
 - `AutoStart`
+- `NoColor` (ADR-019)
+- `DependsOn`, `Ready`, `Restart` (ADR-021)
 
 Avoid storing a single opaque command string as the only representation. Shell execution, if supported, must be an explicit mode with documented security implications.
 

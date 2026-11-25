@@ -204,7 +204,7 @@ The MVP is acceptable when:
 These are intentionally open and should be decided during architecture review or implementation planning:
 - exact terminal rendering strategy and how PTY output is displayed (resolved: full-terminal handoff, ADR-009);
 - whether detached sessions survive DevDock process exit in the first release (resolved: no, ADR-005);
-- whether process metadata persistence is required for the MVP or only in-memory tracking is sufficient initially;
-- initial supported operating systems;
-- final CLI command names and configuration schema;
-- exact provider capabilities and supported Claude Code invocation modes.
+- whether process metadata persistence is required for the MVP or only in-memory tracking is sufficient initially (resolved: process runs are in memory, tasks and agent sessions in SQLite, ADR-008, ADR-011);
+- initial supported operating systems (resolved for now: Linux; macOS is untested);
+- final CLI command names and configuration schema (resolved: ADR-006, ADR-007, ADR-022);
+- exact provider capabilities and supported Claude Code invocation modes (resolved: interactive and headless, verified against Claude Code 2.1.311, ADR-010, ADR-014).
