@@ -44,8 +44,10 @@ projects:
             working_dir: .
             auto_start: false
 
-          # Interactive processes run in a PTY. Start and attach to them from
-          # the TUI (run devdock with no arguments; Ctrl-] detaches).
+          # Interactive processes run in a PTY. Start them from the TUI (run
+          # devdock with no arguments): the main pane shows them live; enter
+          # types into them and a attaches with the whole terminal (Ctrl-]
+          # leaves either).
           # `devdock workspace start` skips them.
           - name: shell
             mode: interactive

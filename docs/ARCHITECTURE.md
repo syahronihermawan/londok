@@ -34,7 +34,7 @@ The diagram shows dependency direction, not a requirement to create an interface
 
 ## 4. Package layout
 
-Current (M14):
+Current (M15):
 
 ```text
 cmd/devdock/          entry point: signal-aware context, exit code
@@ -49,7 +49,8 @@ internal/
   git/                Git CLI adapter for worktrees (never commits, merges, or pushes)
   agent/              registry of supported agent providers
     claude/           Claude Code adapter: flags, hook settings, event parsing
-  supervisor/         OS process and PTY supervision implementing app.Supervisor
+  supervisor/         OS process and PTY supervision implementing app.Supervisor;
+                      an x/vt emulator per interactive process keeps its screen
   procstat/           per-process-group CPU and memory from /proc (Linux only)
   detect/             process suggestions from package.json scripts and Makefile targets (reads files only)
   terminal/           terminal protocol for attach: mode tracking, detach key, raw proxy

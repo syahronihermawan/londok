@@ -101,6 +101,8 @@ PTY file descriptors and OS handles are runtime resources; do not serialize them
 
 As implemented (M3), a terminal session is a runtime object only (`app.TerminalSession`); a process's status records whether a session is attached (`Attached`) and its mode. At most one session is attached to a process at a time.
 
+Since ADR-023 the supervisor also keeps each interactive run's screen, read as an `app.TerminalScreen` (rows, cursor, and the input modes the program set). Typing from the TUI's main pane (ADR-024) writes to the run's terminal without attaching; it is refused while a session is attached. Screens are runtime data and are not stored.
+
 ## 6. Agent
 
 A coding-agent session managed by a provider adapter.

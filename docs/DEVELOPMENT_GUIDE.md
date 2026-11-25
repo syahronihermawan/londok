@@ -92,7 +92,7 @@ The TUI has an end-to-end test (`internal/cli/e2e_test.go`) that runs the test b
 
 Agent tests never call a real provider. `internal/cli/agent_e2e_test.go` runs the test binary as a fake `claude` (through a symlink on `PATH`) that executes the configured hooks with Claude-shaped payloads, and `internal/agent/claude` replays payloads recorded from a real session. When the Claude Code version changes, re-record those fixtures with a short session using the cheapest model in a temporary directory, and update `VerifiedVersion`.
 
-When changing attach, PTY, or terminal handling, also check by hand in a real terminal: attach to a shell and a full-screen program (vim), type, press Ctrl-C inside them, resize the window, detach, reattach, quit, and confirm the terminal is left usable.
+When changing attach, PTY, or terminal handling, also check by hand in a real terminal: attach to a shell and a full-screen program (vim), type, press Ctrl-C inside them, resize the window, detach, reattach, quit, and confirm the terminal is left usable. For the main pane (ADR-023, ADR-024), also watch a running agent update in the pane, type into a shell and into Claude Code (Shift+Enter, Esc), leave with Ctrl-], scroll a program that uses the mouse (Claude Code, vim with `mouse=a`), zoom, and confirm the program redraws at the pane's size.
 
 Process tests re-execute the test binary as a helper process (selected by an environment variable in `TestMain`) instead of relying on system commands. Register supervisor shutdown with `t.Cleanup` so a failing test cannot leave helpers running, and only signal process groups the test created.
 

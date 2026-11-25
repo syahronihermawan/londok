@@ -26,6 +26,7 @@ These are candidates to evaluate, not automatic requirements.
 | Styling | Lip Gloss v2 (`charm.land/lipgloss/v2`) | Adopted in M3 (ADR-009) |
 | YAML | `go.yaml.in/yaml/v3` | Adopted in M1 (ADR-004); maintained continuation of `gopkg.in/yaml.v3` |
 | PTY | `github.com/creack/pty` | Adopted in M3 (ADR-009); master made pollable |
+| Terminal emulation | `github.com/charmbracelet/x/vt` | Test-only in M3 (ADR-009); keeps interactive processes' screens since ADR-023 |
 | SQLite | `modernc.org/sqlite` | Adopted in M5 (ADR-011); pure Go, no C toolchain |
 | Testing | Go standard library | Prefer standard testing first; add helpers only when justified |
 
@@ -136,7 +137,7 @@ Fields:
 | `workspaces[].name` | yes | — | name rule, unique within project |
 | `workspaces[].processes` | no | none | a workspace needs at least one process or agent |
 | `processes[].name` | yes | — | name rule, unique within workspace |
-| `processes[].mode` | yes | — | `managed` (pipes) or `interactive` (PTY; started and attached from the TUI) |
+| `processes[].mode` | yes | — | `managed` (pipes) or `interactive` (PTY; started from the TUI, shown in its main pane, typed into or attached) |
 | `processes[].executable` | yes | — | run directly, never via a shell; a value containing `/` is relative to `working_dir` |
 | `processes[].args` | no | none | list of strings |
 | `processes[].working_dir` | no | project root | relative paths resolve against the project root and may leave it |
@@ -148,7 +149,7 @@ Fields:
 | `processes[].restart` | no | `never` | `on-failure` or `always`; managed processes only; up to 5 restarts in 10 minutes |
 | `agents[].name` | yes | — | name rule; unique among the workspace's processes and agents |
 | `agents[].provider` | yes | — | `claude` |
-| `agents[].mode` | no | `interactive` | `interactive` (PTY session you attach to) or `headless` (one prompt, no terminal, pre-approved tools only; ADR-014) |
+| `agents[].mode` | no | `interactive` | `interactive` (PTY session shown in the main pane, typed into or attached) or `headless` (one prompt, no terminal, pre-approved tools only; ADR-014) |
 | `agents[].working_dir` | no | project root | as for processes |
 | `agents[].model` | no | provider default | passed to the provider |
 | `agents[].permission_mode` | no | `manual` | `manual`, `plan`, `acceptEdits`, `dontAsk`, `auto`; `bypassPermissions` is rejected |

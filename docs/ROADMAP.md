@@ -226,11 +226,75 @@ Scope:
 Scope:
 - CLI commands for workspaces, processes, and agents (`devdock workspace add/remove`, `devdock process add/edit/remove`, `devdock agent add/edit/remove`), using the same use cases as the TUI.
 
+## M15 — Terminal in the Main Pane
+
+**Status:** implemented (2026-11-25). Decisions in ADR-023 and ADR-024; an agent-state fix is recorded as an amendment to ADR-010.
+
+Scope:
+- show a running interactive process (a shell, an agent) as its terminal screen in the main pane, through an `x/vt` emulator in the supervisor, so full-screen programs such as Claude Code no longer look frozen;
+- type into it from the pane (`enter`, `Ctrl-]` leaves) without the full-terminal attach, which stays on `a`;
+- send the mouse wheel to programs that ask for mouse events, so Claude Code scrolls its conversation;
+- follow an agent's conversation when Claude Code continues it under another session ID.
+
+## Plan after M15
+
+Comparable tools (herdr, Zellij, agent-deck, Claude Squad; compared on 2026-11-25) keep agents running after their interface closes and show several sessions at once; DevDock does neither yet. Its strengths are elsewhere: processes, agents, and tasks in one place, and agent state from provider hooks rather than screen heuristics. The plan closes the gap that matters most (persistence) and adds only what the workflow needs, without turning DevDock into a general multiplexer.
+
+Order and timing: one milestone at a time, each reviewed before the next starts. Dates are not set; the gates below say when a milestone is ready to start.
+
+### M16 — Stabilize and Small UX
+
+**Status:** planned. **When:** next; it is small and lowers daily friction and test noise before the daemon.
+
+Scope:
+- fix the intermittent `TestTUIMouseAndAgents` failure under `-race` (a click is sometimes never handled; it already failed before M15);
+- scrollback for interactive programs that do not ask for mouse events (shells, test runners): the emulator keeps about 1000 lines, and the wheel or `pgup` scrolls them in the pane instead of switching to the line log;
+- send a one-line prompt to an interactive agent without entering typing mode.
+
+Acceptance:
+- the CLI end-to-end tests pass repeatedly under `-race`;
+- a shell's earlier output can be scrolled back in the pane; memory per process stays bounded;
+- a prompt reaches the agent exactly as if typed, through `WriteTerminal`.
+
+### M17 — Supervisor Daemon (ADR-005, Option B)
+
+**Status:** planned; **design first.** **When:** after M16. A design document and ADR are reviewed and approved before any code, because this changes process ownership.
+
+Why: processes and agents currently stop when the TUI exits, and the CLI cannot see what the TUI runs. M15 made the supervisor's screen and input plain data (`Screen`, `WriteTerminal`, `ResizeTerminal`), so the port can move behind a socket.
+
+Scope (to be refined by the design):
+- a background supervisor in the same binary, owning processes, PTYs, emulators, and agent event watching, reached over a Unix socket in `$XDG_RUNTIME_DIR` (mode 0600);
+- the TUI and CLI as clients; the daemon started on demand and stopped explicitly;
+- CLI runtime commands deferred by ADR-005: `process list`, `process logs`, `process stop`, `workspace stop`;
+- where the orchestrator runs, so multi-agent runs survive the TUI closing.
+
+Risks to settle in the design: crash recovery and stale state, PID reuse, client and daemon version skew, socket permissions, and how a daemon crash is reported.
+
+Acceptance:
+- closing the TUI leaves processes and agents running; reopening shows their screens and state;
+- the CLI lists, follows, and stops what the TUI started;
+- stopping the daemon stops its processes as DevDock does today; nothing is left orphaned in tested paths.
+
+### M18 — Agent Grid
+
+**Status:** planned. **When:** after M17, when several agents run in parallel regularly.
+
+Scope:
+- a view that shows two to four agent screens at once, for watching a multi-agent run; typing mode goes to the selected cell.
+- not a general split layout: no arbitrary splits, no layout files.
+
+### M19 — Second Agent Provider
+
+**Status:** on demand only. **When:** when a second agent CLI (for example Codex or opencode) is used regularly.
+
+Scope:
+- a provider behind `app.AgentProvider`, verified against the real CLI as ADR-010 and ADR-014 did;
+- optionally, a provider-neutral state signal for agents without hooks (for example herdr's OSC 7501), evaluated in its ADR.
+
 ## Open items
 
 - Candidates noted while building M11–M14, not yet planned: health checks while a process runs (restart a process that stops answering), configurable restart limits, starting a criterion's dependencies in `task verify`, and testing on macOS.
-
-- A background supervisor daemon (ADR-005, Option B), so processes outlive DevDock, is unscheduled: it is the largest remaining change.
+- Considered and not planned: arbitrary split panes or a tmux-like layout, copy mode in the pane (the terminal's own Shift+drag selection works), and remote access over SSH (it can follow M17's socket later if needed).
 
 ## Out of scope until separately approved
 
