@@ -27,6 +27,27 @@ type ProcessSpec struct {
 	NoColor bool
 }
 
+// AgentSpec is an agent as written in the configuration.
+type AgentSpec struct {
+	Name     string
+	Provider string
+	Mode     domain.Mode
+	// WorkingDir is as written; empty means the project root.
+	WorkingDir     string
+	Model          string
+	PermissionMode string
+	AllowedTools   []string
+	MaxBudgetUSD   float64
+	AutoStart      bool
+}
+
+// Definition returns the agent definition the spec describes, with the
+// working directory as written.
+func (a AgentSpec) Definition() domain.AgentDefinition {
+	return domain.AgentDefinition{Name: a.Name, Provider: a.Provider, Mode: a.Mode, WorkingDir: a.WorkingDir, Model: a.Model,
+		PermissionMode: a.PermissionMode, AllowedTools: a.AllowedTools, MaxBudgetUSD: a.MaxBudgetUSD, AutoStart: a.AutoStart}
+}
+
 // ProcessSuggestion is a process found in a project's own scripts.
 type ProcessSuggestion struct {
 	Spec ProcessSpec

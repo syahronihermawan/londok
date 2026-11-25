@@ -21,6 +21,10 @@ const (
 func (m *model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
+	v.ReportFocus = true
+	if m.mouse {
+		v.MouseMode = tea.MouseModeCellMotion
+	}
 	return v
 }
 
@@ -69,12 +73,17 @@ func window(lines []string, sel, height int) []string {
 	if height <= 0 {
 		return nil
 	}
-	start := 0
-	if sel >= height {
-		start = sel - height + 1
-	}
+	start := windowStart(sel, height)
 	end := min(start+height, len(lines))
-	return lines[start:end]
+	return lines[min(start, end):end]
+}
+
+// windowStart is the first line window shows.
+func windowStart(sel, height int) int {
+	if height > 0 && sel >= height {
+		return sel - height + 1
+	}
+	return 0
 }
 
 // agentSummary describes an agent session's state, which is tracked

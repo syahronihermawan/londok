@@ -169,15 +169,6 @@ func TestEditProcess(t *testing.T) {
 	}
 }
 
-func TestEditAgentIsRefused(t *testing.T) {
-	m, _ := projectModel(t)
-	press(m, keyDown, keyDown, char('3')) // lib/dev claude
-	press(m, char('e'))
-	if m.cform != nil || !strings.Contains(m.message, "agents are edited in /home/me/.config/devdock/config.yaml for now") {
-		t.Errorf("agent edit: %q", m.message)
-	}
-}
-
 func TestRemoveProcessAndWorkspace(t *testing.T) {
 	m, pm := projectModel(t)
 	press(m, keyTab) // app/dev web

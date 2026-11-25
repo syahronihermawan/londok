@@ -255,3 +255,38 @@ func TestLaunchHeadless(t *testing.T) {
 		t.Error("negative budget accepted")
 	}
 }
+
+func TestRisks(t *testing.T) {
+	msgs := func(def domain.AgentDefinition) string {
+		var out []string
+		for _, r := range (Provider{}).Risks(def) {
+			mark := ""
+			if r.High {
+				mark += "!"
+			}
+			if r.Confirm {
+				mark += "?"
+			}
+			out = append(out, mark+strings.SplitN(r.Message, ":", 2)[0])
+		}
+		return strings.Join(out, ", ")
+	}
+	for _, tc := range []struct {
+		def  domain.AgentDefinition
+		want string
+	}{
+		{domain.AgentDefinition{PermissionMode: "manual"}, ""},
+		{domain.AgentDefinition{PermissionMode: "plan"}, ""},
+		{domain.AgentDefinition{PermissionMode: "acceptEdits"}, "?acceptEdits"},
+		{domain.AgentDefinition{PermissionMode: "auto"}, "!?auto"},
+		{domain.AgentDefinition{PermissionMode: "dontAsk"}, "dontAsk"},
+		{domain.AgentDefinition{PermissionMode: "manual", AllowedTools: []string{"Read", "Bash"}}, "!?Bash is allowed without limits"},
+		{domain.AgentDefinition{PermissionMode: "manual", AllowedTools: []string{"Bash(git status:*)"}}, ""},
+		{domain.AgentDefinition{Mode: domain.ModeHeadless, PermissionMode: "manual"}, "no budget, no tools allowed in advance"},
+		{domain.AgentDefinition{Mode: domain.ModeHeadless, PermissionMode: "acceptEdits", MaxBudgetUSD: 1}, "?acceptEdits"},
+	} {
+		if got := msgs(tc.def); got != tc.want {
+			t.Errorf("%+v: %q, want %q", tc.def, got, tc.want)
+		}
+	}
+}

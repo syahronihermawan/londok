@@ -48,6 +48,12 @@ type ProjectConfig interface {
 	// Process reads a process as written, and whether saving it would drop
 	// comments inside it.
 	Process(project, workspace, process string) (ProcessSpec, bool, error)
+	// SaveAgent adds an agent, or replaces the one named original.
+	SaveAgent(project, workspace, original string, a AgentSpec) error
+	RemoveAgent(project, workspace, agent string) error
+	// Agent reads an agent as written, and whether saving it would drop
+	// comments inside it.
+	Agent(project, workspace, agent string) (AgentSpec, bool, error)
 }
 
 // ProjectOptions configures a ProjectService.
@@ -61,27 +67,30 @@ type ProjectOptions struct {
 	Tasks      *TaskService
 	// Suggest finds processes in a project's own scripts.
 	Suggest func(dir string) []ProcessSuggestion
+	// Providers are the agent providers, by configuration name.
+	Providers map[string]AgentProvider
 }
 
 // ProjectService registers, changes, and removes projects. It refuses
 // changes that would leave tasks or worktrees pointing at a project that no
 // longer matches them, and never touches a project's files.
 type ProjectService struct {
-	projects projectList
-	config   ProjectConfig
-	store    TaskStore // needed to update or remove projects
-	homeDir  func() (string, error)
-	getwd    func() (string, error)
-	ws       *WorkspaceService
-	tasks    *TaskService
-	suggest  func(dir string) []ProcessSuggestion
+	projects  projectList
+	config    ProjectConfig
+	store     TaskStore // needed to update or remove projects
+	homeDir   func() (string, error)
+	getwd     func() (string, error)
+	ws        *WorkspaceService
+	tasks     *TaskService
+	suggest   func(dir string) []ProcessSuggestion
+	providers map[string]AgentProvider
 }
 
 // NewProjectService returns a service for the given registered projects.
 // store may be nil when only adding projects.
 func NewProjectService(projects []domain.Project, config ProjectConfig, store TaskStore, opts ProjectOptions) *ProjectService {
 	s := &ProjectService{projects: projectList{list: projects}, config: config, store: store,
-		homeDir: opts.HomeDir, getwd: opts.Getwd, ws: opts.Workspaces, tasks: opts.Tasks, suggest: opts.Suggest}
+		homeDir: opts.HomeDir, getwd: opts.Getwd, ws: opts.Workspaces, tasks: opts.Tasks, suggest: opts.Suggest, providers: opts.Providers}
 	if s.homeDir == nil {
 		s.homeDir = os.UserHomeDir
 	}

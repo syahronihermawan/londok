@@ -201,13 +201,15 @@ Scope:
 - output zoom, filter, and wrap;
 - an Info tab with the process's or agent's details and, on Linux, CPU and memory graphs.
 
-## M12 — Agents in the TUI, and Notifications
+## M12 — TUI Experience
 
-**Status:** planned; needs a plan. Agent settings are security-sensitive.
+**Status:** implemented (2026-11-25). Decisions in ADR-020.
 
 Scope:
 - add, edit, and remove agents from the TUI: provider, interactive or headless, permission mode, allowed tools, model, and budget, with conservative defaults and clear warnings;
-- notify (terminal bell or desktop notification) when an agent waits for input.
+- notify (terminal bell or desktop notification) when an agent waits for input;
+- mouse support: select rows and panes, scroll output, switch tabs;
+- DevDock's own look: a teal accent, a distinct header, and a theme setting in the config (`auto`, a dark theme, a light theme).
 
 ## M13 — Process Reliability
 
@@ -217,13 +219,12 @@ Scope:
 - restart a crashed process automatically, with limits;
 - start processes in order once the ones before them are ready (port open, log line), completing the PRD's startup ordering.
 
-## M14 — Convenience
+## M14 — CLI Parity
 
 **Status:** planned; needs a plan.
 
 Scope:
-- mouse support (select rows, scroll output);
-- CLI commands for workspaces and processes (`devdock workspace add/remove`, `devdock process add/edit/remove`), using the same use cases as the TUI.
+- CLI commands for workspaces, processes, and agents (`devdock workspace add/remove`, `devdock process add/edit/remove`, `devdock agent add/edit/remove`), using the same use cases as the TUI.
 
 ## Open items
 

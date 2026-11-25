@@ -29,6 +29,11 @@ type ProjectManager interface {
 	RemoveProcess(ctx context.Context, project, workspace, process string) error
 	Process(project, workspace, process string) (app.ProcessSpec, bool, error)
 	Suggestions(project, workspace string) []app.ProcessSuggestion
+	SaveAgent(ctx context.Context, project, workspace, original string, a app.AgentSpec) (bool, error)
+	RemoveAgent(ctx context.Context, project, workspace, agent string) error
+	Agent(project, workspace, agent string) (app.AgentSpec, bool, error)
+	AgentRisks(a app.AgentSpec) []domain.AgentRisk
+	AgentProviders() []string
 }
 
 // configChangedMsg reports a change to the configuration, and what to
@@ -174,6 +179,8 @@ func (m *model) addMenu() tea.Cmd {
 			ws := row.workspace.Name
 			items = append(items, menuItem{"r", "process in " + project + "/" + ws, func() tea.Cmd {
 				return m.openProcessForm(project, ws, "")
+			}}, menuItem{"a", "agent in " + project + "/" + ws, func() tea.Cmd {
+				return m.openAgentForm(project, ws, "")
 			}})
 		}
 	}
@@ -194,6 +201,9 @@ func (m *model) removeMenu() tea.Cmd {
 	var items []menuItem
 	if _, e, _, _ := m.selectedProcess(); e.Name != "" && m.focus == paneProcesses && !e.Agent {
 		items = append(items, menuItem{"r", "process " + e.Name, func() tea.Cmd { m.confirmRemoveProcess(p.Name, ws, e.Name); return nil }})
+	}
+	if _, e, _, _ := m.selectedProcess(); e.Name != "" && m.focus == paneAgents && e.Agent {
+		items = append(items, menuItem{"a", "agent " + e.Name, func() tea.Cmd { m.confirmRemoveAgent(p.Name, ws, e.Name); return nil }})
 	}
 	if ws != "" {
 		items = append(items, menuItem{"w", "workspace " + p.Name + "/" + ws, func() tea.Cmd { m.confirmRemoveWorkspace(p.Name, ws); return nil }})
@@ -260,8 +270,7 @@ func (m *model) editSelected() tea.Cmd {
 		m.setMessage("editing processes is not available", true)
 		return nil
 	case e.Agent:
-		m.setMessage("agents are edited in "+m.configName()+" for now", true)
-		return nil
+		return m.openAgentForm(row.project.Name, row.workspace.Name, e.Name)
 	}
 	return m.openProcessForm(row.project.Name, row.workspace.Name, e.Name)
 }

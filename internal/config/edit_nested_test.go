@@ -238,3 +238,94 @@ func TestProcessColor(t *testing.T) {
 		t.Errorf("read back = %+v %v", read, err)
 	}
 }
+
+var fixerSpec = app.AgentSpec{Name: "fixer", Provider: "claude", Mode: domain.ModeHeadless, PermissionMode: "acceptEdits",
+	AllowedTools: []string{"Read", "Bash(git status:*)"}, MaxBudgetUSD: 0.5, Model: "haiku"}
+
+func TestAgents(t *testing.T) {
+	f := testFile(t, editBase)
+	// The workspace has no agents key yet: it is added.
+	if err := f.SaveAgent("api", "dev", "", fixerSpec); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(editBase, `            args: ["run", "."]
+`, `            args: ["run", "."]
+        agents:
+          - name: fixer
+            provider: claude
+            mode: headless
+            permission_mode: acceptEdits
+            model: haiku
+            allowed_tools: ["Read", "Bash(git status:*)"]
+            max_budget_usd: 0.5
+`, 1)
+	if got := f.read(t); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	read, comments, err := f.Agent("api", "dev", "fixer")
+	if err != nil || comments || read.Mode != domain.ModeHeadless || read.MaxBudgetUSD != 0.5 || len(read.AllowedTools) != 2 || read.Model != "haiku" {
+		t.Errorf("read = %+v %v %v", read, comments, err)
+	}
+	edited := fixerSpec
+	edited.Name, edited.Mode, edited.MaxBudgetUSD, edited.PermissionMode, edited.AllowedTools = "helper", domain.ModeInteractive, 0, "manual", nil
+	if err := f.SaveAgent("api", "dev", "fixer", edited); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := Load(f.Path)
+	p, _ := cfg.Project("api")
+	ws, _ := p.Workspace("dev")
+	if len(ws.Agents) != 1 || ws.Agents[0].Name != "helper" || ws.Agents[0].Mode != domain.ModeInteractive || ws.Agents[0].PermissionMode != "manual" {
+		t.Errorf("agents = %+v", ws.Agents)
+	}
+	if err := f.RemoveAgent("api", "dev", "helper"); err != nil {
+		t.Fatal(err)
+	}
+	// The empty agents key stays behind, and reads as no agents.
+	cfg, _ = Load(f.Path)
+	p, _ = cfg.Project("api")
+	if ws, _ := p.Workspace("dev"); len(ws.Agents) != 0 || len(ws.Processes) != 1 {
+		t.Errorf("after remove: %+v", ws)
+	}
+}
+
+func TestAgentRefusals(t *testing.T) {
+	f := testFile(t, editBase)
+	bad := fixerSpec
+	bad.PermissionMode = "bypassPermissions"
+	if err := f.SaveAgent("api", "dev", "", bad); err == nil || !strings.Contains(err.Error(), "bypassPermissions") {
+		t.Errorf("bypass: %v", err)
+	}
+	bad = fixerSpec
+	bad.Mode, bad.MaxBudgetUSD = domain.ModeInteractive, 1
+	if err := f.SaveAgent("api", "dev", "", bad); err == nil || !strings.Contains(err.Error(), "headless agents only") {
+		t.Errorf("budget on interactive: %v", err)
+	}
+	if got := f.read(t); got != editBase {
+		t.Errorf("refused edits changed the file:\n%s", got)
+	}
+}
+
+func TestAgentEditsOnExampleConfig(t *testing.T) {
+	data, err := os.ReadFile("../../configs/config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := testFile(t, string(data))
+	cfg, _ := Load(f.Path)
+	p, ws := cfg.Projects[0], cfg.Projects[0].Workspaces[0]
+	if err := f.SaveAgent(p.Name, ws.Name, "", fixerSpec); err == nil {
+		// The example already has a "fixer"; use another name.
+		t.Fatal("duplicate agent accepted")
+	}
+	spec := fixerSpec
+	spec.Name = "extra"
+	if err := f.SaveAgent(p.Name, ws.Name, "", spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RemoveAgent(p.Name, ws.Name, "extra"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t); got != string(data) {
+		t.Errorf("edits did not undo cleanly:\n%s", got)
+	}
+}

@@ -64,7 +64,7 @@ devdock task depend|undepend <task> --on <task>[,<task>...]
 devdock task graph
 ```
 
-In the TUI, `?` shows every key of the current view and `m` the last message in full. The Workspaces view has panes `1`–`4` (projects, processes, agents, tasks) and a main pane with output or details (`i`), which zooms (`z`), filters (`/`), and wraps (`w`) (ADR-019). In it, `n` adds a project, workspace, or process, `e` edits a process, and `D` removes one of them (ADR-017, ADR-018), and `pgup`/`pgdn`/`home`/`end` scroll the output. `t` switches to the Tasks view, where `n` and `e` open the task form (ADR-015); `w` there starts the assigned agent on the selected task after showing its prompt, `g` creates its worktree, and `x` removes a clean worktree. `o` opens the Run view: `R` starts or pauses a multi-agent run (after confirmation), `i` attaches to the agent waiting longest in the inbox.
+In the TUI, `?` shows every key of the current view and `m` the last message in full. The Workspaces view has panes `1`–`4` (projects, processes, agents, tasks) and a main pane with output or details (`i`), which zooms (`z`), filters (`/`), and wraps (`w`) (ADR-019). In it, `n` adds a project, workspace, process, or agent, `e` edits a process or agent, and `D` removes one of them (ADR-017, ADR-018, ADR-020); the mouse selects, opens (double click), and scrolls, and `pgup`/`pgdn`/`home`/`end` scroll the output. `t` switches to the Tasks view, where `n` and `e` open the task form (ADR-015); `w` there starts the assigned agent on the selected task after showing its prompt, `g` creates its worktree, and `x` removes a clean worktree. `o` opens the Run view: `R` starts or pauses a multi-agent run (after confirmation), `i` attaches to the agent waiting longest in the inbox.
 
 Global flag: `--config <path>`. Exit codes: `0` success, `1` failure, `2` usage error.
 
@@ -120,6 +120,9 @@ Fields:
 |---|---|---|---|
 | `version` | yes | — | must be `1` |
 | `orchestration.max_agents` | no | `2` | 1–16; agent sessions a multi-agent run keeps going at once |
+| `ui.theme` | no | `auto` | `auto` (from the terminal's background), `dark`, or `light` |
+| `ui.mouse` | no | `true` | click and scroll in the TUI; hold Shift to select text |
+| `ui.notify` | no | `both` | `bell`, `desktop`, `both`, or `off` (ADR-020) |
 | `projects[].name` | yes | — | `^[a-z0-9][a-z0-9._-]{0,62}$`, unique |
 | `projects[].path` | yes | — | absolute or `~/`-relative; cleaned; symlinks not resolved |
 | `workspaces[].name` | yes | — | name rule, unique within project |

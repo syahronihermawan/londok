@@ -22,6 +22,13 @@ type rawConfig struct {
 	Version       int              `yaml:"version"`
 	Projects      []rawProject     `yaml:"projects"`
 	Orchestration rawOrchestration `yaml:"orchestration"`
+	UI            rawUI            `yaml:"ui"`
+}
+
+type rawUI struct {
+	Theme  string `yaml:"theme"`
+	Mouse  *bool  `yaml:"mouse"`
+	Notify string `yaml:"notify"`
 }
 
 type rawOrchestration struct {

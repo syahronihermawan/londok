@@ -68,3 +68,10 @@ projects:
             permission_mode: manual
             allowed_tools: ["Read", "Grep", "Edit"]
             max_budget_usd: 1.00    # caps the session's spend
+
+# The interactive UI (all optional).
+# ui:
+#   theme: auto      # auto (from the terminal's background), dark, or light
+#   mouse: true      # click and scroll; hold Shift to select text in the terminal
+#   notify: both     # bell, desktop, both, or off: when an agent waits for input,
+#                    # a headless session ends, or a process crashes

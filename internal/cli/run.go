@@ -87,7 +87,7 @@ func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
 	case errors.Is(err, fs.ErrNotExist):
 		// First run: start empty; adding a project creates the file.
 		cfg = &config.Config{Path: path, Version: config.SupportedVersion,
-			Orchestration: config.Orchestration{MaxAgents: config.DefaultMaxAgents}}
+			Orchestration: config.Orchestration{MaxAgents: config.DefaultMaxAgents}, UI: config.DefaultUI}
 	case err != nil:
 		return fmt.Errorf("%w\nRun 'devdock doctor' to check your setup", err)
 	}
@@ -117,12 +117,13 @@ func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
 		orch = app.NewOrchestrator(ts, svc, cfg.Orchestration.MaxAgents)
 	}
 	projects := app.NewProjectService(cfg.Projects, a.configFile(cfg.Path), taskStore,
-		app.ProjectOptions{HomeDir: a.homeDir, Workspaces: svc, Tasks: ts, Suggest: detect.Scripts})
+		app.ProjectOptions{HomeDir: a.homeDir, Workspaces: svc, Tasks: ts, Suggest: detect.Scripts, Providers: agent.Providers()})
 	workDir, _ := os.Getwd()
 	runErr := tui.Run(ctx, svc, tui.Options{
 		Projects: cfg.Projects, Tasks: tasks, TasksErr: storeErr, Orchestrator: orch,
 		ProjectManager: projects, ConfigPath: cfg.Path, WorkDir: workDir, Shell: a.shell(),
 		Sampler: procstat.New(), GitInfo: gitInfo,
+		Theme: cfg.UI.Theme, Mouse: cfg.UI.Mouse, Notify: cfg.UI.Notify, Notifier: newDesktopNotifier(),
 	}, in, out)
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()

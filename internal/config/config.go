@@ -35,6 +35,30 @@ type Orchestration struct {
 	MaxAgents int
 }
 
+// UI themes and notification styles.
+const (
+	ThemeAuto  = "auto"
+	ThemeDark  = "dark"
+	ThemeLight = "light"
+
+	NotifyBell    = "bell"
+	NotifyDesktop = "desktop"
+	NotifyBoth    = "both"
+	NotifyOff     = "off"
+)
+
+// UI configures the interactive UI.
+type UI struct {
+	// Theme is auto (from the terminal's background), dark, or light.
+	Theme string
+	Mouse bool
+	// Notify is how DevDock draws attention: bell, desktop, both, or off.
+	Notify string
+}
+
+// DefaultUI is the UI configuration when the file has none.
+var DefaultUI = UI{Theme: ThemeAuto, Mouse: true, Notify: NotifyBoth}
+
 // Config is a loaded, validated, and normalized configuration.
 type Config struct {
 	// Path is the file the configuration was loaded from.
@@ -42,6 +66,7 @@ type Config struct {
 	Version       int
 	Projects      []domain.Project
 	Orchestration Orchestration
+	UI            UI
 }
 
 // Project returns the project with the given name.
@@ -115,10 +140,28 @@ func Parse(source string, data []byte, homeDir func() (string, error)) (*Config,
 		}
 		orch.MaxAgents = *n
 	}
+	ui := DefaultUI
+	switch raw.UI.Theme {
+	case "":
+	case ThemeAuto, ThemeDark, ThemeLight:
+		ui.Theme = raw.UI.Theme
+	default:
+		b.addf(fieldPath{"ui", "theme"}, "unsupported theme %q (expected %s, %s, or %s)", raw.UI.Theme, ThemeAuto, ThemeDark, ThemeLight)
+	}
+	switch raw.UI.Notify {
+	case "":
+	case NotifyBell, NotifyDesktop, NotifyBoth, NotifyOff:
+		ui.Notify = raw.UI.Notify
+	default:
+		b.addf(fieldPath{"ui", "notify"}, "unsupported notify %q (expected %s, %s, %s, or %s)", raw.UI.Notify, NotifyBell, NotifyDesktop, NotifyBoth, NotifyOff)
+	}
+	if raw.UI.Mouse != nil {
+		ui.Mouse = *raw.UI.Mouse
+	}
 	if len(b.problems) > 0 {
 		return nil, invalid(b.problems...)
 	}
-	return &Config{Path: source, Version: raw.Version, Projects: projects, Orchestration: orch}, nil
+	return &Config{Path: source, Version: raw.Version, Projects: projects, Orchestration: orch, UI: ui}, nil
 }
 
 // parseDocument parses data as exactly one YAML document whose top level is a

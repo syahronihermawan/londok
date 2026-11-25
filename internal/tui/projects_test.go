@@ -27,6 +27,7 @@ type fakeProjects struct {
 	spec        app.ProcessSpec
 	comments    bool
 	suggestions []app.ProcessSuggestion
+	agent       app.AgentSpec
 }
 
 func (f *fakeProjects) Add(_ context.Context, p app.NewProject) (app.NewProject, []string, error) {
@@ -140,6 +141,56 @@ func (f *fakeProjects) Process(project, ws, process string) (app.ProcessSpec, bo
 }
 
 func (f *fakeProjects) Suggestions(project, ws string) []app.ProcessSuggestion { return f.suggestions }
+
+func (f *fakeProjects) SaveAgent(_ context.Context, project, ws, original string, a app.AgentSpec) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	f.record(fmt.Sprintf("save agent %s/%s %q: %s %s %s tools=%q budget=%g model=%q auto=%v", project, ws, original, a.Name, a.Mode,
+		a.PermissionMode, a.AllowedTools, a.MaxBudgetUSD, a.Model, a.AutoStart))
+	def := a.Definition()
+	f.changeWorkspace(project, ws, func(w *domain.Workspace) {
+		w.Agents = slices.Clone(w.Agents)
+		if i := slices.IndexFunc(w.Agents, func(d domain.AgentDefinition) bool { return d.Name == original }); original != "" && i >= 0 {
+			w.Agents[i] = def
+		} else {
+			w.Agents = append(w.Agents, def)
+		}
+	})
+	return f.restart, nil
+}
+
+func (f *fakeProjects) RemoveAgent(_ context.Context, project, ws, agent string) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.record("remove agent " + project + "/" + ws + "/" + agent)
+	f.changeWorkspace(project, ws, func(w *domain.Workspace) {
+		w.Agents = slices.DeleteFunc(slices.Clone(w.Agents), func(d domain.AgentDefinition) bool { return d.Name == agent })
+	})
+	return nil
+}
+
+func (f *fakeProjects) Agent(project, ws, agent string) (app.AgentSpec, bool, error) {
+	return f.agent, f.comments, nil
+}
+
+// AgentRisks mimics a provider: acceptEdits and plain Bash need confirming.
+func (f *fakeProjects) AgentRisks(a app.AgentSpec) []domain.AgentRisk {
+	var risks []domain.AgentRisk
+	if a.PermissionMode == "acceptEdits" {
+		risks = append(risks, domain.AgentRisk{Message: "acceptEdits: edits without asking", Confirm: true})
+	}
+	if slices.Contains(a.AllowedTools, "Bash") {
+		risks = append(risks, domain.AgentRisk{Message: "Bash without limits", High: true, Confirm: true})
+	}
+	if a.Mode == domain.ModeHeadless && a.MaxBudgetUSD == 0 {
+		risks = append(risks, domain.AgentRisk{Message: "no budget"})
+	}
+	return risks
+}
+
+func (f *fakeProjects) AgentProviders() []string { return []string{"claude"} }
 
 func projectModel(t *testing.T) (*model, *fakeProjects) {
 	t.Helper()

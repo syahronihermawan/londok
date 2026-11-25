@@ -109,8 +109,7 @@ func (m *model) renderWorkspaces(w, h int) string {
 
 // header shows the views as tabs, the selection, and what needs attention.
 func (m *model) header(w int) string {
-	logo := lipgloss.NewStyle().Foreground(colorAccent).Bold(true).Render(" ◆ DevDock ")
-	left := logo + tabs([]string{"Workspaces", "Tasks", "Run"}, m.view)
+	left := logo() + " " + tabs([]string{"Workspaces", "Tasks", "Run"}, m.view)
 	if row, ok := m.selectedRow(); ok && m.view == viewWorkspaces {
 		where := row.project.Name
 		if row.workspace.Name != "" {
@@ -150,12 +149,15 @@ func paneTitle(p int, name string) string { return fmt.Sprintf("[%d] %s", p+1, n
 // projectLines lists the Projects pane's lines and the line of the
 // selection.
 func (m *model) projectLines() []string {
-	lines, _ := m.projectLinesSel(0)
+	lines, _, _ := m.projectLinesSel(0)
 	return lines
 }
 
-func (m *model) projectLinesSel(width int) ([]string, int) {
+// projectLinesSel also returns, for each line, its row in m.rows; a
+// project's heading maps to -1 minus the row of its first workspace.
+func (m *model) projectLinesSel(width int) ([]string, int, []int) {
 	var lines []string
+	var rows []int
 	sel := 0
 	for row, wr := range m.rows {
 		p, ws := wr.project, wr.workspace
@@ -165,11 +167,11 @@ func (m *model) projectLinesSel(width int) ([]string, int) {
 			if row == m.wsCursor {
 				sel, text = len(lines), selectLine(text, width, focused)
 			}
-			lines = append(lines, text)
+			lines, rows = append(lines, text), append(rows, row)
 			continue
 		}
 		if row == 0 || m.rows[row-1].project.Name != p.Name {
-			lines = append(lines, bold.Render("▾ "+p.Name)+m.gitLabel(p.Name))
+			lines, rows = append(lines, bold.Render("▾ "+p.Name)+m.gitLabel(p.Name)), append(rows, -1-row)
 		}
 		text := faint.Render("    (no workspaces)")
 		if ws.Name != "" {
@@ -196,12 +198,12 @@ func (m *model) projectLinesSel(width int) ([]string, int) {
 			sel = len(lines)
 			text = selectLine("  › "+strings.TrimPrefix(ansi.Strip(text), "    "), width, focused)
 		}
-		lines = append(lines, text)
+		lines, rows = append(lines, text), append(rows, row)
 	}
 	if len(m.rows) == 0 {
-		lines = []string{faint.Render(" No projects yet."), faint.Render(" Press n to add one.")}
+		lines, rows = []string{faint.Render(" No projects yet."), faint.Render(" Press n to add one.")}, []int{-1, -1}
 	}
-	return lines, sel
+	return lines, sel, rows
 }
 
 // gitLabel shows a project's branch and whether it has changes.
@@ -217,7 +219,7 @@ func (m *model) gitLabel(project string) string {
 }
 
 func (m *model) projectsPane(w, h int) string {
-	lines, sel := m.projectLinesSel(w - 2)
+	lines, sel, _ := m.projectLinesSel(w - 2)
 	return pane(paneTitle(paneWorkspaces, "Projects"), window(lines, sel, h-2), w, h, m.focus == paneWorkspaces)
 }
 

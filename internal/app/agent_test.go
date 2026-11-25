@@ -40,6 +40,13 @@ func (p *fakeProvider) Launch(def domain.AgentDefinition, sessionID string, hook
 	return AgentLaunch{Args: []string{"--session", sessionID}, Env: map[string]string{"A": "1"}}, nil
 }
 
+func (p *fakeProvider) Risks(def domain.AgentDefinition) []domain.AgentRisk {
+	if def.PermissionMode == "risky" {
+		return []domain.AgentRisk{{Message: "risky mode", High: true, Confirm: true}}
+	}
+	return nil
+}
+
 func (p *fakeProvider) ParseEvent(line []byte) (domain.AgentEvent, error) {
 	f := strings.Fields(string(line))
 	if len(f) < 2 {

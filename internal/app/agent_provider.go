@@ -21,6 +21,9 @@ type AgentProvider interface {
 	// normalized event. Events it does not understand map to
 	// domain.AgentEventOther rather than to a guessed state.
 	ParseEvent(line []byte) (domain.AgentEvent, error)
+	// Risks explains what a definition lets the agent do without asking,
+	// for warnings when agents are configured.
+	Risks(def domain.AgentDefinition) []domain.AgentRisk
 }
 
 // AgentLaunch describes how to start an agent session.

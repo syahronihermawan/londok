@@ -1,0 +1,74 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/helloEmsah/devdock/internal/domain"
+)
+
+// Notifier shows a desktop notification.
+type Notifier interface {
+	Notify(ctx context.Context, title, body string) error
+}
+
+// notifyTimeout bounds a desktop notification command.
+const notifyTimeout = 5 * time.Second
+
+type notifyFailedMsg struct{ err error }
+
+// noticeAgent alerts when an agent starts waiting for input, and when a
+// headless session ends.
+func (m *model) noticeAgent(prev, cur domain.AgentStatus, known bool) tea.Cmd {
+	if known && prev.State == cur.State {
+		return nil
+	}
+	where := cur.Project + "/" + cur.Workspace
+	switch {
+	case cur.State == domain.AgentWaitingForInput:
+		body := where
+		if cur.Detail != "" {
+			body += ": " + cur.Detail
+		}
+		return m.alert(cur.Agent+" is waiting for input", body)
+	case cur.Mode == domain.ModeHeadless && cur.State.Terminal() && known:
+		body := where
+		if cur.TaskID != 0 {
+			body += " · " + cur.TaskID.String()
+		}
+		return m.alert(fmt.Sprintf("%s %s", cur.Agent, cur.State), body+": review the work")
+	}
+	return nil
+}
+
+// noticeProcess alerts when a process fails without being asked to stop.
+func (m *model) noticeProcess(prev domain.ProcessStatus, known bool, cur domain.ProcessStatus) tea.Cmd {
+	if !known || prev.State.Terminal() || cur.State != domain.StateFailed || cur.StopRequested {
+		return nil
+	}
+	return m.alert(cur.Process+" crashed", cur.Project+"/"+cur.Workspace+": "+shortExit(cur))
+}
+
+// alert rings the terminal bell and, when the terminal is not in front,
+// shows a desktop notification, as the configuration asks.
+func (m *model) alert(title, body string) tea.Cmd {
+	var cmds []tea.Cmd
+	if m.notify == "bell" || m.notify == "both" {
+		cmds = append(cmds, tea.Raw("\a"))
+	}
+	if (m.notify == "desktop" || m.notify == "both") && m.notifier != nil && !m.notifyBroken && (!m.focused || m.attachedNow) {
+		ctx, n := m.ctx, m.notifier
+		cmds = append(cmds, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(ctx, notifyTimeout)
+			defer cancel()
+			if err := n.Notify(ctx, "DevDock: "+title, body); err != nil {
+				return notifyFailedMsg{err: err}
+			}
+			return nil
+		})
+	}
+	return tea.Batch(cmds...)
+}

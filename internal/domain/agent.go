@@ -160,3 +160,13 @@ type AgentStatus struct {
 func NewAgentID(project, workspace, agent string, run int) AgentID {
 	return AgentID(fmt.Sprintf("%s/%s/%s#%d", project, workspace, agent, run))
 }
+
+// AgentRisk is a provider's warning about what an agent definition allows.
+type AgentRisk struct {
+	Message string
+	// High marks risks that deserve a strong warning.
+	High bool
+	// Confirm marks risks that need explicit confirmation when a change
+	// introduces them, such as acting without asking.
+	Confirm bool
+}

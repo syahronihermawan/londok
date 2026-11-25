@@ -16,6 +16,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/helloEmsah/devdock/internal/agent/claude"
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
 )
@@ -254,6 +255,111 @@ func (f File) Process(project, workspace, process string) (app.ProcessSpec, bool
 	return spec, comments, err
 }
 
+// SaveAgent adds an agent to a workspace, or, if original names one,
+// replaces it, keeping the comments above it.
+func (f File) SaveAgent(project, workspace, original string, a app.AgentSpec) error {
+	return f.edit(false, onDoc(func(d *doc) error {
+		l, err := d.agents(project, workspace)
+		if err != nil {
+			return err
+		}
+		render := func(dash, inner int) ([]string, error) { return renderAgent(a, dash, inner) }
+		if original == "" {
+			return l.add(render)
+		}
+		i, err := l.find(original)
+		if err != nil {
+			return err
+		}
+		return l.replace(i, render)
+	}), sameExcept(project, workspace, func(before, after domain.Project) error {
+		bw, _ := before.Workspace(workspace)
+		aw, _ := after.Workspace(workspace)
+		want := slices.Clone(bw.Agents)
+		i := slices.IndexFunc(want, func(d domain.AgentDefinition) bool { return d.Name == original })
+		if original == "" || i < 0 {
+			want = append(want, domain.AgentDefinition{})
+			i = len(want) - 1
+		}
+		if len(aw.Agents) != len(want) {
+			return errors.New("the agents do not read back as expected")
+		}
+		got := aw.Agents[i]
+		want[i] = a.Definition()
+		want[i].WorkingDir = got.WorkingDir
+		if len(a.AllowedTools) == 0 {
+			want[i].AllowedTools = nil
+		}
+		if want[i].PermissionMode == "" {
+			want[i].PermissionMode = claude.DefaultPermissionMode
+		}
+		if !sameList(aw.Agents, want) || !sameList(aw.Processes, bw.Processes) || !f.sameDir(after.RootPath, a.WorkingDir, got.WorkingDir) {
+			return fmt.Errorf("agent %s does not read back as expected", a.Name)
+		}
+		return nil
+	}))
+}
+
+// RemoveAgent removes an agent from a workspace.
+func (f File) RemoveAgent(project, workspace, agent string) error {
+	return f.edit(false, onDoc(func(d *doc) error {
+		l, err := d.agents(project, workspace)
+		if err != nil {
+			return err
+		}
+		i, err := l.find(agent)
+		if err != nil {
+			return err
+		}
+		return l.remove(i)
+	}), sameExcept(project, workspace, func(before, after domain.Project) error {
+		bw, _ := before.Workspace(workspace)
+		aw, _ := after.Workspace(workspace)
+		want := slices.DeleteFunc(slices.Clone(bw.Agents), func(d domain.AgentDefinition) bool { return d.Name == agent })
+		if !sameList(aw.Agents, want) || !sameList(aw.Processes, bw.Processes) {
+			return errors.New("the agents do not read back as expected")
+		}
+		return nil
+	}))
+}
+
+// Agent reads an agent as written, and whether saving it would drop
+// comments inside it.
+func (f File) Agent(project, workspace, agent string) (app.AgentSpec, bool, error) {
+	data, err := os.ReadFile(f.Path)
+	if err != nil {
+		return app.AgentSpec{}, false, fmt.Errorf("read config: %w", err)
+	}
+	d, err := parseDoc(data)
+	if err != nil {
+		return app.AgentSpec{}, false, err
+	}
+	l, err := d.agents(project, workspace)
+	if err != nil {
+		return app.AgentSpec{}, false, err
+	}
+	i, err := l.find(agent)
+	if err != nil {
+		return app.AgentSpec{}, false, err
+	}
+	var raw rawAgent
+	if err := l.items()[i].Decode(&raw); err != nil {
+		return app.AgentSpec{}, false, fmt.Errorf("agent %s: %w", agent, err)
+	}
+	mode := domain.ModeInteractive
+	if raw.Mode == string(domain.ModeHeadless) {
+		mode = domain.ModeHeadless
+	}
+	perm := raw.PermissionMode
+	if perm == "" {
+		perm = claude.DefaultPermissionMode
+	}
+	spec := app.AgentSpec{Name: raw.Name, Provider: raw.Provider, Mode: mode, WorkingDir: raw.WorkingDir, Model: raw.Model,
+		PermissionMode: perm, AllowedTools: raw.AllowedTools, MaxBudgetUSD: raw.MaxBudgetUSD, AutoStart: raw.AutoStart != nil && *raw.AutoStart}
+	comments, err := l.hasInnerComments(i)
+	return spec, comments, err
+}
+
 // sameDir reports whether dir, as written, resolves to resolved.
 func (f File) sameDir(root, dir, resolved string) bool {
 	if dir == "" {
@@ -372,8 +478,8 @@ func (f File) edit(create bool, change func([]byte) ([]byte, error), check func(
 	if err := check(before, after); err != nil {
 		return fmt.Errorf("the edited config did not read back as intended (%v), so it was not saved; edit %s by hand", err, path)
 	}
-	if !reflect.DeepEqual(after.Orchestration, before.Orchestration) {
-		return fmt.Errorf("the edited config changed orchestration settings, so it was not saved; edit %s by hand", path)
+	if !reflect.DeepEqual(after.Orchestration, before.Orchestration) || !reflect.DeepEqual(after.UI, before.UI) {
+		return fmt.Errorf("the edited config changed other settings, so it was not saved; edit %s by hand", path)
 	}
 	return replaceFile(path, original, edited, perm)
 }
@@ -657,6 +763,15 @@ func (d *doc) workspaces(project string) (*list, error) {
 
 // processes returns a workspace's processes list.
 func (d *doc) processes(project, workspace string) (*list, error) {
+	return d.workspaceList(project, workspace, "processes", "process")
+}
+
+// agents returns a workspace's agents list.
+func (d *doc) agents(project, workspace string) (*list, error) {
+	return d.workspaceList(project, workspace, "agents", "agent")
+}
+
+func (d *doc) workspaceList(project, workspace, key, what string) (*list, error) {
 	workspaces, err := d.workspaces(project)
 	if err != nil {
 		return nil, err
@@ -665,7 +780,7 @@ func (d *doc) processes(project, workspace string) (*list, error) {
 	if err != nil {
 		return nil, fmt.Errorf("workspace %q in project %q: %w", workspace, project, app.ErrNotFound)
 	}
-	return workspaces.sub(i, "processes", "process")
+	return workspaces.sub(i, key, what)
 }
 
 func addProject(data []byte, p app.NewProject) ([]byte, error) {
@@ -770,6 +885,46 @@ func renderProcess(p app.ProcessSpec, dash, inner int) ([]string, error) {
 	lines = append(lines, key+"auto_start: "+strconv.FormatBool(p.AutoStart))
 	if p.NoColor {
 		lines = append(lines, key+"color: false")
+	}
+	for i := range lines {
+		lines[i] += "\n"
+	}
+	return lines, nil
+}
+
+// renderAgent writes an agent entry. The permission mode is always written,
+// so the file says what the agent may do.
+func renderAgent(a app.AgentSpec, dash, inner int) ([]string, error) {
+	if err := singleLine(append([]string{a.Name, a.Provider, a.WorkingDir, a.Model, a.PermissionMode, string(a.Mode)}, a.AllowedTools...)...); err != nil {
+		return nil, err
+	}
+	key := strings.Repeat(" ", inner)
+	lines := []string{
+		item(dash, inner) + "name: " + scalar(a.Name),
+		key + "provider: " + scalar(a.Provider),
+	}
+	if a.Mode == domain.ModeHeadless {
+		lines = append(lines, key+"mode: headless")
+	}
+	lines = append(lines, key+"permission_mode: "+scalar(a.PermissionMode))
+	if a.Model != "" {
+		lines = append(lines, key+"model: "+scalar(a.Model))
+	}
+	if len(a.AllowedTools) > 0 {
+		quoted := make([]string, len(a.AllowedTools))
+		for i, t := range a.AllowedTools {
+			quoted[i] = strconv.Quote(t)
+		}
+		lines = append(lines, key+"allowed_tools: ["+strings.Join(quoted, ", ")+"]")
+	}
+	if a.MaxBudgetUSD > 0 {
+		lines = append(lines, key+"max_budget_usd: "+strconv.FormatFloat(a.MaxBudgetUSD, 'f', -1, 64))
+	}
+	if a.WorkingDir != "" {
+		lines = append(lines, key+"working_dir: "+scalar(a.WorkingDir))
+	}
+	if a.AutoStart {
+		lines = append(lines, key+"auto_start: true")
 	}
 	for i := range lines {
 		lines[i] += "\n"

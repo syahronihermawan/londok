@@ -73,7 +73,7 @@ func TestHelpPopup(t *testing.T) {
 	m := newTestModel(t, &fakeService{})
 	press(m, char('?'))
 	view := ansi.Strip(m.render())
-	for _, want := range []string{"Keys: Workspaces", "Navigation", "add a project, workspace, or process", "edit the selected process", "esc close", "[1] Projects"} {
+	for _, want := range []string{"Keys: Workspaces", "Navigation", "add a project, workspace, process, or agent", "edit the selected process or agent", "esc close", "[1] Projects"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("popup view missing %q:\n%s", want, view)
 		}

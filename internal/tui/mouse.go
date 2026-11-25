@@ -1,0 +1,270 @@
+package tui
+
+import (
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+)
+
+// Mouse support: clicks select rows, panes, and tabs; a second click on the
+// same row soon after acts like enter; the wheel scrolls. Positions are
+// worked out from the same geometry the view is drawn with.
+
+// doubleClick is how soon a second click on a row counts as a double click.
+const doubleClick = 400 * time.Millisecond
+
+type lastClick struct {
+	pane, index int
+	at          time.Time
+}
+
+func (m *model) handleMouse(msg tea.Msg) tea.Cmd {
+	if m.quit != quitNone || m.cform != nil || m.form != nil || m.confirm != nil || m.menu != nil || m.searching {
+		return nil
+	}
+	if m.popup != nil {
+		if w, ok := msg.(tea.MouseWheelMsg); ok {
+			return m.handlePopupKey(map[bool]string{true: "down", false: "up"}[w.Button == tea.MouseWheelDown])
+		}
+		return nil
+	}
+	switch msg := msg.(type) {
+	case tea.MouseClickMsg:
+		if msg.Button != tea.MouseLeft {
+			return nil
+		}
+		if msg.Y == 0 {
+			return m.clickHeader(msg.X)
+		}
+		switch m.view {
+		case viewTasks:
+			return m.clickList(msg.Y, 2, m.taskCursor, len(m.taskList), m.tasksListHeight(), func(i int) tea.Cmd {
+				m.taskCursor = i
+				return m.loadReview()
+			}, func() tea.Cmd { return nil }, msg.X < m.tasksListWidth())
+		case viewRun:
+			top := 1 + m.inboxHeight() + 1
+			return m.clickList(msg.Y, top, m.runCursor, len(m.runPlan.Items), m.runListHeight(), func(i int) tea.Cmd {
+				m.runCursor = i
+				return nil
+			}, func() tea.Cmd { _, cmd := m.handleRunKey("enter"); return cmd }, true)
+		}
+		return m.clickWorkspaces(msg.X, msg.Y)
+	case tea.MouseWheelMsg:
+		delta := 1
+		if msg.Button == tea.MouseWheelUp {
+			delta = -1
+		} else if msg.Button != tea.MouseWheelDown {
+			return nil
+		}
+		key := map[int]string{1: "down", -1: "up"}[delta]
+		switch m.view {
+		case viewTasks:
+			_, cmd := m.handleTaskKey(key)
+			return cmd
+		case viewRun:
+			_, cmd := m.handleRunKey(key)
+			return cmd
+		}
+		return m.wheelWorkspaces(msg.X, msg.Y, delta)
+	}
+	return nil
+}
+
+// clickHeader switches views by their tabs.
+func (m *model) clickHeader(x int) tea.Cmd {
+	pos := lipgloss.Width(logo()) + 1
+	for i, name := range []string{"Workspaces", "Tasks", "Run"} {
+		w := lipgloss.Width(" " + name + " ")
+		if x >= pos && x < pos+w {
+			if i == m.view {
+				return nil
+			}
+			m.view = i
+			switch i {
+			case viewTasks:
+				return m.loadTasks()
+			case viewRun:
+				return m.loadPlan()
+			}
+			return nil
+		}
+		pos += w
+	}
+	return nil
+}
+
+// clickList selects the clicked row of a list whose first row is at screen
+// row top, and runs activate on a double click.
+func (m *model) clickList(y, top, cursor, n, height int, sel func(int) tea.Cmd, activate func() tea.Cmd, inside bool) tea.Cmd {
+	line := y - top
+	if !inside || line < 0 || line >= height {
+		return nil
+	}
+	i := windowStart(cursor, height) + line
+	if i >= n {
+		return nil
+	}
+	if m.isDoubleClick(-1-m.view, i) {
+		return activate()
+	}
+	return sel(i)
+}
+
+func (m *model) isDoubleClick(pane, index int) bool {
+	now := m.now()
+	double := m.click.pane == pane && m.click.index == index && now.Sub(m.click.at) < doubleClick
+	m.click = lastClick{pane: pane, index: index, at: now}
+	if double {
+		m.click = lastClick{} // a third click starts over
+	}
+	return double
+}
+
+// leftPaneAt returns the left pane at screen row y, and the line within
+// its content (negative on its top border).
+func (m *model) leftPaneAt(y int, g geometry) (int, int, bool) {
+	top := 1
+	for p, h := range g.heights {
+		if h == 0 {
+			continue
+		}
+		if y < top+h {
+			return p, y - top - 1, true
+		}
+		top += h
+	}
+	return 0, 0, false
+}
+
+func (m *model) clickWorkspaces(x, y int) tea.Cmd {
+	g := m.geometry()
+	if y < 1 || y >= 1+g.bodyH {
+		return nil
+	}
+	if m.zoom || x >= g.leftW {
+		if y == 1 {
+			m.clickMainTabs(x-g.leftW, g.mainW)
+		}
+		return nil
+	}
+	p, line, ok := m.leftPaneAt(y, g)
+	if !ok {
+		return nil
+	}
+	m.setFocus(p)
+	height := g.heights[p] - 2
+	if line < 0 || line >= height {
+		return nil
+	}
+	row, rowOK := m.selectedRow()
+	switch p {
+	case paneWorkspaces:
+		_, sel, rows := m.projectLinesSel(g.leftW - 2)
+		i := windowStart(sel, height) + line
+		if i >= len(rows) || len(m.rows) == 0 {
+			return nil
+		}
+		if r := rows[i]; r < 0 {
+			// A project's heading folds the project.
+			m.wsCursor = -1 - r
+			m.collapse(true)
+			return nil
+		} else if m.isDoubleClick(p, r) && m.rows[r].collapsed {
+			m.wsCursor = r
+			m.collapse(false)
+			return nil
+		} else {
+			m.wsCursor, m.procCursor, m.agentCursor = r, 0, 0
+		}
+		m.loadLogs()
+	case paneProcesses, paneAgents:
+		if !rowOK {
+			return nil
+		}
+		entries, cursor := row.processEntries(), &m.procCursor
+		if p == paneAgents {
+			entries, cursor = row.agentEntries(), &m.agentCursor
+		}
+		i := windowStart(*cursor, height) + line
+		if i >= len(entries) {
+			return nil
+		}
+		*cursor = i
+		m.loadLogs()
+		if m.isDoubleClick(p, i) {
+			return m.activate()
+		}
+	case paneTasks:
+		list := m.projectTasks()
+		i := windowStart(m.taskPaneCursor, height) + line
+		if i >= len(list) {
+			return nil
+		}
+		m.taskPaneCursor = i
+		if m.isDoubleClick(p, i) {
+			return m.openSelectedTask()
+		}
+	}
+	return nil
+}
+
+// clickMainTabs switches between Output and Info when their tab, at the
+// right of the main pane's top border, is clicked. x is relative to the
+// main pane.
+func (m *model) clickMainTabs(x, w int) {
+	// The box draws " " + tabs + " ╮" at the end of its top border.
+	info := lipgloss.Width(" Info ")
+	output := lipgloss.Width(" Output ")
+	end := w - 2
+	switch {
+	case x >= end-info && x < end:
+		m.showInfo = true
+	case x >= end-info-output && x < end-info:
+		m.showInfo = false
+	}
+}
+
+func (m *model) wheelWorkspaces(x, y int, delta int) tea.Cmd {
+	g := m.geometry()
+	if m.zoom || x >= g.leftW {
+		m.scrollLogs(-3 * delta)
+		return nil
+	}
+	p, _, ok := m.leftPaneAt(y, g)
+	if !ok {
+		return nil
+	}
+	m.setFocus(p)
+	m.move(delta)
+	return nil
+}
+
+// Sizes of the Tasks and Run views' lists, as renderTasks and renderRun
+// draw them below the header.
+func (m *model) tasksListWidth() int { return clamp(m.screenWidth()*2/5, 30, 60) }
+
+func (m *model) tasksListHeight() int { return m.screenHeight() - 1 - 2 - 2 }
+
+func (m *model) inboxHeight() int {
+	bodyH := m.screenHeight() - 1 - 2
+	n := max(len(m.inbox()), 1)
+	return clamp(n+3, 4, bodyH/3)
+}
+
+func (m *model) runListHeight() int { return m.screenHeight() - 1 - 2 - m.inboxHeight() - 2 }
+
+func (m *model) screenWidth() int {
+	if m.width == 0 {
+		return 100
+	}
+	return m.width
+}
+
+func (m *model) screenHeight() int {
+	if m.height == 0 {
+		return 30
+	}
+	return m.height
+}
