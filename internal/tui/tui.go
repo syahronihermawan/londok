@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
@@ -56,6 +56,10 @@ type Options struct {
 	WorkDir string
 	// Shell is the starter workspace's shell for new projects.
 	Shell string
+	// Sampler measures processes' CPU and memory; nil hides the graphs.
+	Sampler Sampler
+	// GitInfo reads a project's branch and changes; nil hides them.
+	GitInfo GitInfo
 }
 
 // Run shows the TUI until the user quits or ctx is cancelled. When the user
@@ -75,6 +79,7 @@ func Run(ctx context.Context, svc Service, opts Options, in *os.File, out *os.Fi
 	}
 	m.projectMgr = opts.ProjectManager
 	m.configPath, m.workDir, m.shell = opts.ConfigPath, opts.WorkDir, opts.Shell
+	m.sampler, m.gitInfo = opts.Sampler, opts.GitInfo
 	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out))
 	_, err := p.Run()
 	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
@@ -84,9 +89,13 @@ func Run(ctx context.Context, svc Service, opts Options, in *os.File, out *os.Fi
 }
 
 const (
-	logLines       = 500
+	logLines = 500
+	// Panes of the Workspaces view, numbered 1-4 on screen.
 	paneWorkspaces = 0
 	paneProcesses  = 1
+	paneAgents     = 2
+	paneTasks      = 3
+	paneCount      = 4
 	quitNone       = 0
 	quitConfirm    = 1
 	quitStopping   = 2
@@ -121,6 +130,8 @@ const agentPoll = 500 * time.Millisecond
 type wsRow struct {
 	project   domain.Project
 	workspace domain.Workspace
+	// collapsed marks a folded project, shown as one row.
+	collapsed bool
 }
 
 // entry is a row in the process pane: a process or an agent definition.
@@ -136,10 +147,19 @@ type entry struct {
 
 // entries lists the workspace's processes followed by its agents.
 func (r wsRow) entries() []entry {
+	return append(r.processEntries(), r.agentEntries()...)
+}
+
+func (r wsRow) processEntries() []entry {
 	var list []entry
 	for _, def := range r.workspace.Processes {
 		list = append(list, entry{Name: def.Name, Mode: def.Mode, AutoStart: def.AutoStart})
 	}
+	return list
+}
+
+func (r wsRow) agentEntries() []entry {
+	var list []entry
 	for _, def := range r.workspace.Agents {
 		list = append(list, entry{Name: def.Name, Mode: def.Mode, AutoStart: def.AutoStart, Agent: true, Provider: def.Provider})
 	}
@@ -153,9 +173,26 @@ type model struct {
 	projects []domain.Project
 	rows     []wsRow
 
-	focus      int
-	wsCursor   int
-	procCursor int
+	focus          int
+	subject        int // paneProcesses or paneAgents: what the output shows
+	wsCursor       int
+	procCursor     int
+	agentCursor    int
+	taskPaneCursor int
+	collapsed      map[string]bool
+
+	sampler   Sampler
+	sampleErr string
+	usage     map[domain.ProcessID]*usageHistory
+	gitInfo   GitInfo
+	git       map[string]gitStatus
+	ticks     int
+
+	zoom      bool
+	showInfo  bool
+	out       outputView
+	searching bool
+	search    textinput.Model
 
 	// statuses holds the latest run of each process definition, keyed by
 	// "project/workspace/process".
@@ -166,7 +203,7 @@ type model struct {
 	agents map[string]domain.AgentStatus
 	now    func() time.Time
 	logID  domain.ProcessID
-	logs   []string
+	logs   []logLine
 	// logScroll is how many lines the output is scrolled up from the
 	// newest; 0 follows new output.
 	logScroll int
@@ -181,7 +218,11 @@ type model struct {
 	unhandledKey string
 
 	projectMgr ProjectManager
-	projForm   *projectForm
+	cform      configForm
+	menu       *menu
+	// stale marks running processes whose definition changed since they
+	// started; they run as before until restarted.
+	stale      map[domain.ProcessID]bool
 	configPath string
 	workDir    string
 	shell      string
@@ -212,16 +253,22 @@ type model struct {
 func newModel(ctx context.Context, svc Service, projects []domain.Project, sub app.Subscription) *model {
 	m := &model{ctx: ctx, svc: svc, sub: sub, projects: projects, statuses: map[string]domain.ProcessStatus{},
 		procByID: map[domain.ProcessID]domain.ProcessStatus{},
-		agents:   map[string]domain.AgentStatus{}, now: time.Now,
+		agents:   map[string]domain.AgentStatus{}, now: time.Now, stale: map[domain.ProcessID]bool{},
+		subject: paneProcesses, collapsed: map[string]bool{},
+		usage: map[domain.ProcessID]*usageHistory{}, git: map[string]gitStatus{},
 		reviews: map[domain.TaskID]*app.WorktreeReview{}, reviewErr: map[domain.TaskID]string{}}
-	m.rows = buildRows(projects)
+	m.rows = buildRows(projects, m.collapsed)
+	m.search = textinput.New()
+	m.search.Prompt = "/"
 	m.refreshStatuses()
 	m.refreshAgents()
 	m.loadLogs()
 	return m
 }
 
-func (m *model) Init() tea.Cmd { return tea.Batch(m.waitEvent(), agentTick()) }
+func (m *model) Init() tea.Cmd {
+	return tea.Batch(m.waitEvent(), agentTick(), tea.RequestBackgroundColor, m.refreshGit(), m.loadTasks())
+}
 
 func agentTick() tea.Cmd {
 	return tea.Tick(agentPoll, func(time.Time) tea.Msg { return agentTickMsg{} })
@@ -288,11 +335,14 @@ func (m *model) selectedRow() (wsRow, bool) {
 // process run.
 func (m *model) selectedProcess() (wsRow, entry, domain.ProcessStatus, bool) {
 	row, ok := m.selectedRow()
-	entries := row.entries()
-	if !ok || m.procCursor < 0 || m.procCursor >= len(entries) {
+	entries, cursor := row.processEntries(), m.procCursor
+	if m.subject == paneAgents {
+		entries, cursor = row.agentEntries(), m.agentCursor
+	}
+	if !ok || cursor < 0 || cursor >= len(entries) {
 		return wsRow{}, entry{}, domain.ProcessStatus{}, false
 	}
-	def := entries[m.procCursor]
+	def := entries[cursor]
 	st, started := m.entryStatus(row, def)
 	return row, def, st, started
 }
@@ -326,29 +376,8 @@ func (m *model) loadLogs() {
 		return
 	}
 	for _, l := range lines {
-		m.logs = append(m.logs, cleanLine(l.Text))
+		m.logs = append(m.logs, newLogLine(l))
 	}
-}
-
-// cleanLine removes escape sequences and control characters so program
-// output cannot disturb the TUI layout.
-func cleanLine(s string) string {
-	s = ansi.Strip(s)
-	return stripControls(s)
-}
-
-func stripControls(s string) string {
-	b := []rune{}
-	for _, r := range s {
-		switch {
-		case r == '\t':
-			b = append(b, ' ', ' ', ' ', ' ')
-		case r < 0x20 || r == 0x7f:
-		default:
-			b = append(b, r)
-		}
-	}
-	return string(b)
 }
 
 func (m *model) running() []domain.ProcessStatus {
@@ -378,17 +407,22 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cmd, ok := m.handleRunMsg(msg); ok {
 		return m, cmd
 	}
-	if m.projForm != nil {
+	if m.cform != nil {
 		switch msg := msg.(type) {
-		case projectsChangedMsg:
-			m.projForm.saving = false
+		case configChangedMsg:
 			if msg.err != nil {
-				m.projForm.err = msg.err.Error()
+				m.cform.failed(msg.err.Error())
 				return m, nil
 			}
-			m.projForm = nil
-		case tea.KeyPressMsg, tea.PasteMsg:
-			return m, m.updateProjectForm(msg)
+			m.cform = nil
+		case tea.KeyPressMsg:
+			if msg.String() == "esc" {
+				m.cform = nil
+				return m, nil
+			}
+			return m, m.cform.update(m, msg)
+		case tea.PasteMsg:
+			return m, m.cform.update(m, msg)
 		}
 	}
 	if m.form != nil {
@@ -462,11 +496,29 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case agentTickMsg:
 		m.refreshAgents()
+		m.ticks++
 		cmds := []tea.Cmd{agentTick(), m.runTick()}
-		if m.view == viewTasks {
+		// Every tick (500ms) in the Tasks view, every 2s for the Tasks
+		// pane; usage every second; Git every 10s.
+		if m.view == viewTasks || m.ticks%4 == 0 {
 			cmds = append(cmds, m.loadTasks())
 		}
+		if m.ticks%2 == 0 {
+			cmds = append(cmds, m.sampleUsage())
+		}
+		if m.ticks%20 == 0 {
+			cmds = append(cmds, m.refreshGit())
+		}
 		return m, tea.Batch(cmds...)
+
+	case usageMsg:
+		m.recordUsage(msg)
+
+	case gitMsg:
+		m.git = msg.status
+
+	case tea.BackgroundColorMsg:
+		applyTheme(msg.IsDark())
 
 	case tasksLoadedMsg:
 		if msg.err != nil {
@@ -480,14 +532,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.loadReview()
 		}
 
-	case projectsChangedMsg:
+	case configChangedMsg:
+		return m, m.applyConfigChange(msg)
+
+	case formOpenedMsg:
 		if msg.err != nil {
 			m.setMessage(msg.err.Error(), true)
 			return m, nil
 		}
-		m.setProjects(m.projectMgr.Projects(), msg.selectProject)
-		m.setMessage(msg.text, false)
-		return m, m.loadTasks()
+		m.cform = msg.form
 
 	case editFormMsg:
 		if msg.err != nil {
@@ -563,7 +616,7 @@ func (m *model) handleEvent(ev domain.ProcessEvent) {
 			if m.logScroll > 0 {
 				m.logScroll++ // keep the scrolled view where it is
 			}
-			m.logs = append(m.logs, cleanLine(ev.Line.Text))
+			m.logs = append(m.logs, newLogLine(ev.Line))
 			if len(m.logs) > logLines {
 				m.logs = slices.Delete(m.logs, 0, len(m.logs)-logLines)
 			}
@@ -579,6 +632,9 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.unhandledKey = ""
 	if m.popup != nil && m.quit == quitNone {
 		return m, m.handlePopupKey(key)
+	}
+	if m.menu != nil && m.quit == quitNone {
+		return m, m.handleMenuKey(key)
 	}
 	if m.confirm != nil {
 		c := m.confirm
@@ -633,6 +689,9 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.view == viewRun {
 		return m.handleRunKey(key)
 	}
+	if m.searching {
+		return m, m.handleSearchKey(msg)
+	}
 	switch key {
 	case "t":
 		m.view = viewTasks
@@ -641,35 +700,67 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.view = viewRun
 		return m, m.loadPlan()
 	case "n":
-		if m.projectMgr == nil {
-			m.setMessage("adding projects is not available", true)
-			return m, nil
-		}
-		m.projForm = newProjectForm(m.workDir, m.width)
+		return m, m.addMenu()
+	case "e":
+		return m, m.editSelected()
 	case "D":
-		m.confirmRemoveProject()
+		return m, m.removeMenu()
+	case "1", "2", "3", "4":
+		m.setFocus(int(key[0] - '1'))
+	case "tab":
+		m.cycleFocus(1)
+	case "shift+tab":
+		m.cycleFocus(-1)
+	case "left", "h":
+		if m.focus == paneWorkspaces {
+			m.collapse(true)
+		} else {
+			m.cycleFocus(-1)
+		}
+	case "right", "l":
+		if row, ok := m.selectedRow(); ok && m.focus == paneWorkspaces && row.collapsed {
+			m.collapse(false)
+		} else {
+			m.cycleFocus(1)
+		}
+	case "up", "k":
+		m.move(-1)
+	case "down", "j":
+		m.move(1)
 	case "pgup":
 		m.scrollLogs(m.logHeight() - 1)
 	case "pgdown":
 		m.scrollLogs(-(m.logHeight() - 1))
 	case "home":
-		m.scrollLogs(len(m.logs))
+		m.scrollLogs(m.outputCount())
 	case "end", "G":
 		m.logScroll = 0
-	case "tab", "left", "right", "h", "l":
-		m.focus = 1 - m.focus
-	case "up", "k":
-		m.move(-1)
-	case "down", "j":
-		m.move(1)
+	case "z":
+		m.zoom = !m.zoom
+	case "i":
+		m.showInfo = !m.showInfo
+	case "w":
+		m.out.wrap = !m.out.wrap
+		m.logScroll = 0
+	case "/":
+		m.startSearch()
+	case "esc":
+		m.out.filter, m.zoom, m.logScroll = "", false, 0
 	case "s":
 		return m, m.startWorkspace()
 	case "x":
 		return m, m.stopWorkspace()
 	case "enter":
-		if m.focus == paneWorkspaces {
-			m.focus = paneProcesses
+		switch m.focus {
+		case paneWorkspaces:
+			if row, ok := m.selectedRow(); ok && row.collapsed {
+				m.collapse(false)
+			} else {
+				m.setFocus(paneProcesses)
+			}
 			return m, nil
+		case paneTasks:
+			return m, m.openSelectedTask()
 		}
 		return m, m.activate()
 	case "a":
@@ -684,23 +775,71 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // scrollLogs scrolls the output up by n lines (down if negative).
 func (m *model) scrollLogs(n int) {
-	m.logScroll = clamp(m.logScroll+n, 0, max(len(m.logs)-m.logHeight(), 0))
+	m.logScroll = clamp(m.logScroll+n, 0, max(m.outputCount()-m.logHeight(), 0))
 }
 
 func (m *model) move(delta int) {
-	if m.focus == paneWorkspaces {
+	row, ok := m.selectedRow()
+	switch m.focus {
+	case paneWorkspaces:
 		m.wsCursor = clamp(m.wsCursor+delta, 0, len(m.rows)-1)
-		m.procCursor = 0
-	} else if row, ok := m.selectedRow(); ok {
-		m.procCursor = clamp(m.procCursor+delta, 0, len(row.entries())-1)
+		m.procCursor, m.agentCursor = 0, 0
+	case paneProcesses:
+		if ok {
+			m.procCursor = clamp(m.procCursor+delta, 0, len(row.processEntries())-1)
+		}
+	case paneAgents:
+		if ok {
+			m.agentCursor = clamp(m.agentCursor+delta, 0, len(row.agentEntries())-1)
+		}
+	case paneTasks:
+		m.taskPaneCursor = clamp(m.taskPaneCursor+delta, 0, len(m.projectTasks())-1)
+		return
 	}
 	m.loadLogs()
 }
 
+// setFocus focuses a pane of the Workspaces view. The output shows the
+// selected process or agent of whichever of those lists was used last.
+func (m *model) setFocus(p int) {
+	if !m.paneVisible(p) {
+		m.setMessage("make the terminal taller to show that pane", true)
+		return
+	}
+	m.focus = p
+	if (p == paneProcesses || p == paneAgents) && m.subject != p {
+		m.subject = p
+		m.loadLogs()
+	}
+}
+
+func (m *model) cycleFocus(delta int) {
+	for p := (m.focus + delta + paneCount) % paneCount; p != m.focus; p = (p + delta + paneCount) % paneCount {
+		if m.paneVisible(p) {
+			m.setFocus(p)
+			return
+		}
+	}
+}
+
+// collapse folds or unfolds the selected row's project.
+func (m *model) collapse(fold bool) {
+	row, ok := m.selectedRow()
+	if !ok || row.collapsed == fold {
+		return
+	}
+	m.collapsed[row.project.Name] = fold
+	m.setProjects(m.projects, row.project.Name, "", "")
+}
+
 // hasWorkspace reports whether a row is a workspace, and says so if not.
 func (m *model) hasWorkspace(row wsRow) bool {
-	if row.workspace.Name == "" {
-		m.setMessage("project "+row.project.Name+" has no workspaces yet; add one in "+m.configName(), true)
+	switch {
+	case row.collapsed:
+		m.setMessage("expand "+row.project.Name+" (→) and select a workspace", true)
+		return false
+	case row.workspace.Name == "":
+		m.setMessage("project "+row.project.Name+" has no workspaces yet; add one with n", true)
 		return false
 	}
 	return true

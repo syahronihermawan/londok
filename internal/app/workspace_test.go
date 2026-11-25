@@ -348,3 +348,28 @@ func TestStartWorkspaceInteractive(t *testing.T) {
 		t.Errorf("calls = %q", got)
 	}
 }
+
+func TestColorEnv(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	def := domain.ProcessDefinition{Mode: domain.ModeManaged, Env: map[string]string{"A": "1", "CLICOLOR_FORCE": "0"}}
+	env := colorEnv(def)
+	if env["FORCE_COLOR"] != "1" || env["CLICOLOR_FORCE"] != "0" || env["A"] != "1" {
+		t.Errorf("env = %v", env)
+	}
+	if def.Env["FORCE_COLOR"] != "" {
+		t.Error("the definition's env was modified")
+	}
+	for name, d := range map[string]domain.ProcessDefinition{
+		"interactive": {Mode: domain.ModeInteractive},
+		"opted out":   {Mode: domain.ModeManaged, NoColor: true},
+		"NO_COLOR":    {Mode: domain.ModeManaged, Env: map[string]string{"NO_COLOR": "1"}},
+	} {
+		if env := colorEnv(d); env["FORCE_COLOR"] != "" {
+			t.Errorf("%s: env = %v", name, env)
+		}
+	}
+	t.Setenv("NO_COLOR", "1")
+	if env := colorEnv(domain.ProcessDefinition{Mode: domain.ModeManaged}); env["FORCE_COLOR"] != "" {
+		t.Errorf("user NO_COLOR: env = %v", env)
+	}
+}

@@ -145,7 +145,7 @@ projects:
 	s := startTUI(t, cfg, 120, 30)
 	s.waitFor("Workspaces", "claude", "not started")
 
-	s.send("\t")
+	s.send("3") // the agents pane
 	s.send("\r")
 	s.waitFor("started claude")
 	s.waitFor("idle")
@@ -183,7 +183,7 @@ projects:
 	s.send("\r")
 	s.waitFor("[devdock] attached")
 	s.send("quit\r")
-	s.waitFor("claude exited", "exited with code 0")
+	s.waitFor("claude exited", "stopped") // the agent's state; its process exited cleanly
 
 	s.send("q")
 	select {
@@ -248,7 +248,7 @@ projects:
 	// The agent received the task as its first prompt.
 	s.send("t")
 	s.waitFor("Workspaces")
-	s.send("\t")
+	s.send("3")
 	s.send("\r")
 	s.waitFor("[devdock] attached", "initial prompt: Task T1: Add login")
 	s.send("quit\r")

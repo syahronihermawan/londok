@@ -40,7 +40,10 @@ var generalHelp = helpSection{"General", []binding{
 var workspaceHelp = []helpSection{
 	{"Navigation", []binding{
 		bind("↑/↓ j/k", "move", "up", "down", "j", "k"),
-		bind("tab ←/→ h/l", "switch pane", "tab", "left", "right", "h", "l"),
+		bind("tab shift+tab", "next or previous pane", "tab", "shift+tab"),
+		bind("1-4", "go to a pane: projects, processes, agents, tasks", "1", "2", "3", "4"),
+		bind("←/→ h/l", "fold or unfold a project; elsewhere, previous or next pane", "left", "right", "h", "l"),
+		bind("enter", "on a task: open it in the Tasks view", "enter"),
 	}},
 	{"Workspace", []binding{
 		bind("s", "start workspace (its auto_start processes)", "s"),
@@ -55,10 +58,16 @@ var workspaceHelp = []helpSection{
 		bind("pgup/pgdn", "scroll the output", "pgup", "pgdown"),
 		bind("home", "oldest output", "home"),
 		bind("end G", "follow new output", "end", "G"),
+		bind("/", "filter lines", "/"),
+		bind("w", "wrap long lines", "w"),
+		bind("i", "details, with CPU and memory (Linux)", "i"),
+		bind("z", "zoom the output to the whole screen", "z"),
+		bind("esc", "clear the filter and zoom", "esc"),
 	}},
-	{"Project", []binding{
-		bind("n", "add project", "n"),
-		bind("D", "remove project (its files are not touched)", "D"),
+	{"Configuration", []binding{
+		bind("n", "add a project, workspace, or process", "n"),
+		bind("e", "edit the selected process", "e"),
+		bind("D", "remove a process, workspace, or project (no files are touched)", "D"),
 	}},
 	{"Views", []binding{
 		bind("t", "tasks", "t"),
@@ -117,10 +126,7 @@ var runHelp = []helpSection{
 }
 
 // Footer hints: the most used keys of each view.
-var (
-	workspaceHints = "s start · x stop · enter start/attach · n add project · t tasks · o run · ? help · q quit"
-	taskHints      = "n new · e edit · d done · w work · v verify · t workspaces · ? help · q quit"
-)
+var taskHints = "n new · e edit · d done · w work · v verify · t workspaces · ? help · q quit"
 
 func runHints(active bool) string {
 	if active {

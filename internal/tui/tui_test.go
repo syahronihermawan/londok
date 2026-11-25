@@ -185,7 +185,7 @@ func TestNavigation(t *testing.T) {
 	if m.focus != paneProcesses || m.procCursor != 1 {
 		t.Fatalf("focus=%d procCursor=%d", m.focus, m.procCursor)
 	}
-	press(m, keyTab, keyDown)
+	press(m, char('1'), keyDown)
 	if m.procCursor != 0 || m.wsCursor != 1 {
 		t.Errorf("changing workspace should reset the process cursor: ws=%d proc=%d", m.wsCursor, m.procCursor)
 	}
@@ -221,16 +221,16 @@ func TestEventsUpdateStateAndLogs(t *testing.T) {
 
 	st := running("app", "dev", "web", 1, domain.ModeManaged)
 	m.Update(eventMsg{Type: domain.EventState, ID: st.ID, Status: st})
-	if m.logID != st.ID || len(m.logs) != 1 || m.logs[0] != "listening on :8080" {
-		t.Fatalf("logs not loaded for the selected run: %q (id %s)", m.logs, m.logID)
+	if m.logID != st.ID || len(m.logs) != 1 || m.logs[0].plain != "listening on :8080" || m.logs[0].text != "\x1b[32mlistening\x1b[0m on :8080\x1b[0m" {
+		t.Fatalf("logs not loaded for the selected run: %+v (id %s)", m.logs, m.logID)
 	}
 	m.Update(eventMsg{Type: domain.EventOutput, ID: st.ID, Line: domain.LogLine{Text: "GET /\r\x07"}})
 	m.Update(eventMsg{Type: domain.EventOutput, ID: "app/dev/shell#1", Line: domain.LogLine{Text: "other"}})
-	if len(m.logs) != 2 || m.logs[1] != "GET /" {
-		t.Errorf("logs = %q", m.logs)
+	if len(m.logs) != 2 || m.logs[1].plain != "GET /" {
+		t.Errorf("logs = %+v", m.logs)
 	}
 	view := m.render()
-	for _, want := range []string{"running", "pid 4001", "Output: web (run 1)", "GET /", "1/2"} {
+	for _, want := range []string{"running", "pid 4001", "web · run 1", "GET /", "1/2"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}
@@ -397,10 +397,10 @@ func TestAgentRows(t *testing.T) {
 	m := newTestModel(t, svc)
 	m.now = func() time.Time { return now }
 	press(m, keyDown, keyDown) // lib/dev
-	press(m, keyTab, keyDown)  // claude
+	press(m, char('3'))        // claude
 
 	// Not started: enter starts the agent.
-	if !strings.Contains(m.render(), "claude  not started") || !strings.Contains(m.render(), "claude, manual") {
+	if !strings.Contains(m.render(), "claude  not started") {
 		t.Errorf("agent row missing:\n%s", m.render())
 	}
 	run(t, m, press(m, keyEnter))
@@ -466,7 +466,7 @@ func TestAgentTaskInstance(t *testing.T) {
 	}
 	m := newTestModel(t, svc)
 	m.now = func() time.Time { return now }
-	press(m, keyDown, keyDown, keyTab, keyDown) // lib/dev, claude
+	press(m, keyDown, keyDown, char('3')) // lib/dev, claude
 	view := m.render()
 	if !strings.Contains(view, "running") || !strings.Contains(view, "idle") {
 		t.Errorf("agent row does not show the task session:\n%s", view)

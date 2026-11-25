@@ -283,6 +283,9 @@ func printProject(w io.Writer, cfg *config.Config, p domain.Project) {
 			tw := tabwriter.NewWriter(w, 0, 0, 1, ' ', 0)
 			fmt.Fprintf(tw, "    mode:\t%s\n", def.Mode)
 			fmt.Fprintf(tw, "    auto_start:\t%t\n", def.AutoStart)
+			if def.NoColor {
+				fmt.Fprintf(tw, "    color:\tfalse\n")
+			}
 			fmt.Fprintf(tw, "    executable:\t%s\n", def.Executable)
 			fmt.Fprintf(tw, "    args:\t%s\n", quoteAll(def.Args))
 			fmt.Fprintf(tw, "    working_dir:\t%s\n", def.WorkingDir)

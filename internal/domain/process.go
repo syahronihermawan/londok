@@ -148,3 +148,12 @@ type ProcessEvent struct {
 	// Dropped is set for EventLagged.
 	Dropped int
 }
+
+// ResourceUsage is how much a process and its children use, measured over
+// the time since the previous measurement.
+type ResourceUsage struct {
+	// CPUPercent is the share of one CPU core, so it can exceed 100; it is
+	// negative when there is no previous measurement to compare with.
+	CPUPercent  float64
+	MemoryBytes uint64
+}

@@ -49,6 +49,75 @@ func (f *fakeProjectConfig) UpdateProject(name string, c ProjectChange) error {
 	return nil
 }
 
+// change applies f to one workspace of the in-memory projects.
+func (f *fakeProjectConfig) change(project, workspace string, change func(root string, w *domain.Workspace)) {
+	f.projects = slices.Clone(f.projects)
+	for i, p := range f.projects {
+		if p.Name != project {
+			continue
+		}
+		p.Workspaces = slices.Clone(p.Workspaces)
+		for j := range p.Workspaces {
+			if p.Workspaces[j].Name == workspace {
+				change(p.RootPath, &p.Workspaces[j])
+			}
+		}
+		f.projects[i] = p
+	}
+}
+
+func (f *fakeProjectConfig) AddWorkspace(project string, w NewWorkspace) error {
+	f.calls = append(f.calls, fmt.Sprintf("add workspace %s/%s shell=%s agent=%v", project, w.Name, w.Shell, !w.NoAgent))
+	f.projects = slices.Clone(f.projects)
+	for i, p := range f.projects {
+		if p.Name == project {
+			p.Workspaces = append(slices.Clone(p.Workspaces), domain.Workspace{Name: w.Name,
+				Processes: []domain.ProcessDefinition{{Name: "shell", Executable: w.Shell, Mode: domain.ModeInteractive}}})
+			f.projects[i] = p
+		}
+	}
+	return nil
+}
+
+func (f *fakeProjectConfig) RemoveWorkspace(project, workspace string) error {
+	f.calls = append(f.calls, "remove workspace "+project+"/"+workspace)
+	f.projects = slices.Clone(f.projects)
+	for i, p := range f.projects {
+		if p.Name == project {
+			p.Workspaces = slices.DeleteFunc(slices.Clone(p.Workspaces), func(w domain.Workspace) bool { return w.Name == workspace })
+			f.projects[i] = p
+		}
+	}
+	return nil
+}
+
+func (f *fakeProjectConfig) SaveProcess(project, workspace, original string, p ProcessSpec) error {
+	f.calls = append(f.calls, fmt.Sprintf("save %s/%s %q: %s %s %v", project, workspace, original, p.Name, JoinCommand(append([]string{p.Executable}, p.Args...)), p.Env))
+	def := domain.ProcessDefinition{Name: p.Name, Executable: p.Executable, Args: p.Args, Env: p.Env, Mode: p.Mode, AutoStart: p.AutoStart}
+	f.change(project, workspace, func(root string, w *domain.Workspace) {
+		def.WorkingDir = filepath.Join(root, p.WorkingDir)
+		w.Processes = slices.Clone(w.Processes)
+		if i := slices.IndexFunc(w.Processes, func(d domain.ProcessDefinition) bool { return d.Name == original }); original != "" && i >= 0 {
+			w.Processes[i] = def
+		} else {
+			w.Processes = append(w.Processes, def)
+		}
+	})
+	return nil
+}
+
+func (f *fakeProjectConfig) RemoveProcess(project, workspace, process string) error {
+	f.calls = append(f.calls, "remove process "+project+"/"+workspace+"/"+process)
+	f.change(project, workspace, func(_ string, w *domain.Workspace) {
+		w.Processes = slices.DeleteFunc(slices.Clone(w.Processes), func(d domain.ProcessDefinition) bool { return d.Name == process })
+	})
+	return nil
+}
+
+func (f *fakeProjectConfig) Process(project, workspace, process string) (ProcessSpec, bool, error) {
+	return ProcessSpec{Name: process}, true, nil
+}
+
 func (f *fakeProjectConfig) RemoveProject(name string) error {
 	f.calls = append(f.calls, "remove "+name)
 	f.projects = slices.DeleteFunc(slices.Clone(f.projects), func(p domain.Project) bool { return p.Name == name })

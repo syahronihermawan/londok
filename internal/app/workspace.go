@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -424,7 +426,7 @@ func (s *WorkspaceService) prepare(project, workspace string, defs []domain.Proc
 			Executable:   exe,
 			Args:         def.Args,
 			Dir:          def.WorkingDir,
-			Env:          def.Env,
+			Env:          colorEnv(def),
 			TerminalSize: size,
 		})
 	}
@@ -446,4 +448,27 @@ func DescribeExit(st domain.ProcessStatus) string {
 	default:
 		return string(st.State)
 	}
+}
+
+// colorEnv adds variables that ask a managed process for colored output,
+// which most programs turn off when writing to a pipe. They are not added
+// over the definition's own variables, when the definition opts out, or
+// when the user asked for no color (NO_COLOR).
+func colorEnv(def domain.ProcessDefinition) map[string]string {
+	if def.Mode != domain.ModeManaged || def.NoColor || os.Getenv("NO_COLOR") != "" {
+		return def.Env
+	}
+	if _, ok := def.Env["NO_COLOR"]; ok {
+		return def.Env
+	}
+	env := maps.Clone(def.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	for _, k := range []string{"FORCE_COLOR", "CLICOLOR_FORCE"} {
+		if _, ok := env[k]; !ok {
+			env[k] = "1"
+		}
+	}
+	return env
 }

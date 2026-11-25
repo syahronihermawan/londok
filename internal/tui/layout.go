@@ -1,0 +1,528 @@
+package tui
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/helloEmsah/devdock/internal/domain"
+)
+
+// The Workspaces view: a header, four panes on the left (projects,
+// processes, agents, tasks), the main pane on the right (the selected
+// process's output or details), and a status bar.
+
+// geometry is the Workspaces view's layout for a w×h screen.
+type geometry struct {
+	leftW, mainW, bodyH int
+	// heights of the left panes; 0 hides a pane.
+	heights [paneCount]int
+}
+
+func (m *model) geometry() geometry {
+	w, h := m.width, m.height
+	if w == 0 || h == 0 {
+		w, h = 100, 30
+	}
+	g := geometry{bodyH: max(h-3, 4)} // header, and two status lines
+	if m.zoom {
+		g.mainW = w
+		return g
+	}
+	g.leftW = clamp(w*32/100, 24, 46)
+	g.mainW = w - g.leftW
+	g.heights = m.paneHeights(g.bodyH)
+	return g
+}
+
+// paneHeights shares the body's height among the left panes: each gets
+// room for its lines if it can, and the rest is shared evenly. On a short
+// screen the tasks pane, then the agents pane, is hidden.
+func (m *model) paneHeights(bodyH int) [paneCount]int {
+	want := [paneCount]int{len(m.projectLines()), len(m.processRows()), len(m.agentRows()), len(m.projectTasks())}
+	visible := []int{paneWorkspaces, paneProcesses}
+	if bodyH >= 10 {
+		visible = append(visible, paneAgents)
+	}
+	if bodyH >= 16 {
+		visible = append(visible, paneTasks)
+	}
+	var hs [paneCount]int
+	left := bodyH
+	for _, p := range visible {
+		hs[p] = 3 // a border and one line
+		left -= 3
+	}
+	for _, p := range []int{paneProcesses, paneWorkspaces, paneAgents, paneTasks} {
+		if hs[p] == 0 || left <= 0 {
+			continue
+		}
+		extra := min(max(want[p]+2-hs[p], 0), left)
+		hs[p] += extra
+		left -= extra
+	}
+	// Share what is left evenly; the focused pane gets the remainder.
+	if left > 0 {
+		for _, p := range visible {
+			hs[p] += left / len(visible)
+		}
+		target := m.focus
+		if hs[target] == 0 {
+			target = paneProcesses
+		}
+		hs[target] += left % len(visible)
+	}
+	return hs
+}
+
+func (m *model) paneVisible(p int) bool {
+	return m.zoom || m.geometry().heights[p] > 0
+}
+
+// logHeight is how many output lines the main pane shows.
+func (m *model) logHeight() int { return max(m.geometry().bodyH-2, 1) }
+
+// outputCount is how many lines the output has as shown.
+func (m *model) outputCount() int {
+	return len(m.out.lines(m.logs, max(m.geometry().mainW-2, 1)))
+}
+
+func (m *model) renderWorkspaces(w, h int) string {
+	g := m.geometry()
+	main := m.mainPane(g.mainW, g.bodyH)
+	body := main
+	if !m.zoom {
+		var left []string
+		for p, render := range []func(int, int) string{m.projectsPane, m.processesPane, m.agentsPane, m.tasksPane} {
+			if g.heights[p] > 0 {
+				left = append(left, render(g.leftW, g.heights[p]))
+			}
+		}
+		body = lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.JoinVertical(lipgloss.Left, left...), main)
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, m.header(w), body, m.footer(w))
+}
+
+// header shows the views as tabs, the selection, and what needs attention.
+func (m *model) header(w int) string {
+	logo := lipgloss.NewStyle().Foreground(colorAccent).Bold(true).Render(" ◆ DevDock ")
+	left := logo + tabs([]string{"Workspaces", "Tasks", "Run"}, m.view)
+	if row, ok := m.selectedRow(); ok && m.view == viewWorkspaces {
+		where := row.project.Name
+		if row.workspace.Name != "" {
+			where += " / " + row.workspace.Name
+		}
+		left += faint.Render("  " + where)
+	}
+	running, failed := 0, 0
+	for _, st := range m.statuses {
+		switch {
+		case !st.State.Terminal():
+			running++
+		case st.State == domain.StateFailed:
+			failed++
+		}
+	}
+	waiting := len(m.inbox())
+	var counts []string
+	counts = append(counts, lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("● %d running", running)))
+	if failed > 0 {
+		counts = append(counts, lipgloss.NewStyle().Foreground(colorRed).Render(fmt.Sprintf("✗ %d failed", failed)))
+	}
+	if waiting > 0 {
+		counts = append(counts, lipgloss.NewStyle().Foreground(colorMagenta).Bold(true).Render(fmt.Sprintf("⚑ %d waiting", waiting)))
+	}
+	right := strings.Join(counts, "  ") + " "
+	gap := w - lipgloss.Width(left) - lipgloss.Width(right)
+	if gap < 1 {
+		return ansi.Truncate(left, w, "…")
+	}
+	return left + strings.Repeat(" ", gap) + right
+}
+
+// paneTitle numbers a pane's title so it can be focused with its number.
+func paneTitle(p int, name string) string { return fmt.Sprintf("[%d] %s", p+1, name) }
+
+// projectLines lists the Projects pane's lines and the line of the
+// selection.
+func (m *model) projectLines() []string {
+	lines, _ := m.projectLinesSel(0)
+	return lines
+}
+
+func (m *model) projectLinesSel(width int) ([]string, int) {
+	var lines []string
+	sel := 0
+	for row, wr := range m.rows {
+		p, ws := wr.project, wr.workspace
+		focused := m.focus == paneWorkspaces
+		if wr.collapsed {
+			text := "▸ " + p.Name + m.gitLabel(p.Name) + faint.Render(fmt.Sprintf("  %d workspaces", len(p.Workspaces)))
+			if row == m.wsCursor {
+				sel, text = len(lines), selectLine(text, width, focused)
+			}
+			lines = append(lines, text)
+			continue
+		}
+		if row == 0 || m.rows[row-1].project.Name != p.Name {
+			lines = append(lines, bold.Render("▾ "+p.Name)+m.gitLabel(p.Name))
+		}
+		text := faint.Render("    (no workspaces)")
+		if ws.Name != "" {
+			entries := wr.entries()
+			running, waiting := 0, 0
+			for _, e := range entries {
+				if st, ok := m.entryStatus(wr, e); ok && !st.State.Terminal() {
+					running++
+				}
+				if st, ok := m.agents[defKey(p.Name, ws.Name, e.Name)]; ok && st.State == domain.AgentWaitingForInput {
+					waiting++
+				}
+			}
+			counts := faint.Render(fmt.Sprintf("%d/%d", running, len(entries)))
+			if running > 0 {
+				counts = lipgloss.NewStyle().Foreground(colorGreen).Render(fmt.Sprintf("%d/%d", running, len(entries)))
+			}
+			text = "    " + ws.Name + "  " + counts
+			if waiting > 0 {
+				text += " " + lipgloss.NewStyle().Foreground(colorMagenta).Bold(true).Render(fmt.Sprintf("⚑%d", waiting))
+			}
+		}
+		if row == m.wsCursor {
+			sel = len(lines)
+			text = selectLine("  › "+strings.TrimPrefix(ansi.Strip(text), "    "), width, focused)
+		}
+		lines = append(lines, text)
+	}
+	if len(m.rows) == 0 {
+		lines = []string{faint.Render(" No projects yet."), faint.Render(" Press n to add one.")}
+	}
+	return lines, sel
+}
+
+// gitLabel shows a project's branch and whether it has changes.
+func (m *model) gitLabel(project string) string {
+	g, ok := m.git[project]
+	if !ok || g.branch == "" {
+		return ""
+	}
+	if g.changes == 0 {
+		return faint.Render("  "+g.branch) + lipgloss.NewStyle().Foreground(colorGreen).Render(" ✓")
+	}
+	return faint.Render("  "+g.branch) + lipgloss.NewStyle().Foreground(colorYellow).Render(fmt.Sprintf(" ✱%d", g.changes))
+}
+
+func (m *model) projectsPane(w, h int) string {
+	lines, sel := m.projectLinesSel(w - 2)
+	return pane(paneTitle(paneWorkspaces, "Projects"), window(lines, sel, h-2), w, h, m.focus == paneWorkspaces)
+}
+
+// processRows lists the selected workspace's processes.
+func (m *model) processRows() []string {
+	row, ok := m.selectedRow()
+	switch {
+	case !ok || row.collapsed:
+		return []string{faint.Render(" Select a workspace.")}
+	case row.workspace.Name == "":
+		return []string{faint.Render(" No workspaces yet; press n, then w.")}
+	}
+	entries := row.processEntries()
+	if len(entries) == 0 {
+		return []string{faint.Render(" No processes; add one with n.")}
+	}
+	nameW := 0
+	for _, e := range entries {
+		nameW = max(nameW, len(e.Name))
+	}
+	var lines []string
+	for _, e := range entries {
+		st, started := m.entryStatus(row, e)
+		symbol, state, c := stateLook(st, started)
+		detail := m.processDetail(st, started)
+		// Short marks; the main pane's title spells them out.
+		var marks []string
+		if started && !st.State.Terminal() && m.stale[st.ID] {
+			marks = append(marks, "↻")
+		}
+		if started && st.Attached {
+			marks = append(marks, "attached")
+		}
+		if e.Mode == domain.ModeInteractive {
+			marks = append(marks, "tty")
+		}
+		line := lipgloss.NewStyle().Foreground(c).Render(" "+symbol) + " " + fmt.Sprintf("%-*s", nameW, e.Name) + "  " +
+			lipgloss.NewStyle().Foreground(c).Render(state) + faint.Render(" "+detail)
+		if len(marks) > 0 {
+			line += lipgloss.NewStyle().Foreground(colorYellow).Render(" " + strings.Join(marks, " "))
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// processDetail is a short note on a run: its uptime or how it ended.
+func (m *model) processDetail(st domain.ProcessStatus, started bool) string {
+	switch {
+	case !started:
+		return ""
+	case st.State.Terminal():
+		return shortExit(st)
+	case !st.StartedAt.IsZero():
+		return formatAge(m.now().Sub(st.StartedAt))
+	}
+	return ""
+}
+
+func (m *model) processesPane(w, h int) string {
+	return m.listPane(paneProcesses, "Processes", m.processRows(), m.procCursor, w, h)
+}
+
+// listPane draws a pane whose rows can be selected.
+func (m *model) listPane(p int, name string, rows []string, cursor, w, h int) string {
+	focused := m.focus == p
+	lines := slices.Clone(rows)
+	if cursor >= 0 && cursor < len(lines) && (focused || m.subject == p) {
+		lines[cursor] = selectLine(ansi.Strip(lines[cursor]), w-2, focused)
+	}
+	return pane(paneTitle(p, name), window(lines, cursor, h-2), w, h, focused)
+}
+
+// agentRows lists the selected workspace's agents and their sessions.
+func (m *model) agentRows() []string {
+	row, ok := m.selectedRow()
+	if !ok || row.workspace.Name == "" {
+		return []string{faint.Render(" Select a workspace.")}
+	}
+	entries := row.agentEntries()
+	if len(entries) == 0 {
+		return []string{faint.Render(" No agents.")}
+	}
+	nameW := 0
+	for _, e := range entries {
+		nameW = max(nameW, len(e.Name))
+	}
+	var lines []string
+	for _, e := range entries {
+		key := defKey(row.project.Name, row.workspace.Name, e.Name)
+		symbol, c, label := "·", colorGray, "not started"
+		st, ok := m.agents[key]
+		if ok {
+			label, c = agentLook(st.State)
+			symbol = agentSymbol(st.State)
+		}
+		line := lipgloss.NewStyle().Foreground(c).Render(" "+symbol) + " " + fmt.Sprintf("%-*s", nameW, e.Name) + "  " +
+			lipgloss.NewStyle().Foreground(c).Bold(ok && st.State == domain.AgentWaitingForInput).Render(label)
+		if ok {
+			var more []string
+			if st.TaskID != 0 {
+				more = append(more, st.TaskID.String())
+			}
+			if st.Detail != "" {
+				more = append(more, st.Detail)
+			}
+			if !st.LastEventAt.IsZero() && !st.State.Terminal() {
+				more = append(more, formatAge(m.now().Sub(st.LastEventAt))+" ago")
+			}
+			if len(more) > 0 {
+				line += faint.Render(" · " + strings.Join(more, " · "))
+			}
+		} else if e.Mode == domain.ModeHeadless {
+			line += faint.Render(" · headless")
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+func agentSymbol(s domain.AgentState) string {
+	switch s {
+	case domain.AgentWaitingForInput:
+		return "⚑"
+	case domain.AgentWorking:
+		return "●"
+	case domain.AgentIdle:
+		return "○"
+	case domain.AgentStarting:
+		return "◐"
+	case domain.AgentFailed:
+		return "✗"
+	}
+	return "·"
+}
+
+func (m *model) agentsPane(w, h int) string {
+	return m.listPane(paneAgents, "Agents", m.agentRows(), m.agentCursor, w, h)
+}
+
+// projectTasks lists the open tasks of the selected project.
+func (m *model) projectTasks() []domain.Task {
+	row, ok := m.selectedRow()
+	if !ok {
+		return nil
+	}
+	var list []domain.Task
+	for _, t := range m.taskList {
+		if t.Project == row.project.Name && !t.State.Closed() {
+			list = append(list, t)
+		}
+	}
+	return list
+}
+
+func (m *model) tasksPane(w, h int) string {
+	var rows []string
+	for _, t := range m.projectTasks() {
+		rows = append(rows, fmt.Sprintf(" %-4s ", t.ID)+taskStateColor(t.State).Render(fmt.Sprintf("%-11s", t.State))+" "+t.Title)
+	}
+	switch {
+	case m.tasks == nil:
+		rows = []string{faint.Render(" Tasks are unavailable.")}
+	case len(rows) == 0:
+		rows = []string{faint.Render(" No open tasks; press t, then n.")}
+	}
+	cursor := m.taskPaneCursor
+	if len(m.projectTasks()) == 0 {
+		cursor = -1
+	}
+	return m.listPane(paneTasks, "Tasks", rows, cursor, w, h)
+}
+
+// openSelectedTask shows the selected task in the Tasks view.
+func (m *model) openSelectedTask() tea.Cmd {
+	list := m.projectTasks()
+	if m.taskPaneCursor >= len(list) {
+		return nil
+	}
+	id := list[m.taskPaneCursor].ID
+	m.view = viewTasks
+	if i := slices.IndexFunc(m.taskList, func(t domain.Task) bool { return t.ID == id }); i >= 0 {
+		m.taskCursor = i
+	}
+	return tea.Batch(m.loadTasks(), m.loadReview())
+}
+
+// mainPane shows the selected process's or agent's output, or its details.
+func (m *model) mainPane(w, h int) string {
+	_, def, st, started := m.selectedProcess()
+	tab := 0
+	if m.showInfo {
+		tab = 1
+	}
+	right := tabs([]string{"Output", "Info"}, tab)
+	if def.Name == "" {
+		return box("Output", right, []string{faint.Render(" Select a process or an agent.")}, w, h, false)
+	}
+	row, _ := m.selectedRow()
+	title := def.Name
+	if def.Agent {
+		if text, style := m.agentSummary(defKey(row.project.Name, row.workspace.Name, def.Name)); text != "" {
+			title += " · " + style.Render(text)
+		}
+	}
+	if started {
+		title += fmt.Sprintf(" · run %d", st.Run)
+		if !st.State.Terminal() && st.PID > 0 {
+			title += fmt.Sprintf(" · pid %d · up %s", st.PID, formatAge(m.now().Sub(st.StartedAt)))
+		}
+		if !st.State.Terminal() && m.stale[st.ID] {
+			title += " · " + lipgloss.NewStyle().Foreground(colorYellow).Render("changed: restart to apply")
+		}
+	}
+	if m.showInfo {
+		return box(title, right, m.infoLines(w-2), w, h, false)
+	}
+	innerH := h - 2
+	if !started {
+		return box(title, right, []string{faint.Render(" Not started; press enter to start it.")}, w, h, false)
+	}
+	lines := m.out.lines(m.logs, w-2)
+	end := len(lines) - clamp(m.logScroll, 0, max(len(lines)-innerH, 0))
+	shown := lines[max(end-innerH, 0):end]
+	var notes []string
+	if m.out.filter != "" {
+		notes = append(notes, fmt.Sprintf("filter %q: %d lines (esc clears)", m.out.filter, len(lines)))
+	}
+	if end < len(lines) {
+		notes = append(notes, fmt.Sprintf("%d newer lines (end: follow)", len(lines)-end))
+	}
+	if m.out.wrap {
+		notes = append(notes, "wrapped")
+	}
+	if len(notes) > 0 {
+		title += " · " + strings.Join(notes, " · ")
+	}
+	if len(lines) == 0 && m.out.filter == "" {
+		shown = []string{faint.Render(" No output yet.")}
+	}
+	return box(title, right, shown, w, h, false)
+}
+
+// footer renders the status line and the keys for the focused pane.
+func (m *model) footer(w int) string {
+	if m.searching {
+		return m.search.View() + "\n" + faint.Render(ansi.Truncate("enter filter · esc cancel", w, "…"))
+	}
+	msg := m.message
+	style := lipgloss.NewStyle().Foreground(colorGreen)
+	switch {
+	case msg == "" && len(m.projects) == 0:
+		msg, style = "Press n to add your first project.", faint
+	case msg == "":
+		msg, style = "Select a workspace and press s to start it, or ? for all keys.", faint
+	case m.messageIsErr:
+		style = lipgloss.NewStyle().Foreground(colorRed)
+	}
+	return statusLine(msg, style, w) + "\n" + faint.Render(ansi.Truncate(m.workspaceHints(), w, "…"))
+}
+
+// workspaceHints are the most useful keys for the focused pane.
+func (m *model) workspaceHints() string {
+	switch m.focus {
+	case paneWorkspaces:
+		return "s start · x stop · enter open · ←/→ fold · n add · D remove · 1-4 pane · z zoom · ? help · q quit"
+	case paneTasks:
+		return "enter open task · t tasks view · 1-4 pane · ? help · q quit"
+	}
+	return "enter start/attach · d stop · e edit · i info · / filter · w wrap · z zoom · 1-4 pane · ? help · q quit"
+}
+
+func (m *model) startSearch() {
+	m.searching = true
+	m.search.SetValue(m.out.filter)
+	m.search.CursorEnd()
+	m.search.Focus()
+}
+
+func (m *model) handleSearchKey(msg tea.KeyPressMsg) tea.Cmd {
+	switch msg.String() {
+	case "enter":
+		m.out.filter = strings.TrimSpace(m.search.Value())
+		m.searching, m.logScroll = false, 0
+		m.search.Blur()
+		return nil
+	case "esc":
+		m.searching = false
+		m.search.Blur()
+		return nil
+	}
+	var cmd tea.Cmd
+	m.search, cmd = m.search.Update(msg)
+	return cmd
+}
+
+// shortExit is a compact form of how a run ended, for narrow columns.
+func shortExit(st domain.ProcessStatus) string {
+	switch {
+	case st.ExitCode != nil:
+		return fmt.Sprintf("exit %d", *st.ExitCode)
+	case st.Signal != "":
+		return st.Signal
+	case st.Err != "":
+		return "error"
+	}
+	return ""
+}

@@ -903,7 +903,7 @@ func runHeadless(ctx context.Context, out, errOut io.Writer, e *taskEnv, id doma
 			}
 			switch {
 			case ev.Type == domain.EventOutput && ev.ID == pid:
-				fmt.Fprintln(out, ev.Line.Text)
+				fmt.Fprintln(out, outputText(out, ev.Line.Text))
 			case ev.Type == domain.EventState && ev.ID == pid && ev.Status.State.Terminal():
 				done = true
 			case ev.Type == domain.EventLagged:

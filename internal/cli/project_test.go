@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -110,9 +111,11 @@ func TestTUIProjects(t *testing.T) {
 	s.send("\r\r\r") // name and path as suggested, workspace dev: save
 	s.waitFor("added project shop ("+shop+")", "shop / dev", "shell", "claude")
 	s.send("?")
-	s.waitFor("Keys: Workspaces", "remove project")
+	s.waitFor("Keys: Workspaces", "add a project, workspace, or process")
 	s.send("?")
 	s.send("D")
+	s.waitFor("p  project shop")
+	s.send("p")
 	s.waitFor("Remove project shop?")
 	s.send("y")
 	s.waitFor("removed project shop; its files were not touched", "No projects yet.")
@@ -128,5 +131,64 @@ func TestTUIProjects(t *testing.T) {
 	}
 	if _, err := os.Stat(shop); err != nil {
 		t.Errorf("project directory: %v", err)
+	}
+}
+
+// TestTUIProcesses adds a process from a Makefile suggestion in the TUI,
+// runs it, edits it, and removes it.
+func TestTUIProcesses(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("make is not installed")
+	}
+	dir := t.TempDir()
+	root := filepath.Join(dir, "app")
+	os.MkdirAll(root, 0o755)
+	os.WriteFile(filepath.Join(root, "Makefile"), []byte("hello:\n\t@echo hello-from-make\n"), 0o644)
+	cfg := filepath.Join(dir, "config.yaml")
+	base := `version: 1
+projects:
+  - name: app
+    path: ` + root + `
+    workspaces:
+      # Day-to-day work.
+      - name: dev
+        processes:
+          - name: shell
+            mode: interactive
+            executable: bash
+            auto_start: false
+`
+	os.WriteFile(cfg, []byte(base), 0o600)
+	s := startTUI(t, cfg, 120, 40)
+	s.waitFor("Workspaces", "app / dev")
+	s.send("n")
+	s.waitFor("r  process in app/dev")
+	s.send("r")
+	s.waitFor("Add process to app/dev", "(none: type your own)")
+	s.send("\x1b[C") // right: the first suggestion
+	s.waitFor("make hello", "Makefile: make hello")
+	s.send("\x13") // ctrl+s
+	s.waitFor("added process hello; press enter to start it")
+	s.send("\t")
+	s.send("\r")
+	s.waitFor("hello-from-make")
+	s.send("e")
+	s.waitFor("Edit process hello in app/dev")
+	s.send("\x13")
+	s.waitFor("saved hello")
+	s.send("D")
+	s.waitFor("r  process hello")
+	s.send("r")
+	s.waitFor("Remove process hello from app/dev?")
+	s.send("y")
+	s.waitFor("removed process hello")
+	s.send("q")
+	select {
+	case <-s.exited:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+	}
+	if data, _ := os.ReadFile(cfg); string(data) != base {
+		t.Errorf("config after add, edit, and remove:\n%s", data)
 	}
 }

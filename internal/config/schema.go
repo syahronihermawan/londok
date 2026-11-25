@@ -60,6 +60,7 @@ type rawProcess struct {
 	WorkingDir string            `yaml:"working_dir"`
 	Env        map[string]string `yaml:"env"`
 	AutoStart  *bool             `yaml:"auto_start"`
+	Color      *bool             `yaml:"color"`
 }
 
 // builder validates raw configuration and converts it into domain types,
@@ -155,6 +156,7 @@ func (b *builder) processes(workspace fieldPath, root string, raw []rawProcess, 
 			Env:        maps.Clone(rp.Env),
 			Mode:       mode,
 			AutoStart:  autoStart,
+			NoColor:    rp.Color != nil && !*rp.Color,
 		})
 	}
 	return defs

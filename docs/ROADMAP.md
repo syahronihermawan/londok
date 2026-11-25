@@ -183,15 +183,51 @@ Scope:
 
 ## M10 — Workspaces and Processes in the TUI
 
+**Status:** implemented (2026-11-25). Decisions in ADR-018.
+
+Scope:
+- add and remove workspaces, and add, edit, and remove processes, from the TUI without editing YAML;
+- suggest processes from a project's `package.json` scripts and `Makefile` targets;
+- a one-line command field split into executable and arguments without a shell.
+
+## M11 — Layout, Colors, and Process Details
+
+**Status:** implemented (2026-11-25). Decisions in ADR-019.
+
+Scope:
+- a multi-pane Workspaces view: header with view tabs and counts; Projects (foldable, with Git branch and changes), Processes, Agents, and Tasks panes; a main Output/Info pane; a status bar with keys for the focused pane;
+- an adaptive dark/light palette;
+- colored process output (`FORCE_COLOR`, `CLICOLOR_FORCE`; `color: false` opts out), stderr marked;
+- output zoom, filter, and wrap;
+- an Info tab with the process's or agent's details and, on Linux, CPU and memory graphs.
+
+## M12 — Agents in the TUI, and Notifications
+
+**Status:** planned; needs a plan. Agent settings are security-sensitive.
+
+Scope:
+- add, edit, and remove agents from the TUI: provider, interactive or headless, permission mode, allowed tools, model, and budget, with conservative defaults and clear warnings;
+- notify (terminal bell or desktop notification) when an agent waits for input.
+
+## M13 — Process Reliability
+
 **Status:** planned; needs a plan.
 
 Scope:
-- add, edit, and remove workspaces and processes without editing YAML;
-- possibly suggest processes from a project's scripts (`package.json`, `Makefile`).
+- restart a crashed process automatically, with limits;
+- start processes in order once the ones before them are ready (port open, log line), completing the PRD's startup ordering.
+
+## M14 — Convenience
+
+**Status:** planned; needs a plan.
+
+Scope:
+- mouse support (select rows, scroll output);
+- CLI commands for workspaces and processes (`devdock workspace add/remove`, `devdock process add/edit/remove`), using the same use cases as the TUI.
 
 ## Open items
 
-- A background supervisor daemon (ADR-005, Option B) is unscheduled.
+- A background supervisor daemon (ADR-005, Option B), so processes outlive DevDock, is unscheduled: it is the largest remaining change.
 
 ## Out of scope until separately approved
 

@@ -12,13 +12,17 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/helloEmsah/devdock/internal/agent"
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/config"
+	"github.com/helloEmsah/devdock/internal/detect"
 	"github.com/helloEmsah/devdock/internal/domain"
 	"github.com/helloEmsah/devdock/internal/git"
+	"github.com/helloEmsah/devdock/internal/procstat"
 	"github.com/helloEmsah/devdock/internal/storage/sqlite"
 	"github.com/helloEmsah/devdock/internal/supervisor"
 	"github.com/helloEmsah/devdock/internal/tui"
@@ -113,11 +117,12 @@ func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
 		orch = app.NewOrchestrator(ts, svc, cfg.Orchestration.MaxAgents)
 	}
 	projects := app.NewProjectService(cfg.Projects, a.configFile(cfg.Path), taskStore,
-		app.ProjectOptions{HomeDir: a.homeDir, Workspaces: svc, Tasks: ts})
+		app.ProjectOptions{HomeDir: a.homeDir, Workspaces: svc, Tasks: ts, Suggest: detect.Scripts})
 	workDir, _ := os.Getwd()
 	runErr := tui.Run(ctx, svc, tui.Options{
 		Projects: cfg.Projects, Tasks: tasks, TasksErr: storeErr, Orchestrator: orch,
 		ProjectManager: projects, ConfigPath: cfg.Path, WorkDir: workDir, Shell: a.shell(),
+		Sampler: procstat.New(), GitInfo: gitInfo,
 	}, in, out)
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
@@ -268,7 +273,7 @@ func printEvents(w io.Writer, events <-chan domain.ProcessEvent, width int, chan
 			if !ok {
 				name = string(ev.ID)
 			}
-			fmt.Fprintf(w, "%-*s | %s\n", width, name, ev.Line.Text)
+			fmt.Fprintf(w, "%-*s | %s\n", width, name, outputText(w, ev.Line.Text))
 		case domain.EventLagged:
 			fmt.Fprintf(w, "%-*s | %d events dropped; full output is in the log files\n", width, devdockPrefix, ev.Dropped)
 			notify()
@@ -308,4 +313,27 @@ func prefixWidth(cfg *config.Config, project, workspace string) int {
 		}
 	}
 	return width
+}
+
+// outputText keeps the colors in process output for a terminal and removes
+// them, with any other escape sequences, for files and pipes.
+func outputText(w io.Writer, text string) string {
+	if f, ok := w.(*os.File); ok && term.IsTerminal(f.Fd()) {
+		return text
+	}
+	return ansi.Strip(text)
+}
+
+// gitInfo reads a project directory's branch and number of changed files.
+func gitInfo(ctx context.Context, dir string) (string, int, error) {
+	g := git.Git{}
+	branch, err := g.CurrentBranch(ctx, dir)
+	if err != nil {
+		return "", 0, err
+	}
+	changes, err := g.Changes(ctx, dir)
+	if err != nil {
+		return "", 0, err
+	}
+	return branch, len(changes), nil
 }
