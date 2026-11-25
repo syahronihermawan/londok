@@ -71,6 +71,31 @@ type TerminalSession interface {
 	Close() error
 }
 
+// TerminalScreen is what an interactive process's terminal shows, and how
+// it expects input.
+type TerminalScreen struct {
+	// Rows holds one string per row, with colors and text attributes (SGR
+	// sequences) kept.
+	Rows []string
+	// CursorX and CursorY are the cursor's cell, from the top left.
+	CursorX, CursorY int
+	CursorVisible    bool
+	Input            TerminalInputModes
+}
+
+// TerminalInputModes are the modes a program set that change how keys
+// typed into it are encoded.
+type TerminalInputModes struct {
+	// CursorKeys is application cursor keys mode.
+	CursorKeys     bool
+	BracketedPaste bool
+	// KittyFlags are the kitty keyboard protocol flags in effect.
+	KittyFlags int
+	// Mouse is set when the program asked for mouse events; MouseSGR when
+	// in the SGR encoding.
+	Mouse, MouseSGR bool
+}
+
 // Supervisor owns OS processes. Everything crossing this boundary is plain
 // data addressed by ProcessID; OS handles never leave the implementation, so
 // it can later move behind a socket.
@@ -88,9 +113,12 @@ type Supervisor interface {
 	// Attach connects to a running interactive process. Only one session may
 	// be attached to a process at a time.
 	Attach(ctx context.Context, id domain.ProcessID, size domain.TerminalSize) (TerminalSession, error)
-	// Screen returns what an interactive process's terminal shows, one
-	// string per row, with colors and text attributes (SGR sequences) kept.
-	Screen(id domain.ProcessID) ([]string, error)
+	// Screen returns what an interactive process's terminal shows.
+	Screen(id domain.ProcessID) (TerminalScreen, error)
+	// WriteTerminal sends input to an interactive process, as if typed. It
+	// fails rather than waits when the program does not read its input, and
+	// returns ErrAlreadyAttached while a session is attached.
+	WriteTerminal(id domain.ProcessID, p []byte) error
 	// ResizeTerminal changes the terminal size of an interactive process.
 	// While a session is attached, the session decides the size and this
 	// returns ErrAlreadyAttached.

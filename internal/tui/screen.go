@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/helloEmsah/devdock/internal/domain"
@@ -21,6 +23,9 @@ const screenPoll = 100 * time.Millisecond
 
 type screenTickMsg struct{}
 
+// cursorStyle draws the program's cursor while typing into it.
+var cursorStyle = lipgloss.NewStyle().Reverse(true)
+
 func screenTick() tea.Cmd {
 	return tea.Tick(screenPoll, func(time.Time) tea.Msg { return screenTickMsg{} })
 }
@@ -28,7 +33,7 @@ func screenTick() tea.Cmd {
 // screenProcess returns the process whose screen the main pane shows, if
 // it shows one.
 func (m *model) screenProcess() (domain.ProcessStatus, bool) {
-	if m.showInfo || m.logScroll > 0 || m.out.filter != "" || m.attachedNow {
+	if m.typing == "" && (m.showInfo || m.logScroll > 0 || m.out.filter != "") || m.attachedNow {
 		return domain.ProcessStatus{}, false
 	}
 	_, def, st, started := m.selectedProcess()
@@ -57,6 +62,9 @@ func (m *model) screenSize() domain.TerminalSize {
 // shows it.
 func (m *model) refreshScreen() {
 	st, ok := m.screenProcess()
+	if m.typing != "" && (!ok || st.ID != m.typing || st.State != domain.StateRunning) {
+		m.stopTyping() // the process ended or is no longer shown
+	}
 	if !ok {
 		m.screen, m.screenID = nil, ""
 		return
@@ -64,24 +72,43 @@ func (m *model) refreshScreen() {
 	if st.State == domain.StateRunning {
 		_ = m.svc.ResizeTerminal(st.ID, m.screenSize())
 	}
-	rows, err := m.svc.Screen(st.ID)
+	scr, err := m.svc.Screen(st.ID)
 	if err != nil {
 		m.screen, m.screenID = nil, ""
 		return
 	}
-	m.screen, m.screenID = rows, st.ID
+	m.screen, m.screenID = &scr, st.ID
 }
 
 // screenLines renders the screen of the shown process for the main pane,
-// or reports that there is none.
+// or reports that there is none. While typing, the program's cursor is
+// drawn.
 func (m *model) screenLines(id domain.ProcessID, width, height int) ([]string, bool) {
 	if m.screen == nil || m.screenID != id {
 		return nil, false
 	}
-	rows := m.screen[:min(len(m.screen), height)]
+	scr := m.screen
+	rows := scr.Rows[:min(len(scr.Rows), height)]
 	lines := make([]string, len(rows))
 	for i, r := range rows {
-		lines[i] = ansi.Truncate(sanitize(r), width, "")
+		line := ansi.Truncate(sanitize(r), width, "")
+		if m.typing == id && scr.CursorVisible && i == scr.CursorY && scr.CursorX < width {
+			line = withCursor(line, scr.CursorX)
+		}
+		lines[i] = line
 	}
 	return lines, true
+}
+
+// withCursor shows a cursor at cell x of a rendered line.
+func withCursor(line string, x int) string {
+	cell := ansi.Strip(ansi.Cut(line, x, x+1))
+	if cell == "" {
+		cell = " "
+	}
+	left := ansi.Truncate(line, x, "")
+	if w := ansi.StringWidth(left); w < x {
+		left += strings.Repeat(" ", x-w)
+	}
+	return left + "\x1b[0m" + cursorStyle.Render(cell) + ansi.TruncateLeft(line, x+ansi.StringWidth(cell), "")
 }

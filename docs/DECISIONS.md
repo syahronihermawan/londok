@@ -381,3 +381,22 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - Output of interactive processes passes through the emulator before the line log and the attached client, so a program writing faster than about 5 MB/s is slowed, as by a slow terminal.
 - The emulator's answers make programs see a capable terminal before anyone attaches; the attached terminal may support less.
 - Typing in the pane without attaching is not part of this decision.
+
+## ADR-024: Typing into interactive processes from the main pane
+
+**Status:** Accepted (2026-11-25). Follows ADR-023.
+
+**Context:** With the screen shown in the main pane (ADR-023), attaching with the whole terminal just to type a line is a detour. Typing in the pane conflicts with DevDock's single-letter keys, so it needs a mode.
+
+**Decisions:**
+- Two modes. `enter` (or a click on the screen) on a running interactive process starts typing mode; every key and paste then goes to the program, including `Esc`, `q`, `:`, and `Ctrl-C`. `Ctrl-]` leaves; pressed twice within 300 ms (as when attached) it is sent to the program; another key soon after a single press leaves and acts as a DevDock key, so `Ctrl-]` then `3` goes to the Agents pane. Clicking outside the main pane leaves; typing also ends when the process ends or a write fails. A vim-like command line was rejected: the program needs `:` and `Esc`.
+- `a` attaches with the whole terminal as before (ADR-009); `enter` no longer attaches.
+- The TUI encodes keys as an xterm-compatible terminal does (`internal/tui/input.go`), following the modes the program set: application cursor keys, bracketed paste, and the kitty keyboard protocol's "disambiguate" flag. Shift+Enter is sent as `ESC CR`, which Claude Code reads as a newline. `x/vt`'s encoder was not used: it lacks those keys and would bring its key type into the application port. The encoder lives in the TUI rather than `internal/terminal`, which does not depend on Bubble Tea.
+- `app.Supervisor.Screen` returns a `TerminalScreen` (rows, cursor, input modes from the mode tracker); `WriteTerminal` sends input. Writes run in the TUI's update loop, keeping keys in order, and fail after 200 ms when the program does not read its input instead of freezing the TUI. They are refused while a session is attached.
+- The mouse wheel over the screen goes to a program that asked for mouse events (Claude Code, vim, htop), whether or not keys are typed into it, at the cell under the pointer (SGR encoding, or the original one when the program did not ask for SGR), so the program scrolls its own view, as in a terminal or tmux. Over a program that did not ask, the wheel scrolls DevDock's output as before (or does nothing while typing).
+- While typing, the pane's border is highlighted, its title starts with `TYPING`, the program's cursor is drawn, the status bar names the process, and the screen is read again 20 ms after each key.
+
+**Limitations:**
+- Kitty keyboard flags other than "disambiguate" (such as reporting all keys as escape codes) are not supported; keys they would change are sent as without them.
+- Clicks and drags are not sent to the program, only the wheel. A program without mouse events (a shell) has no scrollback in the pane; its line log is shown when scrolled.
+- Keys that the user's terminal does not report distinctly to DevDock (for example Shift+Enter in a terminal without the kitty protocol) cannot be sent; Alt+Enter also gives a newline in Claude Code.

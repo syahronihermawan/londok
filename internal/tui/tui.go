@@ -34,8 +34,9 @@ type Service interface {
 	StopProcess(ctx context.Context, id domain.ProcessID, opts app.StopOptions) error
 	Logs(id domain.ProcessID, maxLines int) ([]domain.LogLine, error)
 	Attach(ctx context.Context, id domain.ProcessID, size domain.TerminalSize) (app.TerminalSession, error)
-	Screen(id domain.ProcessID) ([]string, error)
+	Screen(id domain.ProcessID) (app.TerminalScreen, error)
 	ResizeTerminal(id domain.ProcessID, size domain.TerminalSize) error
+	WriteTerminal(id domain.ProcessID, p []byte) error
 	StartAgent(ctx context.Context, project, workspace, agent string, opts app.StartOptions) (domain.AgentID, error)
 	Agents() []domain.AgentStatus
 	// Runtime is what DevDock does around each process (readiness,
@@ -241,8 +242,13 @@ type model struct {
 	logScroll int
 	// screen is the terminal screen of screenID, when the main pane shows
 	// one (screen.go).
-	screen   []string
+	screen   *app.TerminalScreen
 	screenID domain.ProcessID
+	// typing is the process keys are sent to, in typing mode (typing.go);
+	// typeArmed marks a single Ctrl-] press, the armSeq-th.
+	typing    domain.ProcessID
+	typeArmed bool
+	armSeq    int
 
 	width, height int
 	message       string
@@ -452,6 +458,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cmd, ok := m.handleRunMsg(msg); ok {
 		return m, cmd
 	}
+	if m.typing != "" {
+		switch msg := msg.(type) {
+		case tea.KeyPressMsg:
+			return m.typeKey(msg)
+		case tea.PasteMsg:
+			return m, m.typePaste(msg.Content)
+		case typeArmedMsg:
+			if m.typeArmed && msg.seq == m.armSeq {
+				m.stopTyping()
+			}
+			return m, nil
+		}
+	}
 	if m.cform != nil {
 		switch msg := msg.(type) {
 		case configChangedMsg:
@@ -569,6 +588,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case screenTickMsg:
 		m.refreshScreen()
 		return m, screenTick()
+
+	case typeRefreshMsg:
+		m.refreshScreen()
 
 	case usageMsg:
 		m.recordUsage(msg)
@@ -989,7 +1011,7 @@ func (m *model) stopWorkspace() tea.Cmd {
 	}
 }
 
-// activate starts the selected process, or attaches to it if it is a
+// activate starts the selected process, or types into it if it is a
 // running interactive process.
 func (m *model) activate() tea.Cmd {
 	row, def, st, started := m.selectedProcess()
@@ -998,6 +1020,9 @@ func (m *model) activate() tea.Cmd {
 	}
 	if started && !st.State.Terminal() {
 		if def.Mode == domain.ModeInteractive {
+			if m.startTyping() {
+				return nil
+			}
 			return m.attach()
 		}
 		m.setMessage(def.Name+" is running; its output is shown below", false)

@@ -152,7 +152,7 @@ projects:
 
 	// Ask for permission inside the session, then detach: the TUI shows the
 	// agent waiting for input, separately from the running process.
-	s.send("\r")
+	s.send("a")
 	s.waitFor("[devdock] attached", "fake claude: permission-mode=manual")
 	s.send("ask\r")
 	s.waitFor("permission?")
@@ -161,7 +161,7 @@ projects:
 
 	// Approve and finish the turn: back to idle. The subagent event does not
 	// change the state.
-	s.send("\r")
+	s.send("a")
 	s.waitFor("[devdock] attached")
 	s.send("done\r")
 	s.waitFor("done")
@@ -180,7 +180,7 @@ projects:
 	}
 
 	// End the session from inside.
-	s.send("\r")
+	s.send("a")
 	s.waitFor("[devdock] attached")
 	s.send("quit\r")
 	s.waitFor("claude exited", "stopped") // the agent's state; its process exited cleanly
@@ -249,7 +249,7 @@ projects:
 	s.send("t")
 	s.waitFor("Workspaces")
 	s.send("3")
-	s.send("\r")
+	s.send("a")
 	s.waitFor("[devdock] attached", "initial prompt: Task T1: Add login")
 	s.send("quit\r")
 	s.waitFor("claude exited")

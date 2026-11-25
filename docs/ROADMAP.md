@@ -230,8 +230,6 @@ Scope:
 
 - Candidates noted while building M11–M14, not yet planned: health checks while a process runs (restart a process that stops answering), configurable restart limits, starting a criterion's dependencies in `task verify`, and testing on macOS.
 
-- Typing into an interactive process from the main pane, without the full-terminal attach (follows ADR-023; needs key encoding beyond what `x/vt` provides, such as Shift+Enter), is discussed but not planned.
-
 - A background supervisor daemon (ADR-005, Option B), so processes outlive DevDock, is unscheduled: it is the largest remaining change.
 
 ## Out of scope until separately approved

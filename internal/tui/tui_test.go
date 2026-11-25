@@ -32,9 +32,14 @@ type fakeService struct {
 	// ResizeTerminal calls, apart from calls since it runs on every refresh.
 	screens map[domain.ProcessID][]string
 	resized []string
-	err     error
-	sub     fakeSub
-	runtime map[string]domain.ProcessRuntime
+	// screen gives every screen its cursor and input modes; written
+	// records WriteTerminal calls, which fail with writeErr.
+	screen   app.TerminalScreen
+	written  []string
+	writeErr error
+	err      error
+	sub      fakeSub
+	runtime  map[string]domain.ProcessRuntime
 	// needDeps makes StartProcess ask for dependencies unless it may start
 	// them.
 	needDeps []string
@@ -119,14 +124,26 @@ func (f *fakeService) Attach(_ context.Context, id domain.ProcessID, size domain
 
 func (f *fakeService) Subscribe(int) app.Subscription { return f.sub }
 
-func (f *fakeService) Screen(id domain.ProcessID) ([]string, error) {
+func (f *fakeService) Screen(id domain.ProcessID) (app.TerminalScreen, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	rows, ok := f.screens[id]
 	if !ok {
-		return nil, app.ErrNotInteractive
+		return app.TerminalScreen{}, app.ErrNotInteractive
 	}
-	return rows, nil
+	scr := f.screen
+	scr.Rows = rows
+	return scr, nil
+}
+
+func (f *fakeService) WriteTerminal(id domain.ProcessID, p []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.writeErr != nil {
+		return f.writeErr
+	}
+	f.written = append(f.written, string(id)+" "+fmt.Sprintf("%q", p))
+	return nil
 }
 
 func (f *fakeService) ResizeTerminal(id domain.ProcessID, size domain.TerminalSize) error {
@@ -338,9 +355,14 @@ func TestProcessActions(t *testing.T) {
 		t.Errorf("stop of stopped process: %q", m.message)
 	}
 
-	// shell is running and interactive: enter attaches, d stops.
+	// shell is running and interactive: enter types into it, a attaches,
+	// d stops.
 	press(m, keyDown)
-	msg := run(t, m, press(m, keyEnter))
+	if cmd := press(m, keyEnter); cmd != nil || m.typing != "app/dev/shell#2" {
+		t.Fatalf("enter on running interactive: cmd=%v typing=%q", cmd, m.typing)
+	}
+	m.stopTyping()
+	msg := run(t, m, press(m, char('a')))
 	if _, ok := msg.(attachReadyMsg); !ok {
 		t.Fatalf("enter on running interactive = %T, want attachReadyMsg", msg)
 	}
@@ -482,8 +504,8 @@ func TestAgentRows(t *testing.T) {
 		}
 	}
 
-	// Running interactive agent: enter attaches.
-	if msg := run(t, m, press(m, keyEnter)); msg == nil {
+	// Running interactive agent: a attaches.
+	if msg := run(t, m, press(m, char('a'))); msg == nil {
 		t.Fatal("no attach")
 	}
 	if got := svc.called(); !strings.HasSuffix(got, "attach lib/dev/claude#1 120x40") {
@@ -526,7 +548,11 @@ func TestAgentTaskInstance(t *testing.T) {
 	if !strings.Contains(view, "running") || !strings.Contains(view, "idle") {
 		t.Errorf("agent row does not show the task session:\n%s", view)
 	}
-	run(t, m, press(m, keyEnter))
+	if press(m, keyEnter); m.typing != proc.ID {
+		t.Errorf("enter types into %q, want the task session", m.typing)
+	}
+	m.stopTyping()
+	run(t, m, press(m, char('a')))
 	if got := svc.called(); got != "attach lib/dev/claude.t1#1 120x40" {
 		t.Errorf("calls = %q, want an attach to the task session", got)
 	}

@@ -51,8 +51,8 @@ var workspaceHelp = []helpSection{
 		bind("x", "stop workspace", "x"),
 	}},
 	{"Process", []binding{
-		bind("enter", "start, or attach if interactive and running", "enter"),
-		bind("a", "attach", "a"),
+		bind("enter", "start; if interactive and running, type into it in the main pane", "enter"),
+		bind("a", "attach, with the whole terminal", "a"),
 		bind("d", "stop process", "d"),
 	}},
 	{"Output", []binding{
@@ -74,8 +74,9 @@ var workspaceHelp = []helpSection{
 		bind("t", "tasks", "t"),
 		bind("o", "multi-agent run", "o"),
 	}},
-	{"While attached", []binding{
-		{label: terminal.DetachKeyName, desc: "detach; press twice to send it to the program"},
+	{"While typing or attached", []binding{
+		{label: terminal.DetachKeyName, desc: "leave or detach; press twice to send it to the program"},
+		{label: terminal.DetachKeyName + " key", desc: "while typing: leave, then use the key (" + terminal.DetachKeyName + " 3: the Agents pane)"},
 	}},
 	generalHelp,
 }

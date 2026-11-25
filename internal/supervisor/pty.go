@@ -3,6 +3,7 @@ package supervisor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,6 +29,8 @@ const (
 	// redrawDelay separates the two resizes used to make a full-screen
 	// program redraw after attach, so it sees two distinct SIGWINCHs.
 	redrawDelay = 50 * time.Millisecond
+	// inputTimeout bounds WriteTerminal when the program does not read.
+	inputTimeout = 200 * time.Millisecond
 )
 
 // ptyState is the terminal side of an interactive run. Its fields are
@@ -40,6 +43,8 @@ type ptyState struct {
 	// client attached.
 	screen   *vt.SafeEmulator
 	attached atomic.Bool
+	// input serializes WriteTerminal, which sets a write deadline.
+	input sync.Mutex
 
 	mu      sync.Mutex
 	raw     []byte // recent raw output, at most rawOutputBytes
@@ -224,12 +229,51 @@ func (s *Supervisor) term(op string, id domain.ProcessID) (*ptyState, error) {
 }
 
 // Screen returns what an interactive run's terminal shows.
-func (s *Supervisor) Screen(id domain.ProcessID) ([]string, error) {
+func (s *Supervisor) Screen(id domain.ProcessID) (app.TerminalScreen, error) {
 	t, err := s.term("screen", id)
 	if err != nil {
-		return nil, err
+		return app.TerminalScreen{}, err
 	}
-	return strings.Split(t.screen.Render(), "\n"), nil
+	scr := app.TerminalScreen{Rows: strings.Split(t.screen.Render(), "\n"), CursorVisible: !t.screen.CursorHidden()}
+	pos := t.screen.CursorPosition()
+	scr.CursorX, scr.CursorY = pos.X, pos.Y
+	t.mu.Lock()
+	scr.Input = app.TerminalInputModes{CursorKeys: t.modes.CursorKeys(), BracketedPaste: t.modes.BracketedPaste(), KittyFlags: t.modes.KittyFlags(),
+		Mouse: t.modes.MouseTracking(), MouseSGR: t.modes.MouseSGR()}
+	t.mu.Unlock()
+	return scr, nil
+}
+
+// WriteTerminal sends input to an interactive run that no client is
+// attached to. A program that does not read its input (stopped, or busy)
+// fills the terminal's input buffer; the write then fails after
+// inputTimeout instead of blocking the caller.
+func (s *Supervisor) WriteTerminal(id domain.ProcessID, p []byte) error {
+	t, err := s.term("write", id)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	ended, attached := t.ended, t.session != nil
+	t.mu.Unlock()
+	switch {
+	case ended:
+		return fmt.Errorf("write %s: %w", id, app.ErrNotRunning)
+	case attached:
+		return fmt.Errorf("write %s: %w", id, app.ErrAlreadyAttached)
+	}
+	t.input.Lock()
+	defer t.input.Unlock()
+	_ = t.master.SetWriteDeadline(time.Now().Add(inputTimeout))
+	_, err = t.master.Write(p)
+	_ = t.master.SetWriteDeadline(time.Time{})
+	switch {
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		return fmt.Errorf("write %s: the program is not reading its input", id)
+	case err != nil:
+		return fmt.Errorf("write %s: %w", id, err)
+	}
+	return nil
 }
 
 // ResizeTerminal changes the terminal size of an interactive run that no

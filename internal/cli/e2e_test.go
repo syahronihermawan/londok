@@ -240,23 +240,36 @@ projects:
 	s.send("\x1b[B")
 	s.send("\r")
 	// It starts at the main pane's size, and the pane shows its screen.
-	s.waitFor("started shell", "enter: attach", "tty=true size=66x25")
+	s.waitFor("started shell", "enter: type", "tty=true size=66x25")
+
+	// Type into it from the pane: every key goes to the program; Ctrl-]
+	// leaves, and q is DevDock's again afterwards.
 	s.send("\r")
-	s.waitFor("[devdock] attached; press Ctrl-] to detach", "tty=true size=66x25")
+	s.waitFor("TYPING · shell", "typing into shell")
 	s.send("hello\r")
 	s.waitFor("got: hello")
+	s.send("q\r")
+	s.waitFor("got: q", "TYPING · shell")
+	s.send("\x1d")
+	s.waitFor("enter start/type")
+
+	// Attach with the whole terminal.
+	s.send("a")
+	s.waitFor("[devdock] attached; press Ctrl-] to detach", "got: hello")
+	s.send("again\r")
+	s.waitFor("got: again")
 
 	// Detach: back to the TUI, the process keeps running, and the pane
 	// shows what it printed while attached.
 	s.send("\x1d")
-	s.waitFor("detached from shell; it is still running", "Workspaces", "got: hello")
+	s.waitFor("detached from shell; it is still running", "Workspaces", "got: again")
 	screen = s.waitFor("shell")
 	if !strings.Contains(screen, "shell  running") || !strings.Contains(screen, "tty") {
 		t.Errorf("process list missing:\n%s", screen)
 	}
 
 	// Reattach: recent output is replayed.
-	s.send("\r")
+	s.send("a")
 	s.waitFor("[devdock] attached", "got: hello")
 	s.send("exit 0\r")
 	s.waitFor("shell exited", "Workspaces")

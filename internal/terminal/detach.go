@@ -8,8 +8,8 @@ import (
 // DetachKeyName is how the detach key is shown to users.
 const DetachKeyName = "Ctrl-]"
 
-// detachByte is Ctrl-] in the traditional encoding.
-const detachByte = 0x1d
+// DetachByte is the detach key, Ctrl-], in the traditional encoding.
+const DetachByte = 0x1d
 
 // Ctrl-] in the kitty keyboard protocol ("CSI 93;5u", optionally with an
 // event type: 1 press, 2 repeat, 3 release) and in xterm's modifyOtherKeys
@@ -49,7 +49,7 @@ func (s *DetachScanner) Scan(p []byte) []InputEvent {
 	}
 	for i := 0; i < len(p); {
 		switch {
-		case p[i] == detachByte:
+		case p[i] == DetachByte:
 			emitData(i)
 			events = append(events, InputEvent{Detach: true})
 			i++

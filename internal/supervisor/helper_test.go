@@ -112,8 +112,12 @@ func runHelper(mode string, args []string) {
 			}
 		}
 		term.Restore(os.Stdin.Fd(), old)
-		fmt.Printf("\x1b[1;1Hreply=%s\x1b[5;1H", strings.Trim(string(reply), "\x1b[R"))
+		fmt.Printf("\x1b[?1h\x1b[?2004h\x1b[>1u\x1b[?1002h\x1b[?1006h\x1b[1;1Hreply=%s\x1b[5;1H", strings.Trim(string(reply), "\x1b[R"))
 		reportResizes("winch")
+	case "raw-sleep": // put the terminal in raw mode, like a full-screen program, and never read
+		term.MakeRaw(os.Stdin.Fd())
+		fmt.Print("raw\r\n")
+		sleepForever()
 	case "env":
 		wd, _ := os.Getwd()
 		fmt.Println("var=" + os.Getenv("DD_TEST_VAR"))

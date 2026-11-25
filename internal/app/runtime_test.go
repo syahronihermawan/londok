@@ -115,7 +115,10 @@ func (f *eventSupervisor) Shutdown(context.Context) error { return nil }
 func (f *eventSupervisor) Attach(context.Context, domain.ProcessID, domain.TerminalSize) (TerminalSession, error) {
 	return nil, ErrNotInteractive
 }
-func (f *eventSupervisor) Screen(domain.ProcessID) ([]string, error) { return nil, ErrNotInteractive }
+func (f *eventSupervisor) Screen(domain.ProcessID) (TerminalScreen, error) {
+	return TerminalScreen{}, ErrNotInteractive
+}
+func (f *eventSupervisor) WriteTerminal(domain.ProcessID, []byte) error { return ErrNotInteractive }
 func (f *eventSupervisor) ResizeTerminal(domain.ProcessID, domain.TerminalSize) error {
 	return ErrNotInteractive
 }

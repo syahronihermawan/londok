@@ -27,7 +27,7 @@ func TestScreenInMainPane(t *testing.T) {
 	if !strings.Contains(view, "prompt> drawn in placelink") || !strings.Contains(view, "second row") || strings.Contains(view, "log line") {
 		t.Fatalf("main pane should show the screen:\n%s", view)
 	}
-	if !strings.Contains(view, "enter: attach") {
+	if !strings.Contains(view, "enter: type · a: attach") {
 		t.Errorf("title should say how to attach:\n%s", view)
 	}
 	if want := string(shell.ID) + " 80x35"; !slices.Contains(svc.resized, want) {

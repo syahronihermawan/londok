@@ -5,6 +5,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/helloEmsah/devdock/internal/domain"
 )
 
 // Mouse support: clicks select rows, panes, and tabs; a second click on the
@@ -28,6 +30,21 @@ func (m *model) handleMouse(msg tea.Msg) tea.Cmd {
 			return m.handlePopupKey(map[bool]string{true: "down", false: "up"}[w.Button == tea.MouseWheelDown])
 		}
 		return nil
+	}
+	if wheel, ok := msg.(tea.MouseWheelMsg); ok {
+		if cmd, ok := m.wheelToScreen(wheel); ok {
+			return cmd
+		}
+	}
+	if m.typing != "" {
+		// A click outside the main pane leaves typing and acts as usual;
+		// inside it, and a wheel the program did not ask for, do nothing
+		// while typing.
+		click, ok := msg.(tea.MouseClickMsg)
+		if !ok || m.inMainPane(click.X, click.Y) {
+			return nil
+		}
+		m.stopTyping()
 	}
 	switch msg := msg.(type) {
 	case tea.MouseClickMsg:
@@ -146,7 +163,10 @@ func (m *model) clickWorkspaces(x, y int) tea.Cmd {
 	if m.zoom || x >= g.leftW {
 		if y == 1 {
 			m.clickMainTabs(x-g.leftW, g.mainW)
+			return nil
 		}
+		// A click on a running interactive process's screen types into it.
+		m.startTyping()
 		return nil
 	}
 	p, line, ok := m.leftPaneAt(y, g)
@@ -208,6 +228,52 @@ func (m *model) clickWorkspaces(x, y int) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// wheelToScreen sends the wheel to the process whose screen is under the
+// pointer, if it asked for mouse events, whether or not keys are typed
+// into it: as in a terminal, the program scrolls its own view (Claude Code
+// its conversation). A program that did not ask gets nothing, and the
+// wheel scrolls DevDock's output instead.
+func (m *model) wheelToScreen(msg tea.MouseWheelMsg) (tea.Cmd, bool) {
+	if m.view != viewWorkspaces || (msg.Button != tea.MouseWheelUp && msg.Button != tea.MouseWheelDown) {
+		return nil, false
+	}
+	st, ok := m.screenProcess()
+	if !ok || st.State != domain.StateRunning || m.screen == nil || m.screenID != st.ID {
+		return nil, false
+	}
+	x, y, ok := m.screenCell(msg.X, msg.Y)
+	if !ok {
+		return nil, false
+	}
+	b := encodeWheel(msg.Button == tea.MouseWheelUp, x, y, m.screen.Input)
+	if b == nil || m.svc.WriteTerminal(st.ID, b) != nil {
+		return nil, false
+	}
+	return tea.Tick(typedRefresh, func(time.Time) tea.Msg { return typeRefreshMsg{} }), true
+}
+
+// screenCell returns the cell of the main pane's screen at a screen
+// position.
+func (m *model) screenCell(x, y int) (int, int, bool) {
+	g := m.geometry()
+	left := g.leftW
+	if m.zoom {
+		left = 0
+	}
+	cx, cy := x-left-1, y-2 // inside the border, below the header
+	if cx < 0 || cy < 0 || cx >= g.mainW-2 || cy >= g.bodyH-2 {
+		return 0, 0, false
+	}
+	return cx, cy, true
+}
+
+// inMainPane reports whether a screen position is inside the main pane of
+// the Workspaces view, below its top border.
+func (m *model) inMainPane(x, y int) bool {
+	g := m.geometry()
+	return m.view == viewWorkspaces && y > 1 && y < g.bodyH && (m.zoom || x >= g.leftW)
 }
 
 // clickMainTabs switches between Output and Info when their tab, at the

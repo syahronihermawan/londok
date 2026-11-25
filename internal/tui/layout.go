@@ -11,6 +11,7 @@ import (
 
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/helloEmsah/devdock/internal/terminal"
 )
 
 // The Workspaces view: a header, four panes on the left (projects,
@@ -467,9 +468,12 @@ func (m *model) mainPane(w, h int) string {
 	}
 	if shown, ok := m.screenProcess(); ok {
 		if lines, ok := m.screenLines(shown.ID, w-2, innerH); ok {
+			if m.typing == shown.ID {
+				return box("TYPING · "+title+" · "+terminal.DetachKeyName+": leave", right, lines, w, h, true)
+			}
 			hint := " · pgup: log"
 			if shown.State == domain.StateRunning {
-				hint = " · enter: attach" + hint
+				hint = " · enter: type · a: attach" + hint
 			}
 			return box(title+hint, right, lines, w, h, false)
 		}
@@ -498,6 +502,14 @@ func (m *model) mainPane(w, h int) string {
 
 // footer renders the status line and the keys for the focused pane.
 func (m *model) footer(w int) string {
+	if m.typing != "" {
+		msg := "typing into " + m.typingName() + "; every key goes to it"
+		if m.typeArmed {
+			msg = "leaving typing; press " + terminal.DetachKeyName + " again to send it to " + m.typingName()
+		}
+		hints := terminal.DetachKeyName + " leave · " + terminal.DetachKeyName + " twice: send it · " + terminal.DetachKeyName + " then a key: leave and use the key"
+		return statusLine(msg, lipgloss.NewStyle().Foreground(colorAccent), w) + "\n" + faint.Render(ansi.Truncate(hints, w, "…"))
+	}
 	if m.searching {
 		return m.search.View() + "\n" + faint.Render(ansi.Truncate("enter filter · esc cancel", w, "…"))
 	}
@@ -522,7 +534,7 @@ func (m *model) workspaceHints() string {
 	case paneTasks:
 		return "enter open task · t tasks view · 1-4 pane · ? help · q quit"
 	}
-	return "enter start/attach · d stop · e edit · i info · / filter · w wrap · z zoom · 1-4 pane · ? help · q quit"
+	return "enter start/type · a attach · d stop · e edit · i info · / filter · w wrap · z zoom · 1-4 pane · ? help · q quit"
 }
 
 func (m *model) startSearch() {

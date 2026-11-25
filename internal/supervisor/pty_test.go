@@ -92,8 +92,8 @@ func waitScreen(t *testing.T, s *Supervisor, id domain.ProcessID, what string, o
 	t.Helper()
 	var rows []string
 	waitFor(t, what, 10*time.Second, func() bool {
-		var err error
-		rows, err = s.Screen(id)
+		scr, err := s.Screen(id)
+		rows = scr.Rows
 		return err == nil && ok(rows)
 	})
 	return rows
@@ -115,6 +115,13 @@ func TestScreen(t *testing.T) {
 	}
 	if got := ansi.Strip(rows[2]); !strings.HasPrefix(got, "    drawn") {
 		t.Errorf("row 3 = %q", got)
+	}
+	scr, _ := s.Screen(id)
+	if scr.CursorX != 0 || scr.CursorY != 4 || !scr.CursorVisible {
+		t.Errorf("cursor at %d,%d visible=%v; want 0,4 visible", scr.CursorX, scr.CursorY, scr.CursorVisible)
+	}
+	if want := (app.TerminalInputModes{CursorKeys: true, BracketedPaste: true, KittyFlags: 1, Mouse: true, MouseSGR: true}); scr.Input != want {
+		t.Errorf("input modes = %+v, want %+v", scr.Input, want)
 	}
 
 	if err := s.ResizeTerminal(id, domain.TerminalSize{Cols: 50, Rows: 12}); err != nil {
@@ -142,8 +149,8 @@ func TestScreen(t *testing.T) {
 	if err := s.ResizeTerminal(id, domain.TerminalSize{Cols: 30, Rows: 10}); !errors.Is(err, app.ErrNotRunning) {
 		t.Errorf("ResizeTerminal after exit = %v, want ErrNotRunning", err)
 	}
-	if rows, err := s.Screen(id); err != nil || !screenHas(0, "reply=")(rows) {
-		t.Errorf("Screen after exit = %q, %v; want the last screen", rows, err)
+	if scr, err := s.Screen(id); err != nil || !screenHas(0, "reply=")(scr.Rows) {
+		t.Errorf("Screen after exit = %q, %v; want the last screen", scr.Rows, err)
 	}
 }
 
@@ -158,6 +165,52 @@ func TestScreenErrors(t *testing.T) {
 	}
 	if _, err := s.Screen("app/dev/none#1"); !errors.Is(err, app.ErrNotFound) {
 		t.Errorf("Screen of an unknown process = %v", err)
+	}
+}
+
+// Typing into a program that no client is attached to.
+func TestWriteTerminal(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "tty", domain.TerminalSize{Cols: 80, Rows: 24}))
+	waitOutput(t, s, id, "tty=true")
+	if err := s.WriteTerminal(id, []byte("hello\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitOutput(t, s, id, "got: hello")
+
+	c := mustAttach(t, s, id, domain.TerminalSize{Cols: 80, Rows: 24})
+	if err := s.WriteTerminal(id, []byte("x")); !errors.Is(err, app.ErrAlreadyAttached) {
+		t.Errorf("WriteTerminal while attached = %v, want ErrAlreadyAttached", err)
+	}
+	c.sess.Close()
+
+	if err := s.Stop(context.Background(), id, app.StopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTerminal(id, []byte("x")); !errors.Is(err, app.ErrNotRunning) {
+		t.Errorf("WriteTerminal after exit = %v, want ErrNotRunning", err)
+	}
+	web := mustStart(t, s, helperSpec(t, "web", "sleep"))
+	if err := s.WriteTerminal(web, []byte("x")); !errors.Is(err, app.ErrNotInteractive) {
+		t.Errorf("WriteTerminal to a managed process = %v, want ErrNotInteractive", err)
+	}
+}
+
+// A program that does not read its input makes typing fail, not hang.
+func TestWriteTerminalNotReading(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "raw-sleep", domain.TerminalSize{Cols: 80, Rows: 24}))
+	waitOutput(t, s, id, "raw")
+	start := time.Now()
+	var err error
+	for i := 0; i < 1024 && err == nil; i++ {
+		err = s.WriteTerminal(id, []byte(strings.Repeat("x", 1024)))
+	}
+	if err == nil || !strings.Contains(err.Error(), "not reading") {
+		t.Fatalf("WriteTerminal = %v, want an error saying the program is not reading", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %v", d)
 	}
 }
 
