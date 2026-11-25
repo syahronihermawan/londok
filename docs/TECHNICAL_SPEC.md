@@ -64,7 +64,7 @@ devdock task depend|undepend <task> --on <task>[,<task>...]
 devdock task graph
 ```
 
-In the TUI, `?` shows every key of the current view and `m` the last message in full. In the Workspaces view, `n` adds a project and `D` removes one (ADR-017), and `pgup`/`pgdn`/`home`/`end` scroll the output. `t` switches to the Tasks view, where `n` and `e` open the task form (ADR-015); `w` there starts the assigned agent on the selected task after showing its prompt, `g` creates its worktree, and `x` removes a clean worktree. `o` opens the Run view: `R` starts or pauses a multi-agent run (after confirmation), `i` attaches to the agent waiting longest in the inbox.
+In the TUI, `?` shows every key of the current view and `m` the last message in full. The Workspaces view has panes `1`–`4` (projects, processes, agents, tasks) and a main pane with output or details (`i`), which zooms (`z`), filters (`/`), and wraps (`w`) (ADR-019). In it, `n` adds a project, workspace, or process, `e` edits a process, and `D` removes one of them (ADR-017, ADR-018), and `pgup`/`pgdn`/`home`/`end` scroll the output. `t` switches to the Tasks view, where `n` and `e` open the task form (ADR-015); `w` there starts the assigned agent on the selected task after showing its prompt, `g` creates its worktree, and `x` removes a clean worktree. `o` opens the Run view: `R` starts or pauses a multi-agent run (after confirmation), `i` attaches to the agent waiting longest in the inbox.
 
 Global flag: `--config <path>`. Exit codes: `0` success, `1` failure, `2` usage error.
 
@@ -131,6 +131,7 @@ Fields:
 | `processes[].working_dir` | no | project root | relative paths resolve against the project root and may leave it |
 | `processes[].env` | no | none | literal overrides on top of the inherited environment; no interpolation; no secrets |
 | `processes[].auto_start` | no | `true` | |
+| `processes[].color` | no | `true` | managed processes are asked for colored output (`FORCE_COLOR`, `CLICOLOR_FORCE`); `false` turns that off |
 | `agents[].name` | yes | — | name rule; unique among the workspace's processes and agents |
 | `agents[].provider` | yes | — | `claude` |
 | `agents[].mode` | no | `interactive` | `interactive` (PTY session you attach to) or `headless` (one prompt, no terminal, pre-approved tools only; ADR-014) |

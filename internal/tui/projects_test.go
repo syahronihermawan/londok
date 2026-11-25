@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +21,12 @@ type fakeProjects struct {
 	added  []app.NewProject
 	err    error
 	closed int
+
+	calls       []string
+	restart     bool
+	spec        app.ProcessSpec
+	comments    bool
+	suggestions []app.ProcessSuggestion
 }
 
 func (f *fakeProjects) Add(_ context.Context, p app.NewProject) (app.NewProject, []string, error) {
@@ -46,6 +53,94 @@ func (f *fakeProjects) Remove(_ context.Context, name string) (int, error) {
 
 func (f *fakeProjects) Projects() []domain.Project { return f.list }
 
+func (f *fakeProjects) record(call string) { f.calls = append(f.calls, call) }
+
+// changeWorkspace applies change to one workspace.
+func (f *fakeProjects) changeWorkspace(project, ws string, change func(w *domain.Workspace)) {
+	f.list = slices.Clone(f.list)
+	for i, p := range f.list {
+		if p.Name != project {
+			continue
+		}
+		p.Workspaces = slices.Clone(p.Workspaces)
+		for j := range p.Workspaces {
+			if p.Workspaces[j].Name == ws {
+				change(&p.Workspaces[j])
+			}
+		}
+		f.list[i] = p
+	}
+}
+
+func (f *fakeProjects) AddWorkspace(_ context.Context, project string, w app.NewWorkspace) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.record(fmt.Sprintf("add workspace %s/%s agent=%v shell=%s", project, w.Name, !w.NoAgent, w.Shell))
+	f.list = slices.Clone(f.list)
+	for i, p := range f.list {
+		if p.Name == project {
+			p.Workspaces = append(slices.Clone(p.Workspaces), domain.Workspace{Name: w.Name,
+				Processes: []domain.ProcessDefinition{{Name: "shell", Mode: domain.ModeInteractive}}})
+			f.list[i] = p
+		}
+	}
+	return nil
+}
+
+func (f *fakeProjects) RemoveWorkspace(_ context.Context, project, ws string) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.record("remove workspace " + project + "/" + ws)
+	f.list = slices.Clone(f.list)
+	for i, p := range f.list {
+		if p.Name == project {
+			p.Workspaces = slices.DeleteFunc(slices.Clone(p.Workspaces), func(w domain.Workspace) bool { return w.Name == ws })
+			f.list[i] = p
+		}
+	}
+	return nil
+}
+
+func (f *fakeProjects) SaveProcess(_ context.Context, project, ws, original string, p app.ProcessSpec) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	f.record(fmt.Sprintf("save %s/%s %q: %s mode=%s cmd=%q dir=%q env=%v auto=%v", project, ws, original, p.Name, p.Mode,
+		append([]string{p.Executable}, p.Args...), p.WorkingDir, p.Env, p.AutoStart))
+	if p.NoColor {
+		f.calls[len(f.calls)-1] += " nocolor"
+	}
+	def := domain.ProcessDefinition{Name: p.Name, Mode: p.Mode, Executable: p.Executable, Args: p.Args, AutoStart: p.AutoStart}
+	f.changeWorkspace(project, ws, func(w *domain.Workspace) {
+		w.Processes = slices.Clone(w.Processes)
+		if i := slices.IndexFunc(w.Processes, func(d domain.ProcessDefinition) bool { return d.Name == original }); original != "" && i >= 0 {
+			w.Processes[i] = def
+		} else {
+			w.Processes = append(w.Processes, def)
+		}
+	})
+	return f.restart, nil
+}
+
+func (f *fakeProjects) RemoveProcess(_ context.Context, project, ws, process string) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.record("remove process " + project + "/" + ws + "/" + process)
+	f.changeWorkspace(project, ws, func(w *domain.Workspace) {
+		w.Processes = slices.DeleteFunc(slices.Clone(w.Processes), func(d domain.ProcessDefinition) bool { return d.Name == process })
+	})
+	return nil
+}
+
+func (f *fakeProjects) Process(project, ws, process string) (app.ProcessSpec, bool, error) {
+	return f.spec, f.comments, nil
+}
+
+func (f *fakeProjects) Suggestions(project, ws string) []app.ProcessSuggestion { return f.suggestions }
+
 func projectModel(t *testing.T) (*model, *fakeProjects) {
 	t.Helper()
 	m := newTestModel(t, &fakeService{})
@@ -69,6 +164,10 @@ func clearField(m *model) {
 func TestAddProjectForm(t *testing.T) {
 	m, pm := projectModel(t)
 	press(m, char('n'))
+	if view := ansi.Strip(m.render()); !strings.Contains(view, "p  project") || !strings.Contains(view, "w  workspace in app") || !strings.Contains(view, "r  process in app/dev") {
+		t.Fatalf("add menu:\n%s", view)
+	}
+	press(m, char('p'))
 	view := ansi.Strip(m.render())
 	for _, want := range []string{"Add project", "Name", "shop", "Path", "/home/me/code/shop", "Workspace", "dev", "enter next/save"} {
 		if !strings.Contains(view, want) {
@@ -81,8 +180,8 @@ func TestAddProjectForm(t *testing.T) {
 	press(m, keyEnter, keyEnter) // to workspace
 	cmd := press(m, keyEnter)    // saves on the last field
 	m.Update(cmd())
-	if m.projForm != nil {
-		t.Fatalf("form still open: %q", m.projForm.err)
+	if m.cform != nil {
+		t.Fatalf("form still open: %q", m.cform.(*projectForm).err)
 	}
 	if len(pm.added) != 1 || pm.added[0] != (app.NewProject{Name: "store", Path: "/home/me/code/shop", Workspace: "dev", Shell: "zsh"}) {
 		t.Errorf("added = %+v", pm.added)
@@ -102,30 +201,30 @@ func TestAddProjectForm(t *testing.T) {
 
 func TestAddProjectFormErrorsAndEmptyWorkspace(t *testing.T) {
 	m, pm := projectModel(t)
-	press(m, char('n'))
+	press(m, char('n'), char('p'))
 	pm.err = errors.New(`project "shop" already exists`)
 	m.Update(press(m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})())
-	if m.projForm == nil || !strings.Contains(ansi.Strip(m.render()), `project "shop" already exists`) {
+	if m.cform == nil || !strings.Contains(ansi.Strip(m.render()), `project "shop" already exists`) {
 		t.Fatal("error not shown in the form")
 	}
 	pm.err = nil
 	press(m, keyTab, keyTab)
 	clearField(m) // no workspace
 	m.Update(press(m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})())
-	if m.projForm != nil {
-		t.Fatalf("form error: %s", m.projForm.err)
+	if m.cform != nil {
+		t.Fatalf("form error: %s", m.cform.(*projectForm).err)
 	}
 	view := ansi.Strip(m.render())
-	if !strings.Contains(view, "(no workspaces)") || !strings.Contains(view, "This project has no workspaces yet") || !strings.Contains(view, "/home/me/.config/devdock/config.yaml") {
+	if !strings.Contains(view, "(no workspaces)") || !strings.Contains(view, "No workspaces yet; press n, then w.") {
 		t.Errorf("project without workspaces:\n%s", view)
 	}
 	press(m, char('s'))
 	if !m.messageIsErr || !strings.Contains(m.message, "project shop has no workspaces yet") {
 		t.Errorf("start on an empty project: %q", m.message)
 	}
-	press(m, char('n'))
+	press(m, char('n'), char('p'))
 	press(m, keyFor("esc"))
-	if m.projForm != nil || len(pm.added) != 1 {
+	if m.cform != nil || len(pm.added) != 1 {
 		t.Error("esc should cancel")
 	}
 }
@@ -135,6 +234,10 @@ func TestRemoveProject(t *testing.T) {
 	pm.closed = 2
 	press(m, keyDown, keyDown) // lib/dev
 	press(m, char('D'))
+	if view := ansi.Strip(m.render()); !strings.Contains(view, "w  workspace lib/dev") || !strings.Contains(view, "p  project lib") || strings.Contains(view, "r  process") {
+		t.Fatalf("remove menu:\n%s", view)
+	}
+	press(m, char('p'))
 	view := ansi.Strip(m.render())
 	if !strings.Contains(view, "Remove project lib?") || !strings.Contains(view, "are not touched") {
 		t.Fatalf("confirm:\n%s", view)
@@ -154,12 +257,12 @@ func TestRemoveProject(t *testing.T) {
 
 	// A refused removal keeps the project.
 	pm.err = errors.New("project app has running processes (dev/web); stop them first")
-	press(m, char('D'))
+	press(m, char('D'), char('p'))
 	run(t, m, press(m, char('y')))
 	if !m.messageIsErr || !strings.Contains(m.message, "running processes") || len(m.rows) != 2 {
 		t.Errorf("refused: %q %d rows", m.message, len(m.rows))
 	}
-	press(m, char('D'), char('n'))
+	press(m, char('D'), char('p'), char('n'))
 	if m.confirm != nil {
 		t.Error("n should cancel")
 	}

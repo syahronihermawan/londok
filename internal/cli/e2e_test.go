@@ -189,7 +189,7 @@ func (s *tuiSession) waitFor(texts ...string) string {
 	}
 }
 
-var pidPattern = regexp.MustCompile(`web\s+running\s+pid (\d+)`)
+var pidPattern = regexp.MustCompile(`web · run \d+ · pid (\d+)`)
 
 func TestTUIEndToEnd(t *testing.T) {
 	if _, err := exec.LookPath("stty"); err != nil {
@@ -249,7 +249,7 @@ projects:
 	s.send("\x1d")
 	s.waitFor("detached from shell; it is still running", "Workspaces")
 	screen = s.waitFor("shell")
-	if !strings.Contains(screen, "attached") && !strings.Contains(screen, "interactive") {
+	if !strings.Contains(screen, "shell  running") || !strings.Contains(screen, "tty") {
 		t.Errorf("process list missing:\n%s", screen)
 	}
 

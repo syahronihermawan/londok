@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -18,9 +20,9 @@ import (
 	"github.com/helloEmsah/devdock/internal/domain"
 )
 
-// File edits the projects in a configuration file in place. It changes only
-// the lines of the project concerned, so comments and layout elsewhere stay
-// as they are. Every edit is checked by parsing the result: it must be a
+// File edits the projects, workspaces, and processes in a configuration
+// file in place. It changes only the lines of the entry concerned, so
+// comments and layout elsewhere stay as they are. Every edit is checked by parsing the result: it must be a
 // valid configuration that differs from the original exactly as intended,
 // or nothing is written.
 type File struct {
@@ -112,6 +114,220 @@ func (f File) RemoveProject(name string) error {
 	})
 }
 
+// AddWorkspace appends a starter workspace to a project.
+func (f File) AddWorkspace(project string, w app.NewWorkspace) error {
+	return f.edit(false, onDoc(func(d *doc) error {
+		l, err := d.workspaces(project)
+		if err != nil {
+			return err
+		}
+		return l.add(func(dash, inner int) ([]string, error) { return renderWorkspace(w, dash, inner) })
+	}), sameExcept(project, "", func(before, after domain.Project) error {
+		n := len(before.Workspaces)
+		if len(after.Workspaces) != n+1 || !reflect.DeepEqual(after.Workspaces[:n], before.Workspaces) || after.Workspaces[n].Name != w.Name {
+			return errors.New("the workspaces do not read back as expected")
+		}
+		return nil
+	}))
+}
+
+// RemoveWorkspace removes a workspace from a project.
+func (f File) RemoveWorkspace(project, workspace string) error {
+	return f.edit(false, onDoc(func(d *doc) error {
+		l, err := d.workspaces(project)
+		if err != nil {
+			return err
+		}
+		i, err := l.find(workspace)
+		if err != nil {
+			return err
+		}
+		return l.remove(i)
+	}), sameExcept(project, "", func(before, after domain.Project) error {
+		want := slices.DeleteFunc(slices.Clone(before.Workspaces), func(w domain.Workspace) bool { return w.Name == workspace })
+		if !sameList(after.Workspaces, want) {
+			return errors.New("the workspaces do not read back as expected")
+		}
+		return nil
+	}))
+}
+
+// SaveProcess adds a process to a workspace, or, if original names one,
+// replaces it, keeping the comments above it.
+func (f File) SaveProcess(project, workspace, original string, p app.ProcessSpec) error {
+	return f.edit(false, onDoc(func(d *doc) error {
+		l, err := d.processes(project, workspace)
+		if err != nil {
+			return err
+		}
+		render := func(dash, inner int) ([]string, error) { return renderProcess(p, dash, inner) }
+		if original == "" {
+			return l.add(render)
+		}
+		i, err := l.find(original)
+		if err != nil {
+			return err
+		}
+		return l.replace(i, render)
+	}), sameExcept(project, workspace, func(before, after domain.Project) error {
+		bw, _ := before.Workspace(workspace)
+		aw, _ := after.Workspace(workspace)
+		want := slices.Clone(bw.Processes)
+		i := slices.IndexFunc(want, func(d domain.ProcessDefinition) bool { return d.Name == original })
+		if original == "" || i < 0 {
+			want = append(want, domain.ProcessDefinition{})
+			i = len(want) - 1
+		}
+		if len(aw.Processes) != len(want) {
+			return errors.New("the processes do not read back as expected")
+		}
+		got := aw.Processes[i]
+		want[i] = domain.ProcessDefinition{Name: p.Name, Executable: p.Executable, WorkingDir: got.WorkingDir,
+			Mode: p.Mode, AutoStart: p.AutoStart, NoColor: p.NoColor}
+		if len(p.Args) > 0 {
+			want[i].Args = p.Args
+		}
+		if len(p.Env) > 0 {
+			want[i].Env = p.Env
+		}
+		if !sameList(aw.Processes, want) || !sameList(aw.Agents, bw.Agents) || !f.sameDir(after.RootPath, p.WorkingDir, got.WorkingDir) {
+			return fmt.Errorf("process %s does not read back as expected", p.Name)
+		}
+		return nil
+	}))
+}
+
+// RemoveProcess removes a process from a workspace.
+func (f File) RemoveProcess(project, workspace, process string) error {
+	return f.edit(false, onDoc(func(d *doc) error {
+		l, err := d.processes(project, workspace)
+		if err != nil {
+			return err
+		}
+		i, err := l.find(process)
+		if err != nil {
+			return err
+		}
+		return l.remove(i)
+	}), sameExcept(project, workspace, func(before, after domain.Project) error {
+		bw, _ := before.Workspace(workspace)
+		aw, _ := after.Workspace(workspace)
+		want := slices.DeleteFunc(slices.Clone(bw.Processes), func(d domain.ProcessDefinition) bool { return d.Name == process })
+		if !sameList(aw.Processes, want) || !sameList(aw.Agents, bw.Agents) {
+			return errors.New("the processes do not read back as expected")
+		}
+		return nil
+	}))
+}
+
+// Process reads a process as written, and whether it has comments that
+// saving it would drop.
+func (f File) Process(project, workspace, process string) (app.ProcessSpec, bool, error) {
+	data, err := os.ReadFile(f.Path)
+	if err != nil {
+		return app.ProcessSpec{}, false, fmt.Errorf("read config: %w", err)
+	}
+	d, err := parseDoc(data)
+	if err != nil {
+		return app.ProcessSpec{}, false, err
+	}
+	l, err := d.processes(project, workspace)
+	if err != nil {
+		return app.ProcessSpec{}, false, err
+	}
+	i, err := l.find(process)
+	if err != nil {
+		return app.ProcessSpec{}, false, err
+	}
+	var raw rawProcess
+	if err := l.items()[i].Decode(&raw); err != nil {
+		return app.ProcessSpec{}, false, fmt.Errorf("process %s: %w", process, err)
+	}
+	mode, err := domain.ParseMode(raw.Mode)
+	if err != nil {
+		return app.ProcessSpec{}, false, fmt.Errorf("process %s: %w", process, err)
+	}
+	spec := app.ProcessSpec{Name: raw.Name, Mode: mode, Executable: raw.Executable, Args: raw.Args,
+		WorkingDir: raw.WorkingDir, Env: raw.Env, AutoStart: raw.AutoStart == nil || *raw.AutoStart,
+		NoColor: raw.Color != nil && !*raw.Color}
+	comments, err := l.hasInnerComments(i)
+	return spec, comments, err
+}
+
+// sameDir reports whether dir, as written, resolves to resolved.
+func (f File) sameDir(root, dir, resolved string) bool {
+	if dir == "" {
+		dir = "."
+	}
+	expanded, err := expandHome(dir, f.HomeDir)
+	if err != nil {
+		return false
+	}
+	if !filepath.IsAbs(expanded) {
+		expanded = filepath.Join(root, expanded)
+	}
+	return filepath.Clean(expanded) == resolved
+}
+
+// onDoc adapts a change to the parsed document into a change to the bytes.
+func onDoc(change func(*doc) error) func([]byte) ([]byte, error) {
+	return func(data []byte) ([]byte, error) {
+		d, err := parseDoc(data)
+		if err != nil {
+			return nil, err
+		}
+		if err := change(d); err != nil {
+			return nil, err
+		}
+		return d.bytes(), nil
+	}
+}
+
+// sameExcept checks that only one project changed, and that within it only
+// the given workspace changed (all of it if workspace is empty), and then
+// checks that project with check.
+func sameExcept(project, workspace string, check func(before, after domain.Project) error) func(before, after *Config) error {
+	return func(before, after *Config) error {
+		if len(before.Projects) != len(after.Projects) {
+			return errors.New("projects were added or removed")
+		}
+		for i, b := range before.Projects {
+			a := after.Projects[i]
+			if b.Name != project {
+				if !reflect.DeepEqual(a, b) {
+					return fmt.Errorf("project %s changed", b.Name)
+				}
+				continue
+			}
+			if a.Name != b.Name || a.RootPath != b.RootPath {
+				return fmt.Errorf("project %s changed", b.Name)
+			}
+			if workspace != "" {
+				if len(a.Workspaces) != len(b.Workspaces) {
+					return errors.New("workspaces were added or removed")
+				}
+				for j, bw := range b.Workspaces {
+					if bw.Name != workspace && !reflect.DeepEqual(a.Workspaces[j], bw) {
+						return fmt.Errorf("workspace %s changed", bw.Name)
+					}
+				}
+			}
+			if err := check(b, a); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// sameList compares lists, treating nil and empty alike.
+func sameList[T any](a, b []T) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(a, b)
+}
+
 // edit reads the file, applies change, checks the result, and replaces the
 // file atomically.
 func (f File) edit(create bool, change func([]byte) ([]byte, error), check func(before, after *Config) error) error {
@@ -143,7 +359,7 @@ func (f File) edit(create bool, change func([]byte) ([]byte, error), check func(
 
 	before, err := Parse(path, data, f.HomeDir)
 	if err != nil {
-		return fmt.Errorf("fix the config before changing projects: %w", err)
+		return fmt.Errorf("fix the config before changing it here: %w", err)
 	}
 	edited, err := change(data)
 	if err != nil {
@@ -196,151 +412,322 @@ func replaceFile(path string, original, data []byte, perm fs.FileMode) error {
 	return nil
 }
 
-// projectsDoc locates the projects list in a configuration file's lines.
-type projectsDoc struct {
+// doc is a configuration file's lines and parsed nodes.
+type doc struct {
 	lines []string // each with its line ending
-	key   *yaml.Node
-	value *yaml.Node // nil when there is no projects key
+	root  *yaml.Node
 }
 
-func locateProjects(data []byte) (*projectsDoc, error) {
+func parseDoc(data []byte) (*doc, error) {
 	root, problems := parseDocument(data)
 	if len(problems) > 0 {
 		return nil, &ValidationError{Source: "config", Problems: problems}
 	}
-	d := &projectsDoc{lines: strings.SplitAfter(string(data), "\n")}
+	d := &doc{root: root, lines: strings.SplitAfter(string(data), "\n")}
 	if d.lines[len(d.lines)-1] == "" {
 		d.lines = d.lines[:len(d.lines)-1]
 	}
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value == "projects" {
-			d.key, d.value = root.Content[i], root.Content[i+1]
-		}
-	}
-	if d.value != nil && d.value.Kind == yaml.SequenceNode && len(d.value.Content) > 0 {
-		if d.value.Style&yaml.FlowStyle != 0 {
-			return nil, errors.New("projects are written in flow style ([...]); edit the config by hand")
-		}
-		for _, item := range d.value.Content {
-			if item.Kind != yaml.MappingNode || item.Style&yaml.FlowStyle != 0 {
-				return nil, fmt.Errorf("line %d: projects are expected as block mappings (- name: ...); edit the config by hand", item.Line)
-			}
-		}
+	if n := len(d.lines); n > 0 && !strings.HasSuffix(d.lines[n-1], "\n") {
+		d.lines[n-1] += "\n"
 	}
 	return d, nil
 }
 
-// item returns the index of the named project.
-func (d *projectsDoc) item(name string) (int, error) {
-	if d.value != nil && d.value.Kind == yaml.SequenceNode {
-		for i, item := range d.value.Content {
-			if v := child(item, "name"); v != nil && v.Value == name {
-				return i, nil
+func (d *doc) bytes() []byte { return []byte(strings.Join(d.lines, "")) }
+
+// list is a block sequence of named mappings (projects, workspaces, or
+// processes) stored under a key in a mapping.
+type list struct {
+	d     *doc
+	what  string // "project", "workspace", "process"
+	name  string // the key: "projects", ...
+	key   *yaml.Node
+	value *yaml.Node // nil when the key is missing
+	// ownerEnd is the line index where a missing key is inserted, and
+	// keyCol the column of the owner's keys.
+	ownerEnd, keyCol int
+	top              bool
+}
+
+// projects returns the file's projects list.
+func (d *doc) projects() (*list, error) {
+	return d.list(d.root, "projects", "project", len(d.lines), 0, true)
+}
+
+func (d *doc) list(owner *yaml.Node, name, what string, ownerEnd, keyCol int, top bool) (*list, error) {
+	l := &list{d: d, what: what, name: name, ownerEnd: ownerEnd, keyCol: keyCol, top: top}
+	for i := 0; i+1 < len(owner.Content); i += 2 {
+		if owner.Content[i].Value == name {
+			l.key, l.value = owner.Content[i], owner.Content[i+1]
+		}
+	}
+	if l.value != nil && l.value.Kind == yaml.SequenceNode && len(l.value.Content) > 0 {
+		if l.value.Style&yaml.FlowStyle != 0 {
+			return nil, fmt.Errorf("line %d: %s are written in flow style ([...]); edit the config by hand", l.key.Line, name)
+		}
+		for _, item := range l.value.Content {
+			if item.Kind != yaml.MappingNode || item.Style&yaml.FlowStyle != 0 {
+				return nil, fmt.Errorf("line %d: %s are expected as block mappings (- name: ...); edit the config by hand", item.Line, name)
 			}
 		}
 	}
-	return 0, fmt.Errorf("project %q: %w", name, app.ErrNotFound)
+	return l, nil
 }
 
-// extent returns the lines [start, end) of project i, including comments
-// directly above it and comments indented inside it, and the column of its
-// dash.
-func (d *projectsDoc) extent(i int) (start, end, dash int, err error) {
-	item := d.value.Content[i]
-	first := item.Line - 1
-	line := d.lines[first]
+func (l *list) items() []*yaml.Node {
+	if l.value == nil || l.value.Kind != yaml.SequenceNode {
+		return nil
+	}
+	return l.value.Content
+}
+
+// find returns the index of the named item.
+func (l *list) find(name string) (int, error) {
+	for i, item := range l.items() {
+		if v := child(item, "name"); v != nil && v.Value == name {
+			return i, nil
+		}
+	}
+	return 0, fmt.Errorf("%s %q: %w", l.what, name, app.ErrNotFound)
+}
+
+// sub returns the list under key in item i, such as a project's workspaces.
+func (l *list) sub(i int, name, what string) (*list, error) {
+	_, _, end, _, err := l.extent(i)
+	if err != nil {
+		return nil, err
+	}
+	item := l.items()[i]
+	return l.d.list(item, name, what, end, item.Column-1, false)
+}
+
+// extent returns the lines [start, end) of item i, including comments
+// directly above it and comments indented inside it; first is the line of
+// its dash, at column dash.
+func (l *list) extent(i int) (start, first, end, dash int, err error) {
+	lines := l.d.lines
+	item := l.items()[i]
+	first = item.Line - 1
+	line := lines[first]
 	dash = strings.IndexByte(line, '-')
 	if dash < 0 || strings.TrimSpace(line[:dash]) != "" || dash >= item.Column-1 {
-		return 0, 0, 0, fmt.Errorf("line %d: expected the project to start with \"- \"; edit the config by hand", item.Line)
+		return 0, 0, 0, 0, fmt.Errorf("line %d: expected the %s to start with \"- \"; edit the config by hand", item.Line, l.what)
 	}
 	start = first
-	for start > d.key.Line && isComment(d.lines[start-1]) && indent(d.lines[start-1]) >= dash {
+	for start > l.key.Line && isComment(lines[start-1]) && indent(lines[start-1]) >= dash {
 		start--
 	}
 	end = first + 1
-	for end < len(d.lines) {
-		l := d.lines[end]
-		if !isBlank(l) && !isComment(l) && indent(l) <= dash {
-			break // the next project, or what follows the list
+	for end < len(lines) {
+		ln := lines[end]
+		if !isBlank(ln) && !isComment(ln) && indent(ln) <= dash {
+			break // the next item, or what follows the list
 		}
 		end++
 	}
-	for end > first+1 && (isBlank(d.lines[end-1]) || (isComment(d.lines[end-1]) && indent(d.lines[end-1]) <= dash)) {
+	for end > first+1 && (isBlank(lines[end-1]) || (isComment(lines[end-1]) && indent(lines[end-1]) <= dash)) {
 		end--
 	}
-	return start, end, dash, nil
+	return start, first, end, dash, nil
+}
+
+// spaced reports whether the list's items are separated by blank lines.
+func (l *list) spaced() bool {
+	items := l.items()
+	if len(items) < 2 {
+		return l.top
+	}
+	_, _, end, _, err := l.extent(0)
+	return err == nil && end < len(l.d.lines) && isBlank(l.d.lines[end])
+}
+
+// add appends an item rendered with its dash at column dash and its keys at
+// column inner.
+func (l *list) add(render func(dash, inner int) ([]string, error)) error {
+	d := l.d
+	var at, dash, inner int
+	var head []string
+	switch items := l.items(); {
+	case l.value == nil:
+		at, dash, inner = l.ownerEnd, l.keyCol+2, l.keyCol+4
+		head = []string{strings.Repeat(" ", l.keyCol) + l.name + ":\n"}
+		if l.top {
+			head = append([]string{"\n"}, head...)
+		}
+	case len(items) > 0:
+		last := len(items) - 1
+		_, _, end, col, err := l.extent(last)
+		if err != nil {
+			return err
+		}
+		at, dash, inner = end, col, items[last].Column-1
+		if l.spaced() {
+			head = []string{"\n"}
+		}
+	default:
+		// An empty list: "key:", "key: []", or "key: ~".
+		empty := regexp.MustCompile(`^(\s*` + regexp.QuoteMeta(l.name) + `:)\s*(\[\s*\]|~|null)?\s*?(\s+#.*)?$`)
+		m := empty.FindStringSubmatch(strings.TrimRight(d.lines[l.key.Line-1], "\r\n"))
+		if m == nil {
+			return fmt.Errorf("line %d: unexpected %s value; edit the config by hand", l.key.Line, l.name)
+		}
+		d.lines[l.key.Line-1] = m[1] + m[3] + "\n"
+		at, dash, inner = l.key.Line, l.key.Column-1+2, l.key.Column-1+4
+	}
+	block, err := render(dash, inner)
+	if err != nil {
+		return err
+	}
+	d.lines = slices.Concat(d.lines[:at], head, block, d.lines[at:])
+	return nil
+}
+
+// remove deletes item i.
+func (l *list) remove(i int) error {
+	start, _, end, _, err := l.extent(i)
+	if err != nil {
+		return err
+	}
+	lines := l.d.lines
+	// Drop the blank line that separated the item from the next one, or
+	// from the previous one when nothing follows.
+	switch before := start - 1; {
+	case end < len(lines) && isBlank(lines[end]) && (before < 0 || before == l.key.Line-1 || isBlank(lines[before])):
+		end++
+	case before >= 0 && before != l.key.Line-1 && isBlank(lines[before]) && (end == len(lines) || !isBlank(lines[end])):
+		start--
+	}
+	l.d.lines = slices.Concat(lines[:start], lines[end:])
+	return nil
+}
+
+// replace rewrites item i, keeping the comments above it.
+func (l *list) replace(i int, render func(dash, inner int) ([]string, error)) error {
+	_, first, end, dash, err := l.extent(i)
+	if err != nil {
+		return err
+	}
+	block, err := render(dash, l.items()[i].Column-1)
+	if err != nil {
+		return err
+	}
+	l.d.lines = slices.Concat(l.d.lines[:first], block, l.d.lines[end:])
+	return nil
+}
+
+// hasInnerComments reports whether item i has comments that replace would
+// drop: comment lines inside it, or comments after its values.
+func (l *list) hasInnerComments(i int) (bool, error) {
+	_, first, end, _, err := l.extent(i)
+	if err != nil {
+		return false, err
+	}
+	for _, line := range l.d.lines[first+1 : end] {
+		if isComment(line) {
+			return true, nil
+		}
+	}
+	var walk func(n *yaml.Node) bool
+	walk = func(n *yaml.Node) bool {
+		if n.LineComment != "" || n.FootComment != "" {
+			return true
+		}
+		for _, c := range n.Content {
+			if walk(c) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(l.items()[i]), nil
+}
+
+// workspaces returns a project's workspaces list.
+func (d *doc) workspaces(project string) (*list, error) {
+	projects, err := d.projects()
+	if err != nil {
+		return nil, err
+	}
+	i, err := projects.find(project)
+	if err != nil {
+		return nil, err
+	}
+	return projects.sub(i, "workspaces", "workspace")
+}
+
+// processes returns a workspace's processes list.
+func (d *doc) processes(project, workspace string) (*list, error) {
+	workspaces, err := d.workspaces(project)
+	if err != nil {
+		return nil, err
+	}
+	i, err := workspaces.find(workspace)
+	if err != nil {
+		return nil, fmt.Errorf("workspace %q in project %q: %w", workspace, project, app.ErrNotFound)
+	}
+	return workspaces.sub(i, "processes", "process")
 }
 
 func addProject(data []byte, p app.NewProject) ([]byte, error) {
-	d, err := locateProjects(data)
+	d, err := parseDoc(data)
 	if err != nil {
 		return nil, err
 	}
-	lines := d.lines
-	if n := len(lines); n > 0 && !strings.HasSuffix(lines[n-1], "\n") {
-		lines[n-1] += "\n"
-	}
-	var at, dash, inner int
-	var head []string
-	switch {
-	case d.value == nil:
-		at, dash, inner = len(lines), 2, 4
-		head = []string{"\n", "projects:\n"}
-	case d.value.Kind == yaml.SequenceNode && len(d.value.Content) > 0:
-		last := len(d.value.Content) - 1
-		_, end, col, err := d.extent(last)
-		if err != nil {
-			return nil, err
-		}
-		at, dash, inner = end, col, d.value.Content[last].Column-1
-		head = []string{"\n"}
-	default:
-		// An empty list: "projects:", "projects: []", or "projects: ~".
-		m := emptyProjects.FindStringSubmatch(strings.TrimRight(lines[d.key.Line-1], "\r\n"))
-		if m == nil {
-			return nil, fmt.Errorf("line %d: unexpected projects value; edit the config by hand", d.key.Line)
-		}
-		lines[d.key.Line-1] = m[1] + m[3] + "\n"
-		at, dash, inner = d.key.Line, d.key.Column-1+2, d.key.Column-1+4
-	}
-	block, err := renderProject(p, dash, inner)
+	projects, err := d.projects()
 	if err != nil {
 		return nil, err
 	}
-	out := slices.Concat(lines[:at], head, block, lines[at:])
-	return []byte(strings.Join(out, "")), nil
+	if err := projects.add(func(dash, inner int) ([]string, error) { return renderProject(p, dash, inner) }); err != nil {
+		return nil, err
+	}
+	return d.bytes(), nil
 }
-
-var emptyProjects = regexp.MustCompile(`^(\s*projects:)\s*(\[\s*\]|~|null)?\s*?(\s+#.*)?$`)
 
 // renderProject writes a project entry with its dash at column dash and its
 // keys at column inner.
 func renderProject(p app.NewProject, dash, inner int) ([]string, error) {
-	for _, s := range []string{p.Name, p.Path, p.Workspace, p.Shell} {
-		if strings.ContainsAny(s, "\r\n") {
-			return nil, fmt.Errorf("%q: line breaks are not allowed", s)
-		}
+	if err := singleLine(p.Name, p.Path); err != nil {
+		return nil, err
 	}
 	key := strings.Repeat(" ", inner)
 	lines := []string{
-		strings.Repeat(" ", dash) + "-" + strings.Repeat(" ", inner-dash-1) + "name: " + scalar(p.Name),
-		key + "path: " + scalar(p.Path),
+		item(dash, inner) + "name: " + scalar(p.Name) + "\n",
+		key + "path: " + scalar(p.Path) + "\n",
 	}
 	if p.Workspace != "" {
-		in := func(n int) string { return key + strings.Repeat("  ", n) }
+		ws, err := renderWorkspace(app.NewWorkspace{Name: p.Workspace, Shell: p.Shell}, inner+2, inner+4)
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, key+"workspaces:\n")
+		lines = append(lines, ws...)
+	}
+	return lines, nil
+}
+
+// renderWorkspace writes a starter workspace: a shell, and a Claude Code
+// agent unless NoAgent is set.
+func renderWorkspace(w app.NewWorkspace, dash, inner int) ([]string, error) {
+	if err := singleLine(w.Name, w.Shell); err != nil {
+		return nil, err
+	}
+	key := strings.Repeat(" ", inner)
+	in := func(n int) string { return key + strings.Repeat("  ", n) }
+	lines := []string{
+		item(dash, inner) + "name: " + scalar(w.Name),
+		key + "processes:",
+		in(1) + "- name: shell",
+		in(2) + "mode: interactive",
+		in(2) + "executable: " + scalar(w.Shell),
+		in(2) + "auto_start: false",
+	}
+	if !w.NoAgent {
 		lines = append(lines,
-			key+"workspaces:",
-			in(1)+"- name: "+scalar(p.Workspace),
-			in(2)+"processes:",
-			in(3)+"- name: shell",
-			in(4)+"mode: interactive",
-			in(4)+"executable: "+scalar(p.Shell),
-			in(4)+"auto_start: false",
-			in(2)+"agents:",
-			in(3)+"# Claude Code; you answer its permission prompts.",
-			in(3)+"- name: claude",
-			in(4)+"provider: claude",
-			in(4)+"permission_mode: manual",
+			key+"agents:",
+			in(1)+"# Claude Code; you answer its permission prompts.",
+			in(1)+"- name: claude",
+			in(2)+"provider: claude",
+			in(2)+"permission_mode: manual",
 		)
 	}
 	for i := range lines {
@@ -349,45 +736,97 @@ func renderProject(p app.NewProject, dash, inner int) ([]string, error) {
 	return lines, nil
 }
 
+// renderProcess writes a process entry.
+func renderProcess(p app.ProcessSpec, dash, inner int) ([]string, error) {
+	values := append([]string{p.Name, p.Executable, p.WorkingDir, string(p.Mode)}, p.Args...)
+	for k, v := range p.Env {
+		values = append(values, k, v)
+	}
+	if err := singleLine(values...); err != nil {
+		return nil, err
+	}
+	key := strings.Repeat(" ", inner)
+	lines := []string{
+		item(dash, inner) + "name: " + scalar(p.Name),
+		key + "mode: " + scalar(string(p.Mode)),
+		key + "executable: " + scalar(p.Executable),
+	}
+	if len(p.Args) > 0 {
+		quoted := make([]string, len(p.Args))
+		for i, a := range p.Args {
+			quoted[i] = strconv.Quote(a)
+		}
+		lines = append(lines, key+"args: ["+strings.Join(quoted, ", ")+"]")
+	}
+	if p.WorkingDir != "" {
+		lines = append(lines, key+"working_dir: "+scalar(p.WorkingDir))
+	}
+	if len(p.Env) > 0 {
+		lines = append(lines, key+"env:")
+		for _, k := range slices.Sorted(maps.Keys(p.Env)) {
+			lines = append(lines, key+"  "+scalar(k)+": "+scalar(p.Env[k]))
+		}
+	}
+	lines = append(lines, key+"auto_start: "+strconv.FormatBool(p.AutoStart))
+	if p.NoColor {
+		lines = append(lines, key+"color: false")
+	}
+	for i := range lines {
+		lines[i] += "\n"
+	}
+	return lines, nil
+}
+
+// item starts a list item: its dash, then the first key at column inner.
+func item(dash, inner int) string {
+	return strings.Repeat(" ", dash) + "-" + strings.Repeat(" ", max(inner-dash-1, 1))
+}
+
+func singleLine(values ...string) error {
+	for _, s := range values {
+		if strings.ContainsAny(s, "\r\n") {
+			return fmt.Errorf("%q: line breaks are not allowed", s)
+		}
+	}
+	return nil
+}
+
 func removeProject(data []byte, name string) ([]byte, error) {
-	d, err := locateProjects(data)
+	d, err := parseDoc(data)
 	if err != nil {
 		return nil, err
 	}
-	i, err := d.item(name)
+	projects, err := d.projects()
 	if err != nil {
 		return nil, err
 	}
-	start, end, _, err := d.extent(i)
+	i, err := projects.find(name)
 	if err != nil {
 		return nil, err
 	}
-	lines := d.lines
-	// Drop the blank line that separated the project from the next one,
-	// unless it also separates what comes before from what follows.
-	switch before := start - 1; {
-	case end < len(lines) && isBlank(lines[end]) && (before < 0 || before == d.key.Line-1 || isBlank(lines[before])):
-		end++
-	case end == len(lines) && before >= 0 && isBlank(lines[before]):
-		start--
+	if err := projects.remove(i); err != nil {
+		return nil, err
 	}
-	out := slices.Concat(lines[:start], lines[end:])
-	return []byte(strings.Join(out, "")), nil
+	return d.bytes(), nil
 }
 
 func updateProject(data []byte, name string, c app.ProjectChange) ([]byte, error) {
-	d, err := locateProjects(data)
+	d, err := parseDoc(data)
 	if err != nil {
 		return nil, err
 	}
-	i, err := d.item(name)
+	projects, err := d.projects()
 	if err != nil {
 		return nil, err
 	}
-	item := d.value.Content[i]
+	i, err := projects.find(name)
+	if err != nil {
+		return nil, err
+	}
+	item := projects.items()[i]
 	set := func(field, value string) error {
-		if strings.ContainsAny(value, "\r\n") {
-			return fmt.Errorf("%q: line breaks are not allowed", value)
+		if err := singleLine(value); err != nil {
+			return err
 		}
 		var k, v *yaml.Node
 		for j := 0; j+1 < len(item.Content); j += 2 {
@@ -423,7 +862,7 @@ func updateProject(data []byte, name string, c app.ProjectChange) ([]byte, error
 			return nil, err
 		}
 	}
-	return []byte(strings.Join(d.lines, "")), nil
+	return d.bytes(), nil
 }
 
 // scalar renders a string as a YAML scalar, quoted when needed.

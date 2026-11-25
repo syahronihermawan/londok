@@ -297,3 +297,28 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - `?` opens a help popup over the current view in every view, grouped by section and scrollable; `esc`, `q`, or `?` closes it. The keys live in one table per view (`internal/tui/keymap.go`) that also provides the footer hints, and a test presses every listed key to check that its view handles it. The popup is drawn with Lip Gloss layers over the view.
 - `m` shows the last message in full; the footer marks a message with more lines than it shows.
 - The output pane scrolls with `pgup`/`pgdn`, `home` (oldest), and `end`/`G` (follow). While scrolled, new output does not move the view, and the title says how many newer lines there are.
+
+## ADR-018: Workspaces and processes in the TUI
+
+**Status:** Accepted (2026-11-25)
+
+**Decisions:**
+- In the Workspaces view, `n` opens a menu to add a project, a workspace in the selected project, or a process in the selected workspace; `D` opens a menu to remove the selected process (when the process pane is focused), workspace, or project; `e` edits the selected process. A menu with one choice runs it directly. Agents are not edited here yet (M11).
+- A new workspace needs something to run, so it starts with a shell, and optionally a Claude Code agent with manual permissions, as in ADR-016.
+- The process form takes the command as one line, split into executable and arguments the way a shell quotes words (`app.SplitCommand`), but run without a shell. Shell syntax (`&&`, `|`, `>`, `$VAR`, ...) is passed on literally; the form warns about it and suggests running a shell explicitly (`bash -c '...'`). Processes added from the TUI default to `auto_start: false`.
+- Suggestions come from the project's `package.json` scripts, run through the package manager named in `packageManager` or found from a lockfile (in the project or a parent directory up to the repository root), and from `Makefile` targets (`internal/detect`, which only reads files, at most 1 MiB each). Commands the workspace already runs are not suggested.
+- The YAML editor of ADR-016 works on nested lists (projects, workspaces, processes) with the same checks: only the entry concerned changes, and the result must read back exactly as intended. Editing a process rewrites its entry: comments above it are kept, comments inside it are dropped, and the form warns first.
+- Rules: a running process can be edited (it keeps running as before and is marked "changed: restart to apply" until it is restarted) but not renamed or removed; a workspace keeps at least one process or agent; a workspace with running processes, or used by open tasks (as their workspace or through their assigned agent), is not removed; a process's working directory must exist. Changes take effect without a restart.
+- Env values are written to the config file as entered.
+
+## ADR-019: Multi-pane layout, colored output, and process details
+
+**Status:** Accepted (2026-11-25)
+
+**Decisions:**
+- The Workspaces view has a header (the views as tabs, the selected workspace, and counts of running and failed processes and of agents waiting for input), four numbered panes on the left, a main pane on the right, and a two-line status bar whose keys follow the focused pane. The left panes are Projects (foldable with `←`/`→`, with each project's Git branch and number of changed files, refreshed every 10 s), Processes, Agents (now separate from processes), and Tasks (the selected project's open tasks; `enter` opens one in the Tasks view). `1`–`4` and `tab`/`shift+tab` move between panes. Panes get room for their lines and share what is left; on short screens the Tasks pane, then the Agents pane, is hidden. Pane titles are drawn in the border, as in lazygit.
+- The main pane shows the output, or details (`i`), of the process or agent last selected in its pane. Its title carries the run, PID, uptime, an agent's state, and "changed: restart to apply"; list rows use short marks so narrow panes stay readable. `z` zooms it to the whole screen, `/` filters lines (matches highlighted), `w` wraps long lines, and `esc` clears both.
+- Colors come from a palette for dark and for light terminals, chosen from the background color the terminal reports; colors are given in full and reduced by Bubble Tea to what the terminal supports. The selected row has a subtle background instead of reverse video.
+- Process output keeps its colors: only color and text-attribute sequences (SGR) are kept; cursor movement, screen clearing, OSC, and control characters are removed, and text before a carriage return is replaced by what follows it, as progress bars expect. Every colored line ends with a reset. Lines written to stderr are marked with a red bar.
+- Programs write to pipes, so most turn colors off; DevDock sets `FORCE_COLOR=1` and `CLICOLOR_FORCE=1` for managed processes unless the definition sets them, sets `NO_COLOR`, the user's environment has `NO_COLOR`, or the process has `color: false` (`domain.ProcessDefinition.NoColor`; also a choice in the process form). Agents are not affected. Log files therefore contain color sequences; the CLI removes them when its output is not a terminal.
+- Resource use is measured per process group from `/proc` on Linux (`internal/procstat`), every second, for running processes only, and kept for two minutes; the Info tab draws CPU (share of one core) and memory as braille graphs. Elsewhere the Info tab says it is Linux-only.

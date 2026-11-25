@@ -293,3 +293,18 @@ func TestWorkspaceStartUnknownWorkspace(t *testing.T) {
 		t.Fatalf("code=%d stderr=%q", code, errOut)
 	}
 }
+
+func TestOutputTextStripsColorsForFiles(t *testing.T) {
+	var buf bytes.Buffer
+	if got := outputText(&buf, "\x1b[32mok\x1b[0m"); got != "ok" {
+		t.Errorf("buffer: %q", got)
+	}
+	f, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if got := outputText(f, "\x1b[32mok\x1b[0m"); got != "ok" {
+		t.Errorf("file: %q", got)
+	}
+}

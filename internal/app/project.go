@@ -40,6 +40,14 @@ type ProjectConfig interface {
 	AddProject(p NewProject) error
 	UpdateProject(name string, c ProjectChange) error
 	RemoveProject(name string) error
+	AddWorkspace(project string, w NewWorkspace) error
+	RemoveWorkspace(project, workspace string) error
+	// SaveProcess adds a process, or replaces the one named original.
+	SaveProcess(project, workspace, original string, p ProcessSpec) error
+	RemoveProcess(project, workspace, process string) error
+	// Process reads a process as written, and whether saving it would drop
+	// comments inside it.
+	Process(project, workspace, process string) (ProcessSpec, bool, error)
 }
 
 // ProjectOptions configures a ProjectService.
@@ -51,6 +59,8 @@ type ProjectOptions struct {
 	// processes are then not removed.
 	Workspaces *WorkspaceService
 	Tasks      *TaskService
+	// Suggest finds processes in a project's own scripts.
+	Suggest func(dir string) []ProcessSuggestion
 }
 
 // ProjectService registers, changes, and removes projects. It refuses
@@ -64,13 +74,14 @@ type ProjectService struct {
 	getwd    func() (string, error)
 	ws       *WorkspaceService
 	tasks    *TaskService
+	suggest  func(dir string) []ProcessSuggestion
 }
 
 // NewProjectService returns a service for the given registered projects.
 // store may be nil when only adding projects.
 func NewProjectService(projects []domain.Project, config ProjectConfig, store TaskStore, opts ProjectOptions) *ProjectService {
 	s := &ProjectService{projects: projectList{list: projects}, config: config, store: store,
-		homeDir: opts.HomeDir, getwd: opts.Getwd, ws: opts.Workspaces, tasks: opts.Tasks}
+		homeDir: opts.HomeDir, getwd: opts.Getwd, ws: opts.Workspaces, tasks: opts.Tasks, suggest: opts.Suggest}
 	if s.homeDir == nil {
 		s.homeDir = os.UserHomeDir
 	}

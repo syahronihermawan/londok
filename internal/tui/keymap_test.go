@@ -21,8 +21,11 @@ func keyFor(name string) tea.KeyPressMsg {
 	if c, ok := codes[name]; ok {
 		return tea.KeyPressMsg{Code: c}
 	}
-	if name == "ctrl+c" {
+	switch name {
+	case "ctrl+c":
 		return keyCtrlC
+	case "shift+tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 	}
 	return char([]rune(name)[0])
 }
@@ -60,8 +63,8 @@ func TestEveryHelpKeyIsHandled(t *testing.T) {
 	}
 	// And an unlisted key is reported as unhandled, so the check works.
 	m := newTestModel(t, &fakeService{})
-	m.Update(char('z'))
-	if m.unhandledKey != "z" {
+	m.Update(char('y'))
+	if m.unhandledKey != "y" {
 		t.Errorf("unhandled = %q", m.unhandledKey)
 	}
 }
@@ -70,7 +73,7 @@ func TestHelpPopup(t *testing.T) {
 	m := newTestModel(t, &fakeService{})
 	press(m, char('?'))
 	view := ansi.Strip(m.render())
-	for _, want := range []string{"Keys: Workspaces", "Navigation", "add project", "remove project", "Ctrl-]", "esc close", "Output: web"} {
+	for _, want := range []string{"Keys: Workspaces", "Navigation", "add a project, workspace, or process", "edit the selected process", "esc close", "[1] Projects"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("popup view missing %q:\n%s", want, view)
 		}
@@ -146,18 +149,18 @@ func TestLogScroll(t *testing.T) {
 	m := newTestModel(t, svc)
 	press(m, keyTab) // select web
 	view := ansi.Strip(m.render())
-	if !strings.Contains(view, "line 99") || strings.Contains(view, "scrolled") {
+	if !strings.Contains(view, "line 99") || strings.Contains(view, "newer lines") {
 		t.Fatalf("not following:\n%s", view)
 	}
 	page := m.logHeight() - 1
 	press(m, keyFor("pgup"))
 	view = ansi.Strip(m.render())
-	if strings.Contains(view, "line 99") || !strings.Contains(view, "scrolled, "+strconv.Itoa(page)+" newer lines (end: follow)") {
+	if strings.Contains(view, "line 99") || !strings.Contains(view, strconv.Itoa(page)+" newer lines (end: follow)") {
 		t.Fatalf("pgup:\n%s", view)
 	}
 	// New output keeps the scrolled view in place.
 	m.Update(eventMsg(domain.ProcessEvent{Type: domain.EventOutput, ID: id, Line: domain.LogLine{Text: "line 100"}}))
-	if view := ansi.Strip(m.render()); !strings.Contains(view, "scrolled, "+strconv.Itoa(page+1)+" newer lines") {
+	if view := ansi.Strip(m.render()); !strings.Contains(view, strconv.Itoa(page+1)+" newer lines") {
 		t.Errorf("after output:\n%s", view)
 	}
 	press(m, keyFor("home"))
@@ -165,7 +168,7 @@ func TestLogScroll(t *testing.T) {
 		t.Errorf("home:\n%s", view)
 	}
 	press(m, keyFor("end"))
-	if view := ansi.Strip(m.render()); !strings.Contains(view, "line 100") || strings.Contains(view, "scrolled") {
+	if view := ansi.Strip(m.render()); !strings.Contains(view, "line 100") || strings.Contains(view, "newer lines") {
 		t.Errorf("end:\n%s", view)
 	}
 	press(m, keyFor("pgup"), keyFor("pgdown"))

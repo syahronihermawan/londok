@@ -240,7 +240,7 @@ func TestEditRefusals(t *testing.T) {
 		t.Errorf("flow style: %v", err)
 	}
 	invalid := testFile(t, "version: 1\nprojects:\n  - name: a\n")
-	if err := invalid.AddProject(app.NewProject{Name: "x", Path: "/x"}); err == nil || !strings.Contains(err.Error(), "fix the config before changing projects") {
+	if err := invalid.AddProject(app.NewProject{Name: "x", Path: "/x"}); err == nil || !strings.Contains(err.Error(), "fix the config before changing it here") {
 		t.Errorf("invalid config: %v", err)
 	}
 	f := testFile(t, editBase)

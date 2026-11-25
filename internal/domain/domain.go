@@ -100,4 +100,7 @@ type ProcessDefinition struct {
 	Env       map[string]string
 	Mode      Mode
 	AutoStart bool
+	// NoColor stops DevDock from asking a managed process for colored
+	// output (FORCE_COLOR, CLICOLOR_FORCE), for programs that misbehave.
+	NoColor bool
 }
