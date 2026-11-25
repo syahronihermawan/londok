@@ -14,18 +14,19 @@ type palette struct {
 	accent, green, yellow, red, magenta, cyan, muted, border, selection, base color.Color
 }
 
+// DevDock's palettes: teal on a dark or a light background.
 var (
 	darkPalette = palette{
-		accent: lipgloss.Color("#7aa2f7"), green: lipgloss.Color("#9ece6a"), yellow: lipgloss.Color("#e0af68"),
-		red: lipgloss.Color("#f7768e"), magenta: lipgloss.Color("#bb9af7"), cyan: lipgloss.Color("#7dcfff"),
-		muted: lipgloss.Color("#737aa2"), border: lipgloss.Color("#3b4261"), selection: lipgloss.Color("#283457"),
-		base: lipgloss.Color("#1a1b26"),
+		accent: lipgloss.Color("#2dd4bf"), green: lipgloss.Color("#4ade80"), yellow: lipgloss.Color("#facc15"),
+		red: lipgloss.Color("#f87171"), magenta: lipgloss.Color("#c084fc"), cyan: lipgloss.Color("#22d3ee"),
+		muted: lipgloss.Color("#6b8f8a"), border: lipgloss.Color("#2a4a47"), selection: lipgloss.Color("#123d3a"),
+		base: lipgloss.Color("#071312"),
 	}
 	lightPalette = palette{
-		accent: lipgloss.Color("#2e7de9"), green: lipgloss.Color("#387068"), yellow: lipgloss.Color("#8c6c3e"),
-		red: lipgloss.Color("#d20f39"), magenta: lipgloss.Color("#9854f1"), cyan: lipgloss.Color("#007197"),
-		muted: lipgloss.Color("#6172b0"), border: lipgloss.Color("#a8aecb"), selection: lipgloss.Color("#d0d5e3"),
-		base: lipgloss.Color("#e1e2e7"),
+		accent: lipgloss.Color("#0f766e"), green: lipgloss.Color("#15803d"), yellow: lipgloss.Color("#a16207"),
+		red: lipgloss.Color("#b91c1c"), magenta: lipgloss.Color("#7e22ce"), cyan: lipgloss.Color("#0e7490"),
+		muted: lipgloss.Color("#557370"), border: lipgloss.Color("#9fc4bf"), selection: lipgloss.Color("#c7ece6"),
+		base: lipgloss.Color("#f0fdfa"),
 	}
 )
 
@@ -109,12 +110,17 @@ func selectLine(s string, width int, focused bool) string {
 	return selected.Render(s + strings.Repeat(" ", max(width-lipgloss.Width(s), 0)))
 }
 
+// logo is DevDock's name as the header shows it.
+func logo() string {
+	return lipgloss.NewStyle().Background(colorAccent).Foreground(colorBase).Bold(true).Render(" ◆ devdock ")
+}
+
 // tabs renders a row of tabs with the active one highlighted.
 func tabs(names []string, active int) string {
 	var parts []string
 	for i, n := range names {
 		if i == active {
-			parts = append(parts, lipgloss.NewStyle().Background(colorAccent).Foreground(colorBase).Bold(true).Render(" "+n+" "))
+			parts = append(parts, lipgloss.NewStyle().Background(colorSelection).Foreground(colorAccent).Bold(true).Render(" "+n+" "))
 		} else {
 			parts = append(parts, faint.Render(" "+n+" "))
 		}

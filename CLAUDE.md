@@ -54,7 +54,7 @@ The product is local-first. The initial agent provider is Claude Code, but provi
 ## Repository state
 
 - Module path: `github.com/helloEmsah/devdock`; `go.mod` declares `go 1.26.0` (see ADR-004).
-- Milestones 1–11 are implemented, including headless Claude Code agents (ADR-014), the TUI task form (ADR-015), project registration from the CLI (ADR-016) and the TUI (ADR-017), workspace and process editing in the TUI (ADR-018), and the multi-pane layout with colored output (ADR-019). M12–M14 are planned. Check `docs/ROADMAP.md` for milestone status rather than assuming later milestones exist.
+- Milestones 1–12 are implemented, including headless Claude Code agents (ADR-014), the TUI task form (ADR-015), project registration from the CLI (ADR-016) and the TUI (ADR-017), workspace and process editing in the TUI (ADR-018), the multi-pane layout with colored output (ADR-019), and agents, notifications, mouse, and themes in the TUI (ADR-020). M13–M14 are planned. Check `docs/ROADMAP.md` for milestone status rather than assuming later milestones exist.
 - Do not commit, push, or create remotes unless the user asks.
 
 ## Definition of done

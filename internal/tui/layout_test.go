@@ -244,7 +244,7 @@ func TestHeaderAndGit(t *testing.T) {
 	m.now = func() time.Time { return time.Now() }
 	m.Update(gitMsg{status: map[string]gitStatus{"app": {"main", 3}, "lib": {"dev", 0}}})
 	view := ansi.Strip(m.render())
-	for _, want := range []string{"◆ DevDock", "Workspaces", "app / dev", "● 1 running", "✗ 1 failed", "▾ app  main ✱3", "▾ lib  dev ✓", "exit 1"} {
+	for _, want := range []string{"◆ devdock", "Workspaces", "app / dev", "● 1 running", "✗ 1 failed", "▾ app  main ✱3", "▾ lib  dev ✓", "exit 1"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}

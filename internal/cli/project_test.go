@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,7 +112,7 @@ func TestTUIProjects(t *testing.T) {
 	s.send("\r\r\r") // name and path as suggested, workspace dev: save
 	s.waitFor("added project shop ("+shop+")", "shop / dev", "shell", "claude")
 	s.send("?")
-	s.waitFor("Keys: Workspaces", "add a project, workspace, or process")
+	s.waitFor("Keys: Workspaces", "add a project, workspace, process, or agent")
 	s.send("?")
 	s.send("D")
 	s.waitFor("p  project shop")
@@ -190,5 +191,61 @@ projects:
 	}
 	if data, _ := os.ReadFile(cfg); string(data) != base {
 		t.Errorf("config after add, edit, and remove:\n%s", data)
+	}
+}
+
+// TestTUIMouseAndAgents clicks an agent in a real terminal, then adds an
+// agent with the form.
+func TestTUIMouseAndAgents(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "app")
+	os.MkdirAll(root, 0o755)
+	cfg := filepath.Join(dir, "config.yaml")
+	base := `version: 1
+projects:
+  - name: app
+    path: ` + root + `
+    workspaces:
+      - name: dev
+        processes:
+          - name: shell
+            mode: interactive
+            executable: bash
+            auto_start: false
+        agents:
+          - name: claude
+            provider: claude
+            permission_mode: manual
+`
+	os.WriteFile(cfg, []byte(base), 0o600)
+	s := startTUI(t, cfg, 120, 36)
+	screen := s.waitFor("[3] Agents", "claude  not started")
+
+	// Click the agent's row (terminal coordinates are 1-based).
+	for y, line := range strings.Split(screen, "\n") {
+		if x := strings.Index(line, "claude  not started"); x >= 0 {
+			s.send(fmt.Sprintf("\x1b[<0;%d;%dM\x1b[<0;%d;%dm", x+1, y+1, x+1, y+1))
+			break
+		}
+	}
+	s.waitFor("╭─ claude ─", "Not started; press enter to start it")
+
+	s.send("n")
+	s.waitFor("a  agent in app/dev")
+	s.send("a")
+	s.waitFor("Add agent to app/dev", "asks before every action")
+	s.send("reviewer")
+	s.send("\x13") // ctrl+s
+	s.waitFor("added agent reviewer")
+	s.send("q")
+	select {
+	case <-s.exited:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+	}
+	data, _ := os.ReadFile(cfg)
+	want := base + "          - name: reviewer\n            provider: claude\n            permission_mode: manual\n"
+	if string(data) != want {
+		t.Errorf("config:\n%s\nwant:\n%s", data, want)
 	}
 }

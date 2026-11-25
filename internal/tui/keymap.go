@@ -32,6 +32,7 @@ func bind(label, desc string, keys ...string) binding {
 }
 
 var generalHelp = helpSection{"General", []binding{
+	{label: "mouse", desc: "click to select (twice to open), scroll to move; hold Shift to select text"},
 	bind("?", "show or hide this help", "?"),
 	bind("m", "show the last message in full", "m"),
 	bind("q ctrl+c", "quit", "q", "ctrl+c"),
@@ -65,9 +66,9 @@ var workspaceHelp = []helpSection{
 		bind("esc", "clear the filter and zoom", "esc"),
 	}},
 	{"Configuration", []binding{
-		bind("n", "add a project, workspace, or process", "n"),
-		bind("e", "edit the selected process", "e"),
-		bind("D", "remove a process, workspace, or project (no files are touched)", "D"),
+		bind("n", "add a project, workspace, process, or agent", "n"),
+		bind("e", "edit the selected process or agent", "e"),
+		bind("D", "remove a process, agent, workspace, or project (no files are touched)", "D"),
 	}},
 	{"Views", []binding{
 		bind("t", "tasks", "t"),

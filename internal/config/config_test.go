@@ -31,6 +31,7 @@ func TestExampleConfigIsValid(t *testing.T) {
 		Path:          "config.example.yaml",
 		Version:       1,
 		Orchestration: Orchestration{MaxAgents: 2},
+		UI:            DefaultUI,
 		Projects: []domain.Project{{
 			Name:     "example-app",
 			RootPath: "/home/test/Projects/example-app",
@@ -563,5 +564,25 @@ projects:
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %q in %v", want, err)
 		}
+	}
+}
+
+func TestParseUI(t *testing.T) {
+	home := func() (string, error) { return "/home/test", nil }
+	cfg, err := Parse("c.yaml", []byte("version: 1\n"), home)
+	if err != nil || cfg.UI != DefaultUI {
+		t.Fatalf("default ui = %+v, %v", cfg.UI, err)
+	}
+	cfg, err = Parse("c.yaml", []byte("version: 1\nui:\n  theme: light\n  mouse: false\n  notify: bell\n"), home)
+	if err != nil || cfg.UI != (UI{Theme: ThemeLight, Mouse: false, Notify: NotifyBell}) {
+		t.Errorf("ui = %+v, %v", cfg.UI, err)
+	}
+	_, err = Parse("c.yaml", []byte("version: 1\nui:\n  theme: neon\n  notify: loud\n  colour: x\n"), home)
+	if err == nil || !strings.Contains(err.Error(), "colour") {
+		t.Errorf("unknown field: %v", err)
+	}
+	_, err = Parse("c.yaml", []byte("version: 1\nui:\n  theme: neon\n  notify: loud\n"), home)
+	if err == nil || !strings.Contains(err.Error(), `unsupported theme "neon"`) || !strings.Contains(err.Error(), `unsupported notify "loud"`) {
+		t.Errorf("invalid values: %v", err)
 	}
 }

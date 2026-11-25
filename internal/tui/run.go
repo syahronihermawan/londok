@@ -334,7 +334,7 @@ func (m *model) renderRun(w, h int) string {
 	if len(lines) == 0 {
 		lines = []string{faint.Render("No open tasks.")}
 	}
-	tasksPane := pane(title, window(lines, m.runCursor, bodyH-inboxH-3), w, bodyH-inboxH, true)
+	tasksPane := pane(title, window(lines, m.runCursor, bodyH-inboxH-2), w, bodyH-inboxH, true)
 	return lipgloss.JoinVertical(lipgloss.Left, inboxPane, tasksPane, footer)
 }
 

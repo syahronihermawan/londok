@@ -60,6 +60,14 @@ type Options struct {
 	Sampler Sampler
 	// GitInfo reads a project's branch and changes; nil hides them.
 	GitInfo GitInfo
+	// Theme is "auto" (from the terminal's background), "dark", or "light".
+	Theme string
+	// Mouse turns on mouse support.
+	Mouse bool
+	// Notify is "bell", "desktop", "both", or "off".
+	Notify string
+	// Notifier shows desktop notifications; nil disables them.
+	Notifier Notifier
 }
 
 // Run shows the TUI until the user quits or ctx is cancelled. When the user
@@ -80,6 +88,10 @@ func Run(ctx context.Context, svc Service, opts Options, in *os.File, out *os.Fi
 	m.projectMgr = opts.ProjectManager
 	m.configPath, m.workDir, m.shell = opts.ConfigPath, opts.WorkDir, opts.Shell
 	m.sampler, m.gitInfo = opts.Sampler, opts.GitInfo
+	m.theme, m.mouse, m.notify, m.notifier = opts.Theme, opts.Mouse, opts.Notify, opts.Notifier
+	if m.theme == "light" {
+		applyTheme(false)
+	}
 	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out))
 	_, err := p.Run()
 	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
@@ -181,6 +193,18 @@ type model struct {
 	taskPaneCursor int
 	collapsed      map[string]bool
 
+	theme    string
+	mouse    bool
+	notify   string
+	notifier Notifier
+	// focused is whether the terminal is in front; attachedNow whether a
+	// session has the terminal. Desktop notifications wait for either.
+	focused, attachedNow bool
+	notifyBroken         bool
+	click                lastClick
+	// lastAgents is each session's state at the previous refresh.
+	lastAgents map[domain.AgentID]domain.AgentStatus
+
 	sampler   Sampler
 	sampleErr string
 	usage     map[domain.ProcessID]*usageHistory
@@ -254,8 +278,9 @@ func newModel(ctx context.Context, svc Service, projects []domain.Project, sub a
 	m := &model{ctx: ctx, svc: svc, sub: sub, projects: projects, statuses: map[string]domain.ProcessStatus{},
 		procByID: map[domain.ProcessID]domain.ProcessStatus{},
 		agents:   map[string]domain.AgentStatus{}, now: time.Now, stale: map[domain.ProcessID]bool{},
-		subject: paneProcesses, collapsed: map[string]bool{},
-		usage: map[domain.ProcessID]*usageHistory{}, git: map[string]gitStatus{},
+		subject: paneProcesses, collapsed: map[string]bool{}, focused: true,
+		lastAgents: map[domain.AgentID]domain.AgentStatus{},
+		usage:      map[domain.ProcessID]*usageHistory{}, git: map[string]gitStatus{},
 		reviews: map[domain.TaskID]*app.WorktreeReview{}, reviewErr: map[domain.TaskID]string{}}
 	m.rows = buildRows(projects, m.collapsed)
 	m.search = textinput.New()
@@ -274,10 +299,15 @@ func agentTick() tea.Cmd {
 	return tea.Tick(agentPoll, func(time.Time) tea.Msg { return agentTickMsg{} })
 }
 
-func (m *model) refreshAgents() {
+func (m *model) refreshAgents() tea.Cmd {
 	clear(m.agents)
 	m.allAgents = m.svc.Agents()
+	var cmds []tea.Cmd
+	seen := map[domain.AgentID]domain.AgentStatus{}
 	for _, st := range m.allAgents {
+		prev, known := m.lastAgents[st.ID]
+		cmds = append(cmds, m.noticeAgent(prev, st, known))
+		seen[st.ID] = st
 		key := defKey(st.Project, st.Workspace, st.Agent)
 		// Sessions of task instances have their own run numbers, so the
 		// latest session is the most recently started one.
@@ -286,6 +316,8 @@ func (m *model) refreshAgents() {
 		}
 		m.agents[key] = st
 	}
+	m.lastAgents = seen
+	return tea.Batch(cmds...)
 }
 
 func (m *model) waitEvent() tea.Cmd {
@@ -416,7 +448,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.cform = nil
 		case tea.KeyPressMsg:
-			if msg.String() == "esc" {
+			if f, ok := m.cform.(*agentForm); msg.String() == "esc" && !(ok && f.confirming != nil) {
 				m.cform = nil
 				return m, nil
 			}
@@ -451,13 +483,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 
 	case eventMsg:
-		m.handleEvent(domain.ProcessEvent(msg))
+		notice := m.handleEvent(domain.ProcessEvent(msg))
 		if m.quit == quitConfirm && len(m.running()) == 0 {
 			// The last process ended while the user was asked whether to
 			// stop it: nothing is left to stop.
 			return m, tea.Quit
 		}
-		return m, m.waitEvent()
+		return m, tea.Batch(m.waitEvent(), notice)
 
 	case eventsClosed:
 		// The supervisor shut down; nothing more will happen.
@@ -473,6 +505,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case attachReadyMsg:
+		m.attachedNow = true
 		cmd := &attachCommand{ctx: m.ctx, sess: msg.sess}
 		return m, tea.Exec(cmd, func(err error) tea.Msg {
 			// Bubble Tea calls this after Run has returned.
@@ -480,6 +513,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 
 	case attachDoneMsg:
+		m.attachedNow = false
 		switch {
 		case msg.err != nil:
 			m.setMessage(fmt.Sprintf("attach to %s: %v", msg.name, msg.err), true)
@@ -495,9 +529,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 
 	case agentTickMsg:
-		m.refreshAgents()
 		m.ticks++
-		cmds := []tea.Cmd{agentTick(), m.runTick()}
+		cmds := []tea.Cmd{agentTick(), m.runTick(), m.refreshAgents()}
 		// Every tick (500ms) in the Tasks view, every 2s for the Tasks
 		// pane; usage every second; Git every 10s.
 		if m.view == viewTasks || m.ticks%4 == 0 {
@@ -514,11 +547,23 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case usageMsg:
 		m.recordUsage(msg)
 
+	case tea.FocusMsg:
+		m.focused = true
+
+	case tea.BlurMsg:
+		m.focused = false
+
+	case notifyFailedMsg:
+		m.notifyBroken = true
+		m.setMessage("desktop notifications are off: "+msg.err.Error(), true)
+
 	case gitMsg:
 		m.git = msg.status
 
 	case tea.BackgroundColorMsg:
-		applyTheme(msg.IsDark())
+		if m.theme == "" || m.theme == "auto" {
+			applyTheme(msg.IsDark())
+		}
 
 	case tasksLoadedMsg:
 		if msg.err != nil {
@@ -534,6 +579,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case configChangedMsg:
 		return m, m.applyConfigChange(msg)
+
+	case agentFormMsg:
+		if msg.err != nil {
+			m.setMessage(msg.err.Error(), true)
+			return m, nil
+		}
+		m.cform = newAgentForm(m, msg.project, msg.workspace, msg.original, msg.spec, msg.comments)
+		return m, nil
 
 	case formOpenedMsg:
 		if msg.err != nil {
@@ -600,13 +653,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
+
+	case tea.MouseClickMsg, tea.MouseWheelMsg:
+		return m, m.handleMouse(msg)
 	}
 	return m, nil
 }
 
-func (m *model) handleEvent(ev domain.ProcessEvent) {
+func (m *model) handleEvent(ev domain.ProcessEvent) tea.Cmd {
+	var cmd tea.Cmd
 	switch ev.Type {
 	case domain.EventState:
+		prev, known := m.procByID[ev.Status.ID]
+		cmd = m.noticeProcess(prev, known, ev.Status)
 		m.recordStatus(ev.Status)
 		if _, _, st, ok := m.selectedProcess(); ok && st.ID != m.logID {
 			m.loadLogs()
@@ -625,6 +684,7 @@ func (m *model) handleEvent(ev domain.ProcessEvent) {
 		m.refreshStatuses()
 		m.loadLogs()
 	}
+	return cmd
 }
 
 func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {

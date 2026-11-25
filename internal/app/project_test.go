@@ -114,6 +114,33 @@ func (f *fakeProjectConfig) RemoveProcess(project, workspace, process string) er
 	return nil
 }
 
+func (f *fakeProjectConfig) SaveAgent(project, workspace, original string, a AgentSpec) error {
+	f.calls = append(f.calls, fmt.Sprintf("save agent %s/%s %q: %s %s %s %v", project, workspace, original, a.Name, a.Mode, a.PermissionMode, a.AllowedTools))
+	def := a.Definition()
+	f.change(project, workspace, func(root string, w *domain.Workspace) {
+		def.WorkingDir = filepath.Join(root, a.WorkingDir)
+		w.Agents = slices.Clone(w.Agents)
+		if i := slices.IndexFunc(w.Agents, func(d domain.AgentDefinition) bool { return d.Name == original }); original != "" && i >= 0 {
+			w.Agents[i] = def
+		} else {
+			w.Agents = append(w.Agents, def)
+		}
+	})
+	return nil
+}
+
+func (f *fakeProjectConfig) RemoveAgent(project, workspace, agent string) error {
+	f.calls = append(f.calls, "remove agent "+project+"/"+workspace+"/"+agent)
+	f.change(project, workspace, func(_ string, w *domain.Workspace) {
+		w.Agents = slices.DeleteFunc(slices.Clone(w.Agents), func(d domain.AgentDefinition) bool { return d.Name == agent })
+	})
+	return nil
+}
+
+func (f *fakeProjectConfig) Agent(project, workspace, agent string) (AgentSpec, bool, error) {
+	return AgentSpec{Name: agent}, false, nil
+}
+
 func (f *fakeProjectConfig) Process(project, workspace, process string) (ProcessSpec, bool, error) {
 	return ProcessSpec{Name: process}, true, nil
 }

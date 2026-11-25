@@ -357,7 +357,7 @@ func (m *model) taskListPane(w, h int) string {
 	if len(lines) == 0 {
 		lines = []string{faint.Render("No tasks yet. Press n to create one.")}
 	}
-	return pane(fmt.Sprintf("Tasks (%d)", len(m.taskList)), window(lines, m.taskCursor, h-3), w, h, true)
+	return pane(fmt.Sprintf("Tasks (%d)", len(m.taskList)), window(lines, m.taskCursor, h-2), w, h, true)
 }
 
 func (m *model) taskDetailPane(w, h int) string {

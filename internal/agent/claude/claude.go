@@ -55,6 +55,34 @@ func (Provider) Validate(def domain.AgentDefinition) error {
 	return Validate(def)
 }
 
+// Risks warns about permission modes and tools that let Claude Code act
+// without asking, and about headless sessions without limits.
+func (Provider) Risks(def domain.AgentDefinition) []domain.AgentRisk {
+	var risks []domain.AgentRisk
+	switch def.PermissionMode {
+	case "acceptEdits":
+		risks = append(risks, domain.AgentRisk{Message: "acceptEdits: file edits are made without asking you", Confirm: true})
+	case "auto":
+		risks = append(risks, domain.AgentRisk{Message: "auto: Claude Code decides on its own which actions run without asking you", High: true, Confirm: true})
+	case "dontAsk":
+		risks = append(risks, domain.AgentRisk{Message: "dontAsk: actions not allowed in advance are refused without asking you"})
+	}
+	for _, tool := range def.AllowedTools {
+		if tool == "Bash" {
+			risks = append(risks, domain.AgentRisk{Message: "Bash is allowed without limits: any shell command runs without asking; limit it, for example Bash(git status:*)", High: true, Confirm: true})
+		}
+	}
+	if def.Mode == domain.ModeHeadless {
+		if def.MaxBudgetUSD == 0 {
+			risks = append(risks, domain.AgentRisk{Message: "no budget: a headless session's spend is not capped"})
+		}
+		if len(def.AllowedTools) == 0 && def.PermissionMode != "acceptEdits" && def.PermissionMode != "auto" {
+			risks = append(risks, domain.AgentRisk{Message: "no tools allowed in advance: a headless session can only use tools that need no permission, such as reading files"})
+		}
+	}
+	return risks
+}
+
 // Validate checks Claude-specific options of an agent definition. It is a
 // function so configuration loading can use it without a Provider.
 func Validate(def domain.AgentDefinition) error {
