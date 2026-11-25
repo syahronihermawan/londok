@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
@@ -327,5 +328,35 @@ func TestAgentEditsOnExampleConfig(t *testing.T) {
 	}
 	if got := f.read(t); got != string(data) {
 		t.Errorf("edits did not undo cleanly:\n%s", got)
+	}
+}
+
+func TestProcessReadinessAndRestart(t *testing.T) {
+	f := testFile(t, editBase)
+	spec := webSpec
+	spec.DependsOn = []string{"server"}
+	spec.Ready = domain.ReadyCheck{HTTP: "http://localhost:5007/", Timeout: 90 * time.Second}
+	spec.Restart = domain.RestartOnFailure
+	if err := f.SaveProcess("api", "dev", "", spec); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`            depends_on: ["server"]`, "            ready:\n              http: http://localhost:5007/\n              timeout: 1m30s", "            restart: on-failure"} {
+		if !strings.Contains(f.read(t), want) {
+			t.Errorf("missing %q:\n%s", want, f.read(t))
+		}
+	}
+	read, _, err := f.Process("api", "dev", "web")
+	if err != nil || read.Restart != domain.RestartOnFailure || read.Ready != spec.Ready || len(read.DependsOn) != 1 {
+		t.Errorf("read back = %+v %v", read, err)
+	}
+	cfg, _ := Load(f.Path)
+	p, _ := cfg.Project("api")
+	ws, _ := p.Workspace("dev")
+	if def := ws.Processes[1]; def.Ready.Wait() != 90*time.Second || def.DependsOn[0] != "server" {
+		t.Errorf("def = %+v", def)
+	}
+	// Removing what web depends on would leave an unknown dependency.
+	if err := f.RemoveProcess("api", "dev", "server"); err == nil || !strings.Contains(err.Error(), `depends on "server"`) {
+		t.Errorf("remove a dependency: %v", err)
 	}
 }

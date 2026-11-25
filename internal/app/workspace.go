@@ -40,6 +40,11 @@ type Options struct {
 	// Sessions, if set, records agent sessions durably. Recording is best
 	// effort: a failure never affects the session.
 	Sessions AgentSessionStore
+	// RestartBackoff and RestartMaxBackoff bound the delay before an
+	// automatic restart; ReadyPoll is how often ready checks run. They
+	// default to DefaultRestartBackoff, DefaultRestartMaxBackoff, and
+	// DefaultReadyPoll.
+	RestartBackoff, RestartMaxBackoff, ReadyPoll time.Duration
 }
 
 // WorkspaceService starts and stops configured workspaces and processes.
@@ -56,22 +61,39 @@ type WorkspaceService struct {
 	now         func() time.Time
 	agents      agentRegistry
 	sessions    AgentSessionStore
+
+	rt                                           *runtimeState
+	restartBackoff, restartMaxBackoff, readyPoll time.Duration
 }
 
 // NewWorkspaceService returns a service for the given configured projects.
 func NewWorkspaceService(projects []domain.Project, sup Supervisor, opts Options) *WorkspaceService {
 	s := &WorkspaceService{
-		projects:     projectList{list: projects},
-		sup:          sup,
-		lookPath:     opts.LookPath,
-		startupGrace: opts.StartupGrace,
-		providers:    opts.Providers,
-		agentDir:     opts.AgentDir,
-		hookCommand:  opts.HookCommand,
-		eventPoll:    opts.EventPoll,
-		now:          opts.Now,
-		sessions:     opts.Sessions,
-		agents:       agentRegistry{runs: map[domain.AgentID]*agentRun{}, stop: make(chan struct{})},
+		projects:       projectList{list: projects},
+		sup:            sup,
+		lookPath:       opts.LookPath,
+		startupGrace:   opts.StartupGrace,
+		providers:      opts.Providers,
+		agentDir:       opts.AgentDir,
+		hookCommand:    opts.HookCommand,
+		eventPoll:      opts.EventPoll,
+		now:            opts.Now,
+		sessions:       opts.Sessions,
+		agents:         agentRegistry{runs: map[domain.AgentID]*agentRun{}, stop: make(chan struct{})},
+		rt:             newRuntimeState(),
+		restartBackoff: opts.RestartBackoff, restartMaxBackoff: opts.RestartMaxBackoff, readyPoll: opts.ReadyPoll,
+	}
+	if s.restartBackoff <= 0 {
+		s.restartBackoff = DefaultRestartBackoff
+	}
+	if s.restartMaxBackoff <= 0 {
+		s.restartMaxBackoff = DefaultRestartMaxBackoff
+	}
+	if s.readyPoll <= 0 {
+		s.readyPoll = DefaultReadyPoll
+	}
+	if sub := sup.Subscribe(4096); sub != nil {
+		go s.watchRuns(sub)
 	}
 	if s.lookPath == nil {
 		s.lookPath = exec.LookPath
@@ -102,6 +124,10 @@ type StartOptions struct {
 	// WorkDir, if set, replaces the configured working directory, for
 	// example to run in a task's worktree.
 	WorkDir string
+	// WithDependencies also starts the processes a process depends on that
+	// are not running; without it, StartProcess returns a
+	// *DependenciesError instead.
+	WithDependencies bool
 }
 
 // StartResult describes a successful workspace start.
@@ -114,6 +140,9 @@ type StartResult struct {
 	// SkippedInteractive lists interactive processes left out because of
 	// StartOptions.SkipInteractive.
 	SkippedInteractive []string
+	// Problems lists processes of a workspace with dependencies that were
+	// not started, or ended at once; the others keep running.
+	Problems []ProcessProblem
 }
 
 // ProcessProblem pairs a process name with what went wrong.
@@ -204,6 +233,9 @@ func (s *WorkspaceService) StartWorkspace(ctx context.Context, project, workspac
 			defs = append(defs, def)
 		}
 	}
+	if usesDependencies(ws.Processes) {
+		return s.startWorkspaceOrdered(ctx, project, ws, defs, opts, result)
+	}
 	specs, err := s.prepare(project, workspace, defs, opts.TerminalSize)
 	var problems []ProcessProblem
 	var perr *PreflightError
@@ -236,7 +268,8 @@ func (s *WorkspaceService) StartWorkspace(ctx context.Context, project, workspac
 	}
 
 	var started []domain.ProcessID
-	for _, spec := range specs {
+	for i, spec := range specs {
+		s.resetRestarts(runKey(project, workspace, spec.Process))
 		id, err := s.sup.Start(ctx, spec)
 		if err != nil {
 			for _, p := range agents {
@@ -245,6 +278,7 @@ func (s *WorkspaceService) StartWorkspace(ctx context.Context, project, workspac
 			return result, s.rollback(ctx, &StartupError{Workspace: name, Failed: []ProcessProblem{{spec.Process, err}}}, started)
 		}
 		started = append(started, id)
+		s.beginRun(project, workspace, defs[i], id)
 	}
 	for i, p := range agents {
 		id, err := s.launchAgent(ctx, p)
@@ -300,6 +334,18 @@ func (s *WorkspaceService) StopWorkspace(ctx context.Context, project, workspace
 	if _, err := s.workspace(project, workspace); err != nil {
 		return nil, err
 	}
+	s.rt.mu.Lock()
+	var keys []string
+	for k := range s.rt.procs {
+		if strings.HasPrefix(k, project+"/"+workspace+"/") {
+			keys = append(keys, k)
+		}
+	}
+	s.rt.mu.Unlock()
+	for _, k := range keys {
+		parts := strings.SplitN(k, "/", 3)
+		s.CancelRestart(parts[0], parts[1], parts[2])
+	}
 	list := s.sup.List()
 	var results []StopResult
 	var errs []error
@@ -328,11 +374,19 @@ func (s *WorkspaceService) StartProcess(ctx context.Context, project, workspace,
 			if opts.WorkDir != "" {
 				def.WorkingDir = opts.WorkDir
 			}
+			if len(def.DependsOn) > 0 {
+				return s.startWithDependencies(ctx, project, ws, def, opts)
+			}
 			specs, err := s.prepare(project, workspace, []domain.ProcessDefinition{def}, opts.TerminalSize)
 			if err != nil {
 				return "", err
 			}
-			return s.sup.Start(ctx, specs[0])
+			s.resetRestarts(runKey(project, workspace, process))
+			id, err := s.sup.Start(ctx, specs[0])
+			if err == nil {
+				s.beginRun(project, workspace, def, id)
+			}
+			return id, err
 		}
 	}
 	return "", fmt.Errorf("process %q in %s/%s: %w", process, project, workspace, ErrNotFound)
@@ -340,6 +394,9 @@ func (s *WorkspaceService) StartProcess(ctx context.Context, project, workspace,
 
 // StopProcess stops one run.
 func (s *WorkspaceService) StopProcess(ctx context.Context, id domain.ProcessID, opts StopOptions) error {
+	if st, err := s.sup.Status(id); err == nil {
+		s.CancelRestart(st.Project, st.Workspace, st.Process)
+	}
 	return s.sup.Stop(ctx, id, opts)
 }
 
@@ -367,6 +424,7 @@ func (s *WorkspaceService) Subscribe(buffer int) Subscription { return s.sup.Sub
 // Shutdown stops every running process and waits for agent sessions to be
 // finalized. Call it on every exit path.
 func (s *WorkspaceService) Shutdown(ctx context.Context) error {
+	s.closeRuntime()
 	err := s.sup.Shutdown(ctx)
 	s.agents.stopOnce.Do(func() { close(s.agents.stop) })
 	done := make(chan struct{})
@@ -471,4 +529,86 @@ func colorEnv(def domain.ProcessDefinition) map[string]string {
 		}
 	}
 	return env
+}
+
+// startWorkspaceOrdered starts a workspace whose processes depend on each
+// other: in dependency order, waiting for readiness, and leaving processes
+// that did start running when others do not (see startOrdered).
+func (s *WorkspaceService) startWorkspaceOrdered(ctx context.Context, project string, ws domain.Workspace, defs []domain.ProcessDefinition, opts StartOptions, result StartResult) (StartResult, error) {
+	full := s.withDependencies(project, ws, defs)
+	started, problems, err := s.startOrdered(ctx, project, ws, full, opts.TerminalSize)
+	if err != nil {
+		var perr *PreflightError
+		if errors.As(err, &perr) || len(started) == 0 {
+			return result, err
+		}
+	}
+	for _, def := range ws.Agents {
+		if !def.AutoStart || opts.SkipInteractive {
+			continue
+		}
+		p, err := s.prepareAgent(project, ws.Name, def, StartOptions{TerminalSize: opts.TerminalSize})
+		if err == nil {
+			var id domain.AgentID
+			if id, err = s.launchAgent(ctx, p); err == nil {
+				started = append(started, domain.ProcessID(id))
+				continue
+			}
+		}
+		problems = append(problems, ProcessProblem{def.Name, err})
+	}
+	// Report processes that ended at once, as a normal start does, unless
+	// they are being restarted.
+	select {
+	case <-time.After(s.startupGrace):
+	case <-ctx.Done():
+	}
+	for _, id := range started {
+		st, err := s.sup.Status(id)
+		if err != nil || st.State != domain.StateFailed {
+			continue
+		}
+		latest, _ := s.latestRun(project, ws.Name, st.Process)
+		rt := s.Runtime()[runKey(project, ws.Name, st.Process)]
+		if latest.ID == id && rt.RestartAt.IsZero() {
+			problems = append(problems, ProcessProblem{st.Process, errors.New(DescribeExit(st))})
+		}
+	}
+	result.Started, result.Problems = started, problems
+	return result, err
+}
+
+// startWithDependencies starts a process after the processes it depends on
+// are ready, starting those that are not running if opts allows it.
+func (s *WorkspaceService) startWithDependencies(ctx context.Context, project string, ws domain.Workspace, def domain.ProcessDefinition, opts StartOptions) (domain.ProcessID, error) {
+	full := s.withDependencies(project, ws, []domain.ProcessDefinition{def})
+	if len(full) > 1 && !opts.WithDependencies {
+		var missing []string
+		for _, d := range full {
+			if d.Name != def.Name {
+				missing = append(missing, d.Name)
+			}
+		}
+		return "", &DependenciesError{Process: def.Name, Missing: missing}
+	}
+	for i := range full {
+		if full[i].Name == def.Name {
+			full[i] = def // keeps a WorkDir override
+		}
+	}
+	started, problems, err := s.startOrdered(ctx, project, ws, full, opts.TerminalSize)
+	for _, id := range started {
+		if st, serr := s.sup.Status(id); serr == nil && st.Process == def.Name {
+			return id, nil
+		}
+	}
+	for _, p := range problems {
+		if p.Process == def.Name {
+			return "", fmt.Errorf("%s: %w", p.Process, p.Err)
+		}
+	}
+	if err == nil {
+		err = fmt.Errorf("%s was not started", def.Name)
+	}
+	return "", err
 }

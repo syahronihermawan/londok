@@ -146,3 +146,22 @@ func TestRemoveWorkspace(t *testing.T) {
 		t.Errorf("the workspace is still known: %v", err)
 	}
 }
+
+func TestDependedOnProcess(t *testing.T) {
+	svc, cfg, _ := processFixture(t)
+	p := webProcess
+	p.WorkingDir, p.DependsOn = "", []string{"tests"}
+	if _, err := svc.SaveProcess(bg, "app", "dev", "", p); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RemoveProcess(bg, "app", "dev", "tests"); err == nil || !strings.Contains(err.Error(), "web depends on tests; change that first") {
+		t.Errorf("remove: %v", err)
+	}
+	renamed := ProcessSpec{Name: "unit", Mode: domain.ModeManaged, Executable: "go"}
+	if _, err := svc.SaveProcess(bg, "app", "dev", "tests", renamed); err == nil || !strings.Contains(err.Error(), "web depends on tests") {
+		t.Errorf("rename: %v", err)
+	}
+	if len(cfg.calls) != 1 {
+		t.Errorf("calls = %v", cfg.calls)
+	}
+}

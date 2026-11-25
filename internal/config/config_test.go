@@ -586,3 +586,36 @@ func TestParseUI(t *testing.T) {
 		t.Errorf("invalid values: %v", err)
 	}
 }
+
+func TestParseReadinessAndRestart(t *testing.T) {
+	home := func() (string, error) { return "/home/test", nil }
+	cfg := func(procs string) error {
+		_, err := Parse("c.yaml", []byte("version: 1\nprojects:\n  - name: app\n    path: /app\n    workspaces:\n      - name: dev\n        processes:\n"+procs), home)
+		return err
+	}
+	proc := func(name, extra string) string {
+		return "          - name: " + name + "\n            mode: managed\n            executable: x\n" + extra
+	}
+	ok := proc("db", "            ready: {port: 5432, timeout: 1m}\n            restart: always\n") +
+		proc("api", "            depends_on: [db]\n            ready: {http: \"http://localhost:8080/health\"}\n            restart: on-failure\n") +
+		proc("web", "            depends_on: [api]\n            ready: {log: \"ready in\"}\n            restart: never\n")
+	if err := cfg(ok); err != nil {
+		t.Fatalf("valid: %v", err)
+	}
+	for name, tc := range map[string]struct{ procs, want string }{
+		"unknown":    {proc("a", "            depends_on: [b]\n"), `depends on "b", which is not a process`},
+		"self":       {proc("a", "            depends_on: [a]\n"), "cannot depend on itself"},
+		"cycle":      {proc("a", "            depends_on: [b]\n") + proc("b", "            depends_on: [c]\n") + proc("c", "            depends_on: [a]\n"), "dependency cycle: a → b → c → a"},
+		"two checks": {proc("a", "            ready: {port: 1, log: x}\n"), "exactly one of port, http, and log"},
+		"no check":   {proc("a", "            ready: {timeout: 5s}\n"), "exactly one of port, http, and log"},
+		"port":       {proc("a", "            ready: {port: 70000}\n"), "port must be between 1 and 65535"},
+		"url":        {proc("a", "            ready: {http: \"localhost:80\"}\n"), "http:// or https:// URL"},
+		"timeout":    {proc("a", "            ready: {port: 1, timeout: forever}\n"), "timeout must be a duration"},
+		"policy":     {proc("a", "            restart: sometimes\n"), `unsupported restart "sometimes"`},
+		"tty":        {"          - name: a\n            mode: interactive\n            executable: x\n            restart: always\n", "managed processes only"},
+	} {
+		if err := cfg(tc.procs); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}

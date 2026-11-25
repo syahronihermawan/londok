@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
 )
 
@@ -245,6 +246,26 @@ func (m *model) processRows() []string {
 		st, started := m.entryStatus(row, e)
 		symbol, state, c := stateLook(st, started)
 		detail := m.processDetail(st, started)
+		def, _ := processDef(row.workspace, e.Name)
+		rt := m.runtime[defKey(row.project.Name, row.workspace.Name, e.Name)]
+		live := started && !st.State.Terminal()
+		var readyMark string
+		switch {
+		case !rt.RestartAt.IsZero():
+			symbol, state, c = "↻", "restarting", colorYellow
+			detail = fmt.Sprintf("in %s (%d/%d)", formatAge(max(rt.RestartAt.Sub(m.now()), 0)), rt.Restarts+1, app.RestartLimit)
+		case rt.GaveUp && !live:
+			state, detail = "gave up", fmt.Sprintf("after %d restarts", rt.Restarts)
+		case rt.Readiness == domain.RunWaiting && !live:
+			symbol, state, c = "◐", "waiting", colorYellow
+			detail = "for " + strings.Join(rt.WaitingFor, ", ")
+		case live && !def.Ready.IsZero() && rt.Readiness == domain.RunChecking:
+			readyMark = lipgloss.NewStyle().Foreground(colorYellow).Render(" not ready yet")
+		case live && !def.Ready.IsZero() && rt.Readiness == domain.RunReady:
+			readyMark = lipgloss.NewStyle().Foreground(colorGreen).Render(" ready")
+		case live && rt.Readiness == domain.RunTimedOut:
+			readyMark = lipgloss.NewStyle().Foreground(colorRed).Render(" not ready")
+		}
 		// Short marks; the main pane's title spells them out.
 		var marks []string
 		if started && !st.State.Terminal() && m.stale[st.ID] {
@@ -257,7 +278,7 @@ func (m *model) processRows() []string {
 			marks = append(marks, "tty")
 		}
 		line := lipgloss.NewStyle().Foreground(c).Render(" "+symbol) + " " + fmt.Sprintf("%-*s", nameW, e.Name) + "  " +
-			lipgloss.NewStyle().Foreground(c).Render(state) + faint.Render(" "+detail)
+			lipgloss.NewStyle().Foreground(c).Render(state) + faint.Render(" "+detail) + readyMark
 		if len(marks) > 0 {
 			line += lipgloss.NewStyle().Foreground(colorYellow).Render(" " + strings.Join(marks, " "))
 		}
@@ -428,7 +449,10 @@ func (m *model) mainPane(w, h int) string {
 	if started {
 		title += fmt.Sprintf(" · run %d", st.Run)
 		if !st.State.Terminal() && st.PID > 0 {
-			title += fmt.Sprintf(" · pid %d · up %s", st.PID, formatAge(m.now().Sub(st.StartedAt)))
+			title += fmt.Sprintf(" · pid %d", st.PID)
+			if !st.StartedAt.IsZero() {
+				title += " · up " + formatAge(m.now().Sub(st.StartedAt))
+			}
 		}
 		if !st.State.Terminal() && m.stale[st.ID] {
 			title += " · " + lipgloss.NewStyle().Foreground(colorYellow).Render("changed: restart to apply")

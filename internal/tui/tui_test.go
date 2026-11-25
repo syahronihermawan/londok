@@ -30,6 +30,10 @@ type fakeService struct {
 	calls    []string
 	err      error
 	sub      fakeSub
+	runtime  map[string]domain.ProcessRuntime
+	// needDeps makes StartProcess ask for dependencies unless it may start
+	// them.
+	needDeps []string
 }
 
 func (f *fakeService) record(call string) {
@@ -57,8 +61,38 @@ func (f *fakeService) StopWorkspace(_ context.Context, p, w string, _ app.StopOp
 }
 
 func (f *fakeService) StartProcess(_ context.Context, p, w, proc string, opts app.StartOptions) (domain.ProcessID, error) {
-	f.record("start " + p + "/" + w + "/" + proc + " " + sizeString(opts.TerminalSize))
+	if len(f.needDeps) > 0 && !opts.WithDependencies {
+		return "", &app.DependenciesError{Process: proc, Missing: f.needDeps}
+	}
+	call := "start " + p + "/" + w + "/" + proc + " " + sizeString(opts.TerminalSize)
+	if opts.WithDependencies {
+		call += " with dependencies"
+	}
+	f.record(call)
 	return "", f.err
+}
+
+func (f *fakeService) Runtime() map[string]domain.ProcessRuntime {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]domain.ProcessRuntime{}
+	for k, v := range f.runtime {
+		out[k] = v
+	}
+	return out
+}
+
+func (f *fakeService) CancelRestart(p, w, proc string) bool {
+	f.record("cancel restart " + p + "/" + w + "/" + proc)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rt, ok := f.runtime[p+"/"+w+"/"+proc]
+	if !ok || rt.RestartAt.IsZero() {
+		return false
+	}
+	rt.RestartAt = time.Time{}
+	f.runtime[p+"/"+w+"/"+proc] = rt
+	return true
 }
 
 func (f *fakeService) StopProcess(_ context.Context, id domain.ProcessID, opts app.StopOptions) error {

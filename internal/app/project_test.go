@@ -93,7 +93,7 @@ func (f *fakeProjectConfig) RemoveWorkspace(project, workspace string) error {
 
 func (f *fakeProjectConfig) SaveProcess(project, workspace, original string, p ProcessSpec) error {
 	f.calls = append(f.calls, fmt.Sprintf("save %s/%s %q: %s %s %v", project, workspace, original, p.Name, JoinCommand(append([]string{p.Executable}, p.Args...)), p.Env))
-	def := domain.ProcessDefinition{Name: p.Name, Executable: p.Executable, Args: p.Args, Env: p.Env, Mode: p.Mode, AutoStart: p.AutoStart}
+	def := domain.ProcessDefinition{Name: p.Name, Executable: p.Executable, Args: p.Args, Env: p.Env, Mode: p.Mode, AutoStart: p.AutoStart, DependsOn: p.DependsOn}
 	f.change(project, workspace, func(root string, w *domain.Workspace) {
 		def.WorkingDir = filepath.Join(root, p.WorkingDir)
 		w.Processes = slices.Clone(w.Processes)

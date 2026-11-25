@@ -31,6 +31,11 @@ projects:
             args: ["run", "./cmd/api"]
             working_dir: ../example-api # may be outside the project root
             auto_start: true
+            # Optional: start after other processes are ready, check when this
+            # one is ready (one of port, http, log), and restart it by policy.
+            # depends_on: [db]
+            # ready: {http: "http://localhost:8080/health", timeout: 60s}
+            # restart: on-failure   # never (default), on-failure, or always
 
           - name: unit-tests
             mode: managed

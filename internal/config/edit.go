@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -184,7 +185,10 @@ func (f File) SaveProcess(project, workspace, original string, p app.ProcessSpec
 		}
 		got := aw.Processes[i]
 		want[i] = domain.ProcessDefinition{Name: p.Name, Executable: p.Executable, WorkingDir: got.WorkingDir,
-			Mode: p.Mode, AutoStart: p.AutoStart, NoColor: p.NoColor}
+			Mode: p.Mode, AutoStart: p.AutoStart, NoColor: p.NoColor, Ready: p.Ready, Restart: p.Restart}
+		if len(p.DependsOn) > 0 {
+			want[i].DependsOn = p.DependsOn
+		}
 		if len(p.Args) > 0 {
 			want[i].Args = p.Args
 		}
@@ -250,7 +254,18 @@ func (f File) Process(project, workspace, process string) (app.ProcessSpec, bool
 	}
 	spec := app.ProcessSpec{Name: raw.Name, Mode: mode, Executable: raw.Executable, Args: raw.Args,
 		WorkingDir: raw.WorkingDir, Env: raw.Env, AutoStart: raw.AutoStart == nil || *raw.AutoStart,
-		NoColor: raw.Color != nil && !*raw.Color}
+		NoColor: raw.Color != nil && !*raw.Color, DependsOn: raw.DependsOn, Restart: domain.RestartPolicy(raw.Restart)}
+	if spec.Restart == "never" {
+		spec.Restart = domain.RestartNever
+	}
+	if r := raw.Ready; r != nil {
+		spec.Ready = domain.ReadyCheck{Port: r.Port, HTTP: r.HTTP, Log: r.Log}
+		if r.Timeout != "" {
+			if spec.Ready.Timeout, err = time.ParseDuration(r.Timeout); err != nil {
+				return app.ProcessSpec{}, false, fmt.Errorf("process %s: ready timeout: %w", process, err)
+			}
+		}
+	}
 	comments, err := l.hasInnerComments(i)
 	return spec, comments, err
 }
@@ -853,7 +868,8 @@ func renderWorkspace(w app.NewWorkspace, dash, inner int) ([]string, error) {
 
 // renderProcess writes a process entry.
 func renderProcess(p app.ProcessSpec, dash, inner int) ([]string, error) {
-	values := append([]string{p.Name, p.Executable, p.WorkingDir, string(p.Mode)}, p.Args...)
+	values := append([]string{p.Name, p.Executable, p.WorkingDir, string(p.Mode), p.Ready.HTTP, p.Ready.Log}, p.Args...)
+	values = append(values, p.DependsOn...)
 	for k, v := range p.Env {
 		values = append(values, k, v)
 	}
@@ -885,6 +901,30 @@ func renderProcess(p app.ProcessSpec, dash, inner int) ([]string, error) {
 	lines = append(lines, key+"auto_start: "+strconv.FormatBool(p.AutoStart))
 	if p.NoColor {
 		lines = append(lines, key+"color: false")
+	}
+	if len(p.DependsOn) > 0 {
+		quoted := make([]string, len(p.DependsOn))
+		for i, d := range p.DependsOn {
+			quoted[i] = strconv.Quote(d)
+		}
+		lines = append(lines, key+"depends_on: ["+strings.Join(quoted, ", ")+"]")
+	}
+	if !p.Ready.IsZero() {
+		lines = append(lines, key+"ready:")
+		switch {
+		case p.Ready.Port != 0:
+			lines = append(lines, key+"  port: "+strconv.Itoa(p.Ready.Port))
+		case p.Ready.HTTP != "":
+			lines = append(lines, key+"  http: "+scalar(p.Ready.HTTP))
+		default:
+			lines = append(lines, key+"  log: "+scalar(p.Ready.Log))
+		}
+		if p.Ready.Timeout > 0 {
+			lines = append(lines, key+"  timeout: "+p.Ready.Timeout.String())
+		}
+	}
+	if p.Restart != domain.RestartNever {
+		lines = append(lines, key+"restart: "+string(p.Restart))
 	}
 	for i := range lines {
 		lines[i] += "\n"

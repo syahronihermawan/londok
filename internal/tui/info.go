@@ -176,6 +176,23 @@ func (m *model) infoLines(width int) []string {
 			label("Working dir", def.WorkingDir),
 			label("Env", env),
 		)
+		if len(def.DependsOn) > 0 {
+			lines = append(lines, label("Depends on", strings.Join(def.DependsOn, ", ")))
+		}
+		if !def.Ready.IsZero() {
+			lines = append(lines, label("Ready when", fmt.Sprintf("%s (within %s)", def.Ready, def.Ready.Wait())))
+		}
+		if def.Restart != domain.RestartNever {
+			lines = append(lines, label("Restart", string(def.Restart)))
+		}
+		rt := m.runtime[defKey(row.project.Name, row.workspace.Name, e.Name)]
+		if rt.Reason != "" || rt.Restarts > 0 {
+			status := rt.Reason
+			if rt.Restarts > 0 {
+				status = strings.TrimPrefix(fmt.Sprintf("%s · %d restarts", status, rt.Restarts), " · ")
+			}
+			lines = append(lines, label("Status", status))
+		}
 	}
 	if !started {
 		return append(lines, "", label("Run", faint.Render("not started")))
@@ -183,7 +200,10 @@ func (m *model) infoLines(width int) []string {
 	symbol, state, c := stateLook(st, started)
 	run := lipgloss.NewStyle().Foreground(c).Render(symbol+" "+state) + faint.Render(fmt.Sprintf(" · run %d", st.Run))
 	if !st.State.Terminal() {
-		run += faint.Render(fmt.Sprintf(" · pid %d · up %s", st.PID, formatAge(m.now().Sub(st.StartedAt))))
+		run += faint.Render(fmt.Sprintf(" · pid %d", st.PID))
+		if !st.StartedAt.IsZero() {
+			run += faint.Render(" · up " + formatAge(m.now().Sub(st.StartedAt)))
+		}
 	} else {
 		run += faint.Render(" · " + m.processDetail(st, started))
 	}
