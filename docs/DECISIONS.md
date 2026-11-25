@@ -175,6 +175,7 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - Before the trust dialog is answered, the agent stays `starting`.
 - A different Claude Code version may rename or reshape events; unrecognized events leave the state unchanged and `doctor` warns.
 - Starting DevDock from inside a Claude Code session passes Claude's child-session marker to the agent, which then reports that transcript saving is off. This does not happen when DevDock is started from a normal terminal.
+- **Amended (2026-11-25):** DevDock does not keep the session ID it chose. Claude Code 2.1.311 can continue the conversation under another one (after `/clear` or `/resume`, or when its daemon hosts the session as a background session), and those sessions still run DevDock's hooks. Events from other session IDs were ignored, so such an agent stayed `idle` while it worked. DevDock now follows the session that last received a prompt and ignores events from other sessions; the recorded `ProviderSessionID` stays the one it launched. If a session started by the agent (for example a background job) receives a prompt, DevDock follows it until the user's next prompt in the original session.
 
 ## ADR-011: Tasks and SQLite persistence (M5)
 

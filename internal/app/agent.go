@@ -30,12 +30,17 @@ const (
 	maxEventLine = 1 << 20
 )
 
-// agentRun is one agent session. status is guarded by agents.mu; the other
-// fields are set before the watcher starts and never change.
+// agentRun is one agent session. status is guarded by agents.mu; session is
+// used only by the watcher; the other fields are set before the watcher
+// starts and never change.
 type agentRun struct {
 	status     domain.AgentStatus
 	provider   AgentProvider
 	eventsPath string
+	// session is the provider session whose events are applied. It starts
+	// as the one DevDock launched and follows the conversation if the
+	// provider continues it under another ID.
+	session string
 }
 
 // agentRegistry holds agent sessions.
@@ -144,6 +149,7 @@ func (s *WorkspaceService) prepareAgent(project, workspace string, def domain.Ag
 		run: &agentRun{
 			provider:   provider,
 			eventsPath: eventsPath,
+			session:    sessionID,
 			status: domain.AgentStatus{
 				Project:           project,
 				Workspace:         workspace,
@@ -283,8 +289,15 @@ func (s *WorkspaceService) applyEvents(run *agentRun, lines [][]byte) {
 		if err != nil {
 			continue // malformed records carry no reliable state
 		}
-		if ev.SessionID != "" && ev.SessionID != run.status.ProviderSessionID {
-			continue // another session's event
+		if ev.SessionID != "" && ev.SessionID != run.session {
+			// A provider may continue the conversation under a new session
+			// ID (after clearing or resuming it, or moving it to the
+			// background). Only this run's hooks write to this file, and a
+			// prompt shows where the user works now: follow it.
+			if ev.Kind != domain.AgentEventPromptSubmitted || ev.Subagent {
+				continue // another session's event
+			}
+			run.session = ev.SessionID
 		}
 		now := s.now()
 		s.updateAgent(run, func(st *domain.AgentStatus) {

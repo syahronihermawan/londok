@@ -182,7 +182,7 @@ func TestAgentLifecycle(t *testing.T) {
 	emit(t, events, "session_started "+sid)
 	waitAgent(t, svc, id, inState(domain.AgentIdle))
 
-	emit(t, events, "prompt_submitted other-session")     // ignored: another session
+	emit(t, events, "tool_started other-session Bash")    // ignored: another session
 	emit(t, events, "tool_started "+sid+" Bash subagent") // ignored: subagent
 	emit(t, events, "garbage")                            // ignored: malformed
 	emit(t, events, "permission_required "+sid+" Write")
@@ -209,6 +209,41 @@ func TestAgentLifecycle(t *testing.T) {
 	st = waitAgent(t, svc, id, inState(domain.AgentStopped))
 	if st.FinishedAt.IsZero() {
 		t.Error("FinishedAt not set")
+	}
+}
+
+// The provider may continue the conversation under a new session ID; the
+// session the user last sent a prompt to is followed.
+func TestAgentFollowsNewSession(t *testing.T) {
+	prov := &fakeProvider{}
+	svc := newAgentService(t, &fakeSupervisor{}, prov, agentDef("claude", t.TempDir()))
+	id, err := svc.StartAgent(context.Background(), "app", "dev", "claude", StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, sid := prov.eventsPath(), prov.session()
+	emit(t, events, "session_started "+sid)
+	emit(t, events, "session_started helper")
+	emit(t, events, "session_started moved")
+	waitAgent(t, svc, id, inState(domain.AgentIdle))
+
+	emit(t, events, "prompt_submitted moved")
+	waitAgent(t, svc, id, inState(domain.AgentWorking))
+	emit(t, events, "session_ended "+sid)   // ignored: no longer followed
+	emit(t, events, "session_ended helper") // ignored: never followed
+	emit(t, events, "permission_required moved Write")
+	st := waitAgent(t, svc, id, inState(domain.AgentWaitingForInput))
+	if st.ProviderSessionID != sid {
+		t.Errorf("ProviderSessionID = %s, want the launched %s", st.ProviderSessionID, sid)
+	}
+
+	// A prompt in the first session follows it back.
+	emit(t, events, "prompt_submitted "+sid)
+	emit(t, events, "turn_finished moved") // ignored
+	emit(t, events, "tool_started "+sid+" Read")
+	st = waitAgent(t, svc, id, func(st domain.AgentStatus) bool { return st.Detail == "Read" })
+	if st.State != domain.AgentWorking {
+		t.Errorf("state = %s, want working", st.State)
 	}
 }
 
