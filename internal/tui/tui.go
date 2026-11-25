@@ -36,6 +36,10 @@ type Service interface {
 	Attach(ctx context.Context, id domain.ProcessID, size domain.TerminalSize) (app.TerminalSession, error)
 	StartAgent(ctx context.Context, project, workspace, agent string, opts app.StartOptions) (domain.AgentID, error)
 	Agents() []domain.AgentStatus
+	// Runtime is what DevDock does around each process (readiness,
+	// restarts), keyed by "project/workspace/process".
+	Runtime() map[string]domain.ProcessRuntime
+	CancelRestart(project, workspace, process string) bool
 	Subscribe(buffer int) app.Subscription
 	Shutdown(ctx context.Context) error
 }
@@ -204,6 +208,8 @@ type model struct {
 	click                lastClick
 	// lastAgents is each session's state at the previous refresh.
 	lastAgents map[domain.AgentID]domain.AgentStatus
+	// runtime is each process's readiness and restarts, by defKey.
+	runtime map[string]domain.ProcessRuntime
 
 	sampler   Sampler
 	sampleErr string
@@ -279,8 +285,8 @@ func newModel(ctx context.Context, svc Service, projects []domain.Project, sub a
 		procByID: map[domain.ProcessID]domain.ProcessStatus{},
 		agents:   map[string]domain.AgentStatus{}, now: time.Now, stale: map[domain.ProcessID]bool{},
 		subject: paneProcesses, collapsed: map[string]bool{}, focused: true,
-		lastAgents: map[domain.AgentID]domain.AgentStatus{},
-		usage:      map[domain.ProcessID]*usageHistory{}, git: map[string]gitStatus{},
+		lastAgents: map[domain.AgentID]domain.AgentStatus{}, runtime: map[string]domain.ProcessRuntime{},
+		usage: map[domain.ProcessID]*usageHistory{}, git: map[string]gitStatus{},
 		reviews: map[domain.TaskID]*app.WorktreeReview{}, reviewErr: map[domain.TaskID]string{}}
 	m.rows = buildRows(projects, m.collapsed)
 	m.search = textinput.New()
@@ -497,6 +503,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
+	case depsNeededMsg:
+		row, e := msg.row, msg.entry
+		m.setMessage("", false)
+		m.confirm = &confirm{
+			title: "Start " + strings.Join(msg.err.Missing, ", ") + " too?",
+			body:  msg.err.Error() + ".\nThey start first, and " + e.Name + " once they are ready.",
+			cmd:   m.startEntry(row, e, true),
+		}
+
 	case opDoneMsg:
 		if msg.err != nil {
 			m.setMessage(msg.err.Error(), true)
@@ -530,7 +545,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case agentTickMsg:
 		m.ticks++
-		cmds := []tea.Cmd{agentTick(), m.runTick(), m.refreshAgents()}
+		cmds := []tea.Cmd{agentTick(), m.runTick(), m.refreshAgents(), m.refreshRuntime()}
 		// Every tick (500ms) in the Tasks view, every 2s for the Tasks
 		// pane; usage every second; Git every 10s.
 		if m.view == viewTasks || m.ticks%4 == 0 {
@@ -929,6 +944,13 @@ func (m *model) startWorkspace() tea.Cmd {
 		if err != nil {
 			return opDoneMsg{err: err}
 		}
+		if len(res.Problems) > 0 {
+			text := fmt.Sprintf("started %s (%d processes); %d did not start or ended:", name, len(res.Started), len(res.Problems))
+			for _, p := range res.Problems {
+				text += "\n" + p.Process + ": " + p.Err.Error()
+			}
+			return opDoneMsg{err: errors.New(text)}
+		}
 		if len(res.Started) == 0 {
 			return opDoneMsg{text: "nothing to start in " + name + " (no process has auto_start enabled)"}
 		}
@@ -971,7 +993,14 @@ func (m *model) activate() tea.Cmd {
 		return nil
 	}
 	m.setMessage("starting "+def.Name+"…", false)
-	ctx, svc, opts := m.ctx, m.svc, app.StartOptions{TerminalSize: m.terminalSize()}
+	return m.startEntry(row, def, false)
+}
+
+// startEntry starts a process or agent. A process whose dependencies are
+// not running asks first whether to start them too.
+func (m *model) startEntry(row wsRow, def entry, withDeps bool) tea.Cmd {
+	ctx, svc := m.ctx, m.svc
+	opts := app.StartOptions{TerminalSize: m.terminalSize(), WithDependencies: withDeps}
 	return func() tea.Msg {
 		var err error
 		if def.Agent {
@@ -979,11 +1008,21 @@ func (m *model) activate() tea.Cmd {
 		} else {
 			_, err = svc.StartProcess(ctx, row.project.Name, row.workspace.Name, def.Name, opts)
 		}
+		var derr *app.DependenciesError
+		if errors.As(err, &derr) {
+			return depsNeededMsg{row: row, entry: def, err: derr}
+		}
 		if err != nil {
 			return opDoneMsg{err: err}
 		}
 		return opDoneMsg{text: "started " + def.Name}
 	}
+}
+
+type depsNeededMsg struct {
+	row   wsRow
+	entry entry
+	err   *app.DependenciesError
 }
 
 func (m *model) attach() tea.Cmd {
@@ -1012,7 +1051,14 @@ func (m *model) attach() tea.Cmd {
 }
 
 func (m *model) stopProcess() tea.Cmd {
-	_, def, st, started := m.selectedProcess()
+	row, def, st, started := m.selectedProcess()
+	if rt := m.runtime[defKey(row.project.Name, row.workspace.Name, def.Name)]; !rt.RestartAt.IsZero() {
+		if m.svc.CancelRestart(row.project.Name, row.workspace.Name, def.Name) {
+			m.setMessage("cancelled the restart of "+def.Name, false)
+			m.refreshRuntime()
+			return nil
+		}
+	}
 	if !started || st.State.Terminal() {
 		if def.Name != "" {
 			m.setMessage(def.Name+" is not running", true)

@@ -170,6 +170,9 @@ func (a *program) runWorkspace(cmd *cobra.Command, project, workspace string) er
 		}
 		return err
 	}
+	for _, p := range res.Problems {
+		fmt.Fprintf(errOut, "devdock: %s: %v\n", p.Process, p.Err)
+	}
 	if len(res.Started) == 0 {
 		fmt.Fprintf(errOut, "devdock: nothing to start in %s/%s (no process has auto_start enabled)\n", project, workspace)
 		return shutdown()
@@ -185,8 +188,8 @@ func (a *program) runWorkspace(cmd *cobra.Command, project, workspace string) er
 	}
 
 	failed := false
-	for _, id := range res.Started {
-		if st, err := svc.Status(id); err == nil && st.State != domain.StateExited {
+	for _, st := range latestRuns(svc, res.Started) {
+		if st.State != domain.StateExited {
 			failed = true
 		}
 	}
@@ -202,8 +205,10 @@ func (a *program) runWorkspace(cmd *cobra.Command, project, workspace string) er
 func waitForExitOrInterrupt(ctx context.Context, svc *app.WorkspaceService, ids []domain.ProcessID, changed <-chan struct{}) bool {
 	for {
 		running := false
-		for _, id := range ids {
-			if st, err := svc.Status(id); err == nil && !st.State.Terminal() {
+		for _, st := range latestRuns(svc, ids) {
+			// A process being restarted is still part of the workspace.
+			rt := svc.Runtime()[st.Project+"/"+st.Workspace+"/"+st.Process]
+			if !st.State.Terminal() || !rt.RestartAt.IsZero() {
 				running = true
 				break
 			}
@@ -337,4 +342,21 @@ func gitInfo(ctx context.Context, dir string) (string, int, error) {
 		return "", 0, err
 	}
 	return branch, len(changes), nil
+}
+
+// latestRuns returns the latest run of each process the given runs belong
+// to, since a process restarted automatically has newer runs.
+func latestRuns(svc *app.WorkspaceService, ids []domain.ProcessID) []domain.ProcessStatus {
+	var out []domain.ProcessStatus
+	for _, id := range ids {
+		st, err := svc.Status(id)
+		if err != nil {
+			continue
+		}
+		if latest, ok := svc.LatestRun(st.Project, st.Workspace, st.Process); ok {
+			st = latest
+		}
+		out = append(out, st)
+	}
+	return out
 }

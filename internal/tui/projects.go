@@ -2,11 +2,14 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
@@ -540,8 +543,14 @@ const (
 	pfEnv
 	pfAutoStart
 	pfColor
+	pfDeps
+	pfReady
+	pfRestart
 	pfCount
 )
+
+// restartChoices are the restart policies, as the form shows them.
+var restartChoices = []domain.RestartPolicy{domain.RestartNever, domain.RestartOnFailure, domain.RestartAlways}
 
 // processForm adds or edits a process.
 type processForm struct {
@@ -556,6 +565,8 @@ type processForm struct {
 	mode               domain.Mode
 	autoStart          bool
 	color              bool
+	deps, ready        textinput.Model
+	restart            int
 
 	focus  int
 	err    string
@@ -591,6 +602,21 @@ func newProcessForm(project, ws, original string, spec app.ProcessSpec, comments
 		env = append(env, k+"="+spec.Env[k])
 	}
 	f.env.SetValue(strings.Join(env, "\n"))
+	f.deps = textinput.New()
+	f.deps.Placeholder = "none: names of processes to start first"
+	f.deps.SetWidth(w)
+	f.deps.SetValue(strings.Join(spec.DependsOn, ", "))
+	f.ready = textinput.New()
+	f.ready.Placeholder = "port 5432 · http http://localhost:3000/health · log ready in"
+	f.ready.SetWidth(w)
+	if !spec.Ready.IsZero() {
+		text := spec.Ready.String()
+		if spec.Ready.Timeout > 0 {
+			text += " timeout " + spec.Ready.Timeout.String()
+		}
+		f.ready.SetValue(text)
+	}
+	f.restart = max(slices.Index(restartChoices, spec.Restart), 0)
 	f.focus = pfName
 	if len(suggestions) > 0 {
 		f.focus = pfSuggestion
@@ -602,7 +628,7 @@ func newProcessForm(project, ws, original string, spec app.ProcessSpec, comments
 func (f *processForm) failed(err string) { f.err, f.saving = err, false }
 
 func (f *processForm) skip(field int) bool {
-	return field == pfSuggestion && len(f.suggestions) == 0
+	return (field == pfSuggestion && len(f.suggestions) == 0) || (field == pfRestart && f.mode != domain.ModeManaged)
 }
 
 func (f *processForm) applyFocus() {
@@ -610,7 +636,13 @@ func (f *processForm) applyFocus() {
 	f.command.Blur()
 	f.dir.Blur()
 	f.env.Blur()
+	f.deps.Blur()
+	f.ready.Blur()
 	switch f.focus {
+	case pfDeps:
+		f.deps.Focus()
+	case pfReady:
+		f.ready.Focus()
 	case pfName:
 		f.name.Focus()
 	case pfCommand:
@@ -653,12 +685,14 @@ func (f *processForm) choose(delta int) {
 		f.autoStart = !f.autoStart
 	case pfColor:
 		f.color = !f.color
+	case pfRestart:
+		f.restart = (f.restart + delta + len(restartChoices)) % len(restartChoices)
 	}
 }
 
 func (f *processForm) update(m *model, msg tea.Msg) tea.Cmd {
 	if key, ok := msg.(tea.KeyPressMsg); ok {
-		selector := f.focus == pfSuggestion || f.focus == pfMode || f.focus == pfAutoStart || f.focus == pfColor
+		selector := f.focus == pfSuggestion || f.focus == pfMode || f.focus == pfAutoStart || f.focus == pfColor || f.focus == pfRestart
 		switch key.String() {
 		case "ctrl+s":
 			return f.save(m)
@@ -695,8 +729,48 @@ func (f *processForm) update(m *model, msg tea.Msg) tea.Cmd {
 		f.dir, cmd = f.dir.Update(msg)
 	case pfEnv:
 		f.env, cmd = f.env.Update(msg)
+	case pfDeps:
+		f.deps, cmd = f.deps.Update(msg)
+	case pfReady:
+		f.ready, cmd = f.ready.Update(msg)
 	}
 	return cmd
+}
+
+// parseReady reads "port 5432", "http <url>", or "log <text>", optionally
+// followed by "timeout <duration>".
+func parseReady(text string) (domain.ReadyCheck, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return domain.ReadyCheck{}, nil
+	}
+	var c domain.ReadyCheck
+	if i := strings.LastIndex(text, " timeout "); i >= 0 {
+		d, err := time.ParseDuration(strings.TrimSpace(text[i+len(" timeout "):]))
+		if err != nil || d <= 0 {
+			return c, fmt.Errorf("ready check: %q is not a duration such as 30s", strings.TrimSpace(text[i+len(" timeout "):]))
+		}
+		c.Timeout, text = d, strings.TrimSpace(text[:i])
+	}
+	kind, value, _ := strings.Cut(text, " ")
+	value = strings.TrimSpace(value)
+	switch {
+	case value == "":
+		return c, errors.New("ready check: expected port <number>, http <url>, or log <text>")
+	case kind == "port":
+		port, err := strconv.Atoi(value)
+		if err != nil || port < 1 || port > 65535 {
+			return c, fmt.Errorf("ready check: %q is not a port", value)
+		}
+		c.Port = port
+	case kind == "http":
+		c.HTTP = value
+	case kind == "log":
+		c.Log = value
+	default:
+		return c, fmt.Errorf("ready check: unknown kind %q (expected port, http, or log)", kind)
+	}
+	return c, nil
 }
 
 // spec reads the form into a process.
@@ -716,6 +790,20 @@ func (f *processForm) spec() (app.ProcessSpec, error) {
 		}
 		env[strings.TrimSpace(k)] = v
 	}
+	ready, err := parseReady(f.ready.Value())
+	if err != nil {
+		return app.ProcessSpec{}, err
+	}
+	var deps []string
+	for _, d := range strings.Split(f.deps.Value(), ",") {
+		if d = strings.TrimSpace(d); d != "" {
+			deps = append(deps, d)
+		}
+	}
+	restart := restartChoices[f.restart]
+	if f.mode != domain.ModeManaged {
+		restart = domain.RestartNever
+	}
 	return app.ProcessSpec{
 		Name:       strings.TrimSpace(f.name.Value()),
 		Mode:       f.mode,
@@ -725,6 +813,9 @@ func (f *processForm) spec() (app.ProcessSpec, error) {
 		Env:        env,
 		AutoStart:  f.autoStart,
 		NoColor:    !f.color,
+		DependsOn:  deps,
+		Ready:      ready,
+		Restart:    restart,
 	}, nil
 }
 
@@ -799,6 +890,18 @@ func (f *processForm) render(_ *model, w, h int) string {
 		f.env.View(),
 		fieldLabel("Auto start", f.focus == pfAutoStart)+choiceText(yesNo(f.autoStart), f.focus == pfAutoStart)+faint.Render("   (start with the workspace: s)"),
 		fieldLabel("Color", f.focus == pfColor)+choiceText(yesNo(f.color), f.focus == pfColor)+faint.Render("   (ask the program for colored output)"),
+		fieldLabel("Depends on", f.focus == pfDeps)+f.deps.View(),
+		fieldLabel("Ready check", f.focus == pfReady)+f.ready.View(),
+	)
+	if f.mode == domain.ModeManaged {
+		policy := string(restartChoices[f.restart])
+		if policy == "" {
+			policy = "never"
+		}
+		lines = append(lines, fieldLabel("Restart", f.focus == pfRestart)+choiceText(policy, f.focus == pfRestart)+
+			faint.Render(fmt.Sprintf("   (on-failure: after a crash · always: whenever it ends; up to %d times in 10 min)", app.RestartLimit)))
+	}
+	lines = append(lines,
 		"",
 		faint.Render("The command runs directly, not through a shell. Env values are"),
 		faint.Render("written to the config file as they are."),

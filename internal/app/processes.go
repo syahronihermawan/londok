@@ -24,7 +24,10 @@ type ProcessSpec struct {
 	Env        map[string]string
 	AutoStart  bool
 	// NoColor is written as color: false.
-	NoColor bool
+	NoColor   bool
+	DependsOn []string
+	Ready     domain.ReadyCheck
+	Restart   domain.RestartPolicy
 }
 
 // AgentSpec is an agent as written in the configuration.
@@ -181,6 +184,11 @@ func (s *ProjectService) SaveProcess(_ context.Context, project, workspace, orig
 	if restart && p.Name != original {
 		return false, fmt.Errorf("%s is running; stop it before renaming it", original)
 	}
+	if original != "" && p.Name != original {
+		if users := dependents(ws, original); len(users) > 0 {
+			return false, fmt.Errorf("%s depends on %s; change that first", strings.Join(users, ", "), original)
+		}
+	}
 	if err := s.checkWorkingDir(proj.RootPath, p.WorkingDir); err != nil {
 		return false, err
 	}
@@ -205,6 +213,9 @@ func (s *ProjectService) RemoveProcess(_ context.Context, project, workspace, pr
 	}
 	if len(ws.Processes) == 1 && len(ws.Agents) == 0 {
 		return fmt.Errorf("%s is the only thing %s/%s runs; remove the workspace instead", process, project, workspace)
+	}
+	if users := dependents(ws, process); len(users) > 0 {
+		return fmt.Errorf("%s depends on %s; change that first", strings.Join(users, ", "), process)
 	}
 	if err := s.config.RemoveProcess(project, workspace, process); err != nil {
 		return err
@@ -266,4 +277,15 @@ func (s *ProjectService) checkWorkingDir(root, dir string) error {
 		return fmt.Errorf("working directory %s is not a directory", p)
 	}
 	return nil
+}
+
+// dependents lists the processes of a workspace that depend on name.
+func dependents(ws domain.Workspace, name string) []string {
+	var out []string
+	for _, d := range ws.Processes {
+		if slices.Contains(d.DependsOn, name) {
+			out = append(out, d.Name)
+		}
+	}
+	return out
 }

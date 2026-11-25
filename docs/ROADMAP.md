@@ -213,7 +213,7 @@ Scope:
 
 ## M13 — Process Reliability
 
-**Status:** planned; needs a plan.
+**Status:** implemented (2026-11-25). Decisions in ADR-021.
 
 Scope:
 - restart a crashed process automatically, with limits;

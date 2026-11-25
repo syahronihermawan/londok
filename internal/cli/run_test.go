@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,28 @@ func TestMain(m *testing.M) {
 	case "once":
 		fmt.Println("done")
 		os.Exit(0)
+	case "listen": // open LISTEN_PORT after a moment, like a database
+		time.Sleep(200 * time.Millisecond)
+		l, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("LISTEN_PORT"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		defer l.Close()
+		fmt.Println("accepting connections")
+		for {
+			time.Sleep(time.Hour)
+		}
+	case "crash-once": // fail on the first run only, using a marker file
+		if _, err := os.Stat(os.Getenv("MARKER")); err != nil {
+			os.WriteFile(os.Getenv("MARKER"), nil, 0o600)
+			fmt.Println("crashing")
+			os.Exit(3)
+		}
+		fmt.Println("ready")
+		for {
+			time.Sleep(time.Hour)
+		}
 	case "fail":
 		fmt.Fprintln(os.Stderr, "boom")
 		os.Exit(1)
@@ -306,5 +329,42 @@ func TestOutputTextStripsColorsForFiles(t *testing.T) {
 	defer f.Close()
 	if got := outputText(f, "\x1b[32mok\x1b[0m"); got != "ok" {
 		t.Errorf("file: %q", got)
+	}
+}
+
+// TestWorkspaceStartInOrder starts db → api → web, each when the one before
+// it is ready, and restarts a process that crashes.
+func TestWorkspaceStartInOrder(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	marker := filepath.Join(t.TempDir(), "crashed")
+	cfg := writeWorkspaceConfig(t,
+		helperProc{name: "web", mode: "serve", extra: "            depends_on: [api]\n"},
+		helperProc{name: "api", mode: "crash-once", extra: fmt.Sprintf("            depends_on: [db]\n            ready: {log: ready}\n            restart: on-failure\n")},
+		helperProc{name: "db", mode: "listen", extra: fmt.Sprintf("            ready: {port: %d, timeout: 10s}\n", port)},
+	)
+	src, _ := os.ReadFile(cfg)
+	src = []byte(strings.ReplaceAll(string(src), "env: {"+helperEnv+": listen}", fmt.Sprintf("env: {%s: listen, LISTEN_PORT: \"%d\"}", helperEnv, port)))
+	src = []byte(strings.ReplaceAll(string(src), "env: {"+helperEnv+": crash-once}", fmt.Sprintf("env: {%s: crash-once, MARKER: %q}", helperEnv, marker)))
+	os.WriteFile(cfg, src, 0o600)
+
+	res := startWorkspace(t, cfg, "db      | accepting connections", "api     | crashing", "api     | ready", "web     | ready")
+	if res.code != ExitOK {
+		t.Fatalf("code %d\nstdout:\n%s\nstderr:\n%s", res.code, res.out, res.errOut)
+	}
+	// api crashed once and was restarted; web waited for the restarted api.
+	db := strings.Index(res.out, "db      | accepting connections")
+	crash := strings.Index(res.out, "api     | crashing")
+	apiReady := strings.Index(res.out, "api     | ready")
+	web := strings.Index(res.out, "web     | ready")
+	if !(db < crash && crash < apiReady && apiReady < web) {
+		t.Errorf("order is wrong:\n%s", res.out)
+	}
+	if !strings.Contains(res.out, "api: running (pid ") || strings.Count(res.out, "api: running (pid ") != 2 {
+		t.Errorf("api was not restarted once:\n%s", res.out)
 	}
 }

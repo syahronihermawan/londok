@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -45,11 +46,49 @@ func (m *model) noticeAgent(prev, cur domain.AgentStatus, known bool) tea.Cmd {
 }
 
 // noticeProcess alerts when a process fails without being asked to stop.
+// One that restarts automatically only rings the bell; giving up on it is
+// noticed by refreshRuntime.
 func (m *model) noticeProcess(prev domain.ProcessStatus, known bool, cur domain.ProcessStatus) tea.Cmd {
 	if !known || prev.State.Terminal() || cur.State != domain.StateFailed || cur.StopRequested {
 		return nil
 	}
+	if def, ok := m.processDef(cur.Project, cur.Workspace, cur.Process); ok && def.Restart != domain.RestartNever {
+		return m.bell()
+	}
 	return m.alert(cur.Process+" crashed", cur.Project+"/"+cur.Workspace+": "+shortExit(cur))
+}
+
+// refreshRuntime reads readiness and restarts, and alerts when DevDock
+// gives up restarting a process.
+func (m *model) refreshRuntime() tea.Cmd {
+	cur := m.svc.Runtime()
+	var cmds []tea.Cmd
+	for key, rt := range cur {
+		if rt.GaveUp && !m.runtime[key].GaveUp {
+			cmds = append(cmds, m.alert(key[strings.LastIndexByte(key, '/')+1:]+" keeps failing", key+": "+rt.Reason))
+		}
+	}
+	m.runtime = cur
+	return tea.Batch(cmds...)
+}
+
+func (m *model) bell() tea.Cmd {
+	if m.notify == "bell" || m.notify == "both" {
+		return tea.Raw("\a")
+	}
+	return nil
+}
+
+func (m *model) processDef(project, workspace, process string) (domain.ProcessDefinition, bool) {
+	for _, p := range m.projects {
+		if p.Name != project {
+			continue
+		}
+		if ws, ok := p.Workspace(workspace); ok {
+			return processDef(ws, process)
+		}
+	}
+	return domain.ProcessDefinition{}, false
 }
 
 // alert rings the terminal bell and, when the terminal is not in front,

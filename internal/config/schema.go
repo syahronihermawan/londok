@@ -3,10 +3,12 @@ package config
 import (
 	"fmt"
 	"maps"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -68,6 +70,16 @@ type rawProcess struct {
 	Env        map[string]string `yaml:"env"`
 	AutoStart  *bool             `yaml:"auto_start"`
 	Color      *bool             `yaml:"color"`
+	DependsOn  []string          `yaml:"depends_on"`
+	Ready      *rawReady         `yaml:"ready"`
+	Restart    string            `yaml:"restart"`
+}
+
+type rawReady struct {
+	Port    int    `yaml:"port"`
+	HTTP    string `yaml:"http"`
+	Log     string `yaml:"log"`
+	Timeout string `yaml:"timeout"`
 }
 
 // builder validates raw configuration and converts it into domain types,
@@ -114,13 +126,113 @@ func (b *builder) workspaces(project fieldPath, root string, raw []rawWorkspace)
 		// Processes and agents share one namespace: both become runtime
 		// process IDs.
 		names := map[string]fieldPath{}
+		procs := b.processes(at, root, rw.Processes, names)
+		b.checkDependencies(at, procs)
 		workspaces = append(workspaces, domain.Workspace{
 			Name:      rw.Name,
-			Processes: b.processes(at, root, rw.Processes, names),
+			Processes: procs,
 			Agents:    b.agents(at, root, rw.Agents, names),
 		})
 	}
 	return workspaces
+}
+
+func (b *builder) restartPolicy(at fieldPath, s string, mode domain.Mode) domain.RestartPolicy {
+	p := domain.RestartPolicy(s)
+	switch p {
+	case domain.RestartNever, "never":
+		return domain.RestartNever
+	case domain.RestartOnFailure, domain.RestartAlways:
+		if mode == domain.ModeInteractive {
+			b.addf(at, "restart applies to managed processes only")
+		}
+	default:
+		b.addf(at, "unsupported restart %q (expected never, on-failure, or always)", s)
+	}
+	return p
+}
+
+// maxReadyTimeout bounds a ready check's timeout.
+const maxReadyTimeout = 10 * time.Minute
+
+// readyCheck validates a ready check: exactly one of port, http, and log.
+func (b *builder) readyCheck(at fieldPath, raw *rawReady) domain.ReadyCheck {
+	if raw == nil {
+		return domain.ReadyCheck{}
+	}
+	c := domain.ReadyCheck{Port: raw.Port, HTTP: raw.HTTP, Log: raw.Log}
+	set := 0
+	for _, ok := range []bool{raw.Port != 0, raw.HTTP != "", raw.Log != ""} {
+		if ok {
+			set++
+		}
+	}
+	if set != 1 {
+		b.addf(at, "ready needs exactly one of port, http, and log")
+	}
+	if raw.Port != 0 && (raw.Port < 1 || raw.Port > 65535) {
+		b.addf(at.with("port"), "port must be between 1 and 65535")
+	}
+	if raw.HTTP != "" {
+		if u, err := url.Parse(raw.HTTP); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			b.addf(at.with("http"), "http must be an http:// or https:// URL")
+		}
+	}
+	b.checkNoNUL(at.with("log"), raw.Log)
+	if raw.Timeout != "" {
+		d, err := time.ParseDuration(raw.Timeout)
+		if err != nil || d <= 0 || d > maxReadyTimeout {
+			b.addf(at.with("timeout"), "timeout must be a duration such as 30s, at most %s", maxReadyTimeout)
+		}
+		c.Timeout = d
+	}
+	return c
+}
+
+// checkDependencies requires a workspace's dependencies to name its other
+// processes, without cycles.
+func (b *builder) checkDependencies(at fieldPath, procs []domain.ProcessDefinition) {
+	index := map[string]int{}
+	for i, p := range procs {
+		index[p.Name] = i
+	}
+	for i, p := range procs {
+		for _, dep := range p.DependsOn {
+			switch _, ok := index[dep]; {
+			case dep == p.Name:
+				b.addf(at.with("processes", i, "depends_on"), "%s cannot depend on itself", p.Name)
+			case !ok:
+				b.addf(at.with("processes", i, "depends_on"), "%s depends on %q, which is not a process of this workspace", p.Name, dep)
+			}
+		}
+	}
+	// Depth-first search for a cycle.
+	state := make([]int, len(procs)) // 0 new, 1 on the path, 2 done
+	var visit func(i int, path []string) bool
+	visit = func(i int, path []string) bool {
+		state[i] = 1
+		path = append(path, procs[i].Name)
+		for _, dep := range procs[i].DependsOn {
+			j, ok := index[dep]
+			if !ok || dep == procs[i].Name {
+				continue
+			}
+			if state[j] == 1 {
+				b.addf(at.with("processes", i, "depends_on"), "dependency cycle: %s", strings.Join(append(path, dep), " → "))
+				return true
+			}
+			if state[j] == 0 && visit(j, path) {
+				return true
+			}
+		}
+		state[i] = 2
+		return false
+	}
+	for i := range procs {
+		if state[i] == 0 && visit(i, nil) {
+			return
+		}
+	}
 }
 
 func (b *builder) processes(workspace fieldPath, root string, raw []rawProcess, seen map[string]fieldPath) []domain.ProcessDefinition {
@@ -164,6 +276,9 @@ func (b *builder) processes(workspace fieldPath, root string, raw []rawProcess, 
 			Mode:       mode,
 			AutoStart:  autoStart,
 			NoColor:    rp.Color != nil && !*rp.Color,
+			DependsOn:  rp.DependsOn,
+			Ready:      b.readyCheck(at.with("ready"), rp.Ready),
+			Restart:    b.restartPolicy(at.with("restart"), rp.Restart, mode),
 		})
 	}
 	return defs

@@ -135,6 +135,9 @@ Fields:
 | `processes[].env` | no | none | literal overrides on top of the inherited environment; no interpolation; no secrets |
 | `processes[].auto_start` | no | `true` | |
 | `processes[].color` | no | `true` | managed processes are asked for colored output (`FORCE_COLOR`, `CLICOLOR_FORCE`); `false` turns that off |
+| `processes[].depends_on` | no | none | processes of the same workspace that must be ready first; no cycles (ADR-021) |
+| `processes[].ready` | no | none | exactly one of `port` (TCP on localhost), `http` (2xx), or `log` (text in the output), and `timeout` (default `30s`, at most `10m`) |
+| `processes[].restart` | no | `never` | `on-failure` or `always`; managed processes only; up to 5 restarts in 10 minutes |
 | `agents[].name` | yes | — | name rule; unique among the workspace's processes and agents |
 | `agents[].provider` | yes | — | `claude` |
 | `agents[].mode` | no | `interactive` | `interactive` (PTY session you attach to) or `headless` (one prompt, no terminal, pre-approved tools only; ADR-014) |
