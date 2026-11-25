@@ -99,6 +99,8 @@ in that order. Run 'devdock doctor' to check your setup.`,
 		a.newDoctorCommand(),
 		a.newProjectCommand(),
 		a.newWorkspaceCommand(),
+		a.newProcessCommand(),
+		a.newAgentCommand(),
 		a.newTaskCommand(),
 		newInternalCommand(),
 	)

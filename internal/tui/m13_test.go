@@ -144,11 +144,11 @@ func TestProcessFormReadinessFields(t *testing.T) {
 		{"log", "expected port <number>, http <url>, or log <text>"},
 		{"port 80 timeout soon", `"soon" is not a duration`},
 	} {
-		if _, err := parseReady(bad.ready); err == nil || !strings.Contains(err.Error(), bad.want) {
-			t.Errorf("parseReady(%q) = %v, want %q", bad.ready, err, bad.want)
+		if _, err := app.ParseReadyCheck(bad.ready); err == nil || !strings.Contains(err.Error(), bad.want) {
+			t.Errorf("ParseReadyCheck(%q) = %v, want %q", bad.ready, err, bad.want)
 		}
 	}
-	if c, err := parseReady("log ready in 3 ms"); err != nil || c.Log != "ready in 3 ms" {
+	if c, err := app.ParseReadyCheck("log ready in 3 ms"); err != nil || c.Log != "ready in 3 ms" {
 		t.Errorf("log with spaces = %+v %v", c, err)
 	}
 }
