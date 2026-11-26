@@ -203,7 +203,7 @@ The MVP is acceptable when:
 
 These are intentionally open and should be decided during architecture review or implementation planning:
 - exact terminal rendering strategy and how PTY output is displayed (resolved: full-terminal handoff, ADR-009);
-- whether detached sessions survive DevDock process exit in the first release (resolved: no, ADR-005);
+- whether detached sessions survive DevDock process exit in the first release (resolved: no, ADR-005; since ADR-026 they survive the TUI, held by the daemon);
 - whether process metadata persistence is required for the MVP or only in-memory tracking is sufficient initially (resolved: process runs are in memory, tasks and agent sessions in SQLite, ADR-008, ADR-011);
 - initial supported operating systems (resolved for now: Linux; macOS is untested);
 - final CLI command names and configuration schema (resolved: ADR-006, ADR-007, ADR-022);

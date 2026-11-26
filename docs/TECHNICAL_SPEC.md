@@ -54,7 +54,12 @@ devdock process suggest <project> <workspace>
 devdock agent add|edit <project> <workspace> <name> [flags] [--yes]
 devdock agent remove <project> <workspace> <agent>
 devdock workspace list [project]
-devdock workspace start <project> <workspace>   # foreground; Ctrl-C stops, twice kills; skips interactive processes
+devdock workspace start <project> <workspace> [--detach]   # through the daemon; foreground (Ctrl-C stops, twice kills) unless --detach; skips interactive processes
+devdock workspace stop <project> <workspace> [--force]
+devdock process list [project [workspace]]       # what the daemon runs, and what a daemon that ended left running
+devdock process logs <run> [-n N] [-f]           # run: project/workspace/process[#run]
+devdock process stop <run> [--force] | --orphans
+devdock daemon run|status|stop|restart           # the daemon starts on its own when needed (ADR-026)
 devdock task add <project> "<title>" [--workspace W] [--description D | --description-file F] [--criterion TEXT]... [--verify PROCESS=TEXT]...
 devdock task list [project] [--all] [--state S,...]
 devdock task show|prompt <task>
@@ -77,16 +82,7 @@ In the TUI, `?` shows every key of the current view and `m` the last message in 
 
 Global flag: `--config <path>`. Exit codes: `0` success, `1` failure, `2` usage error.
 
-Proposed for later milestones (names may be refined):
-
-```text
-devdock workspace stop <project> <workspace>   # requires a persistent supervisor (ADR-005)
-devdock process list [project [workspace]]   # requires a persistent supervisor (ADR-005)
-devdock process logs <process-id>            # requires a persistent supervisor (ADR-005)
-devdock process stop <process-id>            # requires a persistent supervisor (ADR-005)
-```
-
-Under ADR-005, runtime commands that need state across CLI invocations are deferred until a supervisor daemon exists.
+Processes and agent sessions run in the DevDock daemon for the configuration (ADR-026), so every invocation sees them and they outlive the TUI.
 
 CLI commands and TUI actions must call the same application use cases.
 
@@ -192,7 +188,7 @@ The PTY layer should provide:
 
 The TUI event loop must remain responsive. PTY reads and writes should be handled through controlled goroutines or an appropriate component integration.
 
-Decided in ADR-005: in the MVP, processes live only as long as the DevDock process that owns them. Surviving DevDock exit requires the future supervisor daemon.
+Decided in ADR-005: in the MVP, processes live only as long as the DevDock process that owns them. Since ADR-026 that process is the daemon, so they outlive the TUI; they do not survive the daemon (a crash leaves them running, reported as orphaned).
 
 Implemented in M3 as described in ADR-009: session-leader PTY processes, a pollable master drained continuously, handoff attach with `Ctrl-]` to detach, mode restoration and redraw on reattach, and SIGHUP-first termination. ADR-023 adds an emulated screen per interactive process, shown in the TUI's main pane and sized to it.
 

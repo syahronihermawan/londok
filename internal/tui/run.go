@@ -21,6 +21,15 @@ type Orchestrator interface {
 	ClearErrors()
 }
 
+// RunGuard, if an Orchestrator implements it, lets one multi-agent run go at
+// a time among the TUIs sharing a daemon: two runs could start an agent on
+// the same ready task. BeginRun fails while another run goes on; EndRun
+// lets another start.
+type RunGuard interface {
+	BeginRun() error
+	EndRun()
+}
+
 const viewRun = 2
 
 type (
@@ -198,6 +207,9 @@ func (m *model) handleRunKey(key string) (tea.Model, tea.Cmd) {
 	case "R":
 		if m.runActive {
 			m.runActive = false
+			if g, ok := m.orch.(RunGuard); ok {
+				g.EndRun()
+			}
 			m.setMessage("run paused; agents already running keep running", false)
 			return m, nil
 		}

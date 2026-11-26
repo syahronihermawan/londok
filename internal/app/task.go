@@ -82,14 +82,14 @@ type TaskService struct {
 	store    TaskStore
 	projects projectList
 	// ws runs criterion processes and agents; nil disables both.
-	ws               *WorkspaceService
+	ws               Runtime
 	criterionTimeout time.Duration
 	now              func() time.Time
 	git              Git
 }
 
 // NewTaskService returns a service over store for the configured projects.
-func NewTaskService(store TaskStore, projects []domain.Project, ws *WorkspaceService, opts TaskOptions) *TaskService {
+func NewTaskService(store TaskStore, projects []domain.Project, ws Runtime, opts TaskOptions) *TaskService {
 	s := &TaskService{store: store, projects: projectList{list: projects}, ws: ws, criterionTimeout: opts.CriterionTimeout, now: opts.Now, git: opts.Git}
 	if s.criterionTimeout <= 0 {
 		s.criterionTimeout = DefaultCriterionTimeout

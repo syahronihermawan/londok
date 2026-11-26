@@ -196,12 +196,12 @@ func (m *model) quitDialog() string {
 			names[i] = st.Process
 		}
 		fmt.Fprintf(&b, "%d processes are still running:\n  %s\n\n", len(running), strings.Join(names, ", "))
-		b.WriteString("They will be stopped (SIGTERM, or SIGHUP for\ninteractive processes; SIGKILL after 10s).\n")
+		b.WriteString("Left running, the DevDock daemon keeps them going;\nopen DevDock again to see them. Stopped, they get\nSIGTERM (SIGHUP if interactive), SIGKILL after 10s.\n")
 		if m.runActive {
-			b.WriteString("The multi-agent run stops too; it resumes where it\nleft off when you start it again.\n")
+			b.WriteString("The multi-agent run pauses until you open DevDock\nand start it again; it resumes where it left off.\n")
 		}
 		b.WriteString("\n")
-		b.WriteString("[y] Stop all and quit   [n] Cancel")
+		b.WriteString("[enter] Leave running and quit   [s] Stop all and quit   [esc] Cancel")
 	}
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).

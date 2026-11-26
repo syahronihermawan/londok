@@ -17,6 +17,7 @@ import (
 
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/config"
+	"github.com/helloEmsah/devdock/internal/daemon"
 	"github.com/helloEmsah/devdock/internal/domain"
 	"github.com/helloEmsah/devdock/internal/git"
 	"github.com/helloEmsah/devdock/internal/storage/sqlite"
@@ -31,7 +32,7 @@ type taskEnv struct {
 	cfg   *config.Config
 	store *sqlite.Store
 	svc   *app.TaskService
-	ws    *app.WorkspaceService
+	ws    *daemon.Client
 }
 
 // openTasks opens the task database. With withRuntime, it also starts a
@@ -51,21 +52,23 @@ func (a *program) openTasks(ctx context.Context, withRuntime bool) (*taskEnv, er
 	}
 	env := &taskEnv{cfg: cfg, store: store}
 	if withRuntime {
-		if env.ws, err = a.newService(cfg, store); err != nil {
+		if env.ws, err = a.connect(ctx, cfg.Path); err != nil {
 			store.Close()
 			return nil, err
 		}
 	}
-	env.svc = app.NewTaskService(store, cfg.Projects, env.ws, app.TaskOptions{Git: git.Git{}})
+	var rt app.Runtime // a nil *daemon.Client must not become a non-nil interface
+	if env.ws != nil {
+		rt = env.ws
+	}
+	env.svc = app.NewTaskService(store, cfg.Projects, rt, app.TaskOptions{Git: git.Git{}})
 	return env, nil
 }
 
 func (e *taskEnv) close(ctx context.Context) error {
 	var err error
 	if e.ws != nil {
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-		err = e.ws.Shutdown(sctx)
-		cancel()
+		err = e.ws.Close() // what it started was stopped, or ended
 	}
 	return errors.Join(err, e.store.Close())
 }
@@ -941,7 +944,7 @@ func runHeadless(ctx context.Context, out, errOut io.Writer, e *taskEnv, id doma
 
 // waitAgentEnd waits briefly for an agent session to be finalized after its
 // process ended: its state is final only once its finish is recorded.
-func waitAgentEnd(ws *app.WorkspaceService, id domain.AgentID) domain.AgentStatus {
+func waitAgentEnd(ws *daemon.Client, id domain.AgentID) domain.AgentStatus {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		for _, a := range ws.Agents() {

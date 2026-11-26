@@ -298,10 +298,10 @@ projects:
 	s.send("exit 0\r")
 	s.waitFor("shell exited", "Workspaces")
 
-	// Quit with web still running: confirm, then everything stops.
+	// Quit with web still running: choose to stop everything.
 	s.send("q")
-	s.waitFor("Quit DevDock?", "web", "[y] Stop all and quit")
-	s.send("y")
+	s.waitFor("Quit DevDock?", "web", "[enter] Leave running and quit", "[s] Stop all and quit")
+	s.send("s")
 	select {
 	case <-s.exited:
 		if s.exitErr != nil {
@@ -321,7 +321,10 @@ projects:
 	}
 }
 
-func TestTUIStopsProcessesOnHangup(t *testing.T) {
+// Closing the terminal leaves the processes to the daemon, as quitting with
+// "leave running" does; opening DevDock again shows them, and stopping the
+// daemon stops them.
+func TestTUILeavesProcessesRunningOnHangup(t *testing.T) {
 	cfg := writeWorkspaceConfig(t, helperProc{name: "web", mode: "serve"})
 	s := startTUI(t, cfg, 100, 30)
 	s.waitFor("Workspaces")
@@ -333,14 +336,27 @@ func TestTUIStopsProcessesOnHangup(t *testing.T) {
 	}
 	webPID, _ := strconv.Atoi(m[1])
 
-	// Closing the terminal hangs up devdock, which must stop its processes.
 	s.pty.Close()
 	select {
 	case <-s.exited:
 	case <-time.After(20 * time.Second):
 		t.Fatal("devdock did not exit after hangup")
 	}
+	if err := syscall.Kill(webPID, 0); err != nil {
+		t.Fatalf("web (pid %d) did not keep running: %v", webPID, err)
+	}
+
+	again := startTUI(t, cfg, 100, 30)
+	again.waitFor("web", fmt.Sprintf("pid %d", webPID))
+	again.send("q")
+	again.waitFor("Quit DevDock?")
+	again.send("\r")
+	<-again.exited
+
+	if code, out, errOut := run(t, "--config", cfg, "daemon", "stop", "--yes"); code != 0 || !strings.Contains(out, "Stopped the DevDock daemon") {
+		t.Fatalf("daemon stop: %d\n%s%s", code, out, errOut)
+	}
 	if !errors.Is(syscall.Kill(webPID, 0), syscall.ESRCH) {
-		t.Errorf("web (pid %d) still running after hangup", webPID)
+		t.Errorf("web (pid %d) still running after the daemon stopped", webPID)
 	}
 }

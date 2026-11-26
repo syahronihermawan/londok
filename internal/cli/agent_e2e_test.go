@@ -260,8 +260,14 @@ projects:
 		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
 	}
 
-	// A later CLI invocation sees the state change and the linked session.
-	out := c.ok("show", "T1")
+	// A later CLI invocation sees the state change and the linked session,
+	// which the daemon records once it sees the session end.
+	var out string
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if out = c.ok("show", "T1"); strings.Contains(out, "app/dev/claude.t1#1  stopped") || time.Now().After(deadline) {
+			break
+		}
+	}
 	for _, want := range []string{"State:     in_progress", "agent_started: app/dev/claude.t1#1", "assigned → in_progress: agent started", "Agent sessions:", "app/dev/claude.t1#1  stopped"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("show missing %q:\n%s", want, out)

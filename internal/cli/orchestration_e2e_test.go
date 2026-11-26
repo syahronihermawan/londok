@@ -109,8 +109,8 @@ projects:
 	}
 
 	s.send("q")
-	s.waitFor("Quit DevDock?", "The multi-agent run stops too")
-	s.send("y")
+	s.waitFor("Quit DevDock?", "The multi-agent run pauses")
+	s.send("s")
 	select {
 	case <-s.exited:
 	case <-time.After(30 * time.Second):

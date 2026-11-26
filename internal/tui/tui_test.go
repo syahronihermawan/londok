@@ -411,7 +411,8 @@ func TestQuitDialog(t *testing.T) {
 	m := newTestModel(t, svc)
 
 	press(m, keyCtrlC)
-	if m.quit != quitConfirm || !strings.Contains(m.render(), "Quit DevDock?") || !strings.Contains(m.render(), "[y] Stop all and quit") {
+	if m.quit != quitConfirm || !strings.Contains(m.render(), "Quit DevDock?") || !strings.Contains(m.render(), "[enter] Leave running and quit") ||
+		!strings.Contains(m.render(), "[s] Stop all and quit") {
 		t.Fatalf("dialog not shown:\n%s", m.render())
 	}
 	press(m, char('n'))
@@ -419,8 +420,17 @@ func TestQuitDialog(t *testing.T) {
 		t.Fatal("n should cancel")
 	}
 
+	// Enter leaves the processes running: the daemon keeps them.
 	press(m, char('q'))
-	cmd := press(m, char('y'))
+	if quit := press(m, keyEnter); quit == nil {
+		t.Fatal("enter should quit")
+	} else if _, ok := quit().(tea.QuitMsg); !ok || svc.called() != "" {
+		t.Errorf("leaving them running: quit=%v calls=%q", ok, svc.called())
+	}
+
+	m.quit = quitNone
+	press(m, char('q'))
+	cmd := press(m, char('s'))
 	if m.quit != quitStopping || !strings.Contains(m.render(), "Stopping processes") {
 		t.Fatalf("stopping not shown:\n%s", m.render())
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/helloEmsah/devdock/internal/agent"
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/config"
+	"github.com/helloEmsah/devdock/internal/daemon"
 	"github.com/helloEmsah/devdock/internal/detect"
 	"github.com/helloEmsah/devdock/internal/domain"
 	"github.com/helloEmsah/devdock/internal/git"
@@ -33,15 +34,18 @@ import (
 const shutdownTimeout = 30 * time.Second
 
 func (a *program) newWorkspaceStartCommand() *cobra.Command {
-	return &cobra.Command{
+	var detach bool
+	cmd := &cobra.Command{
 		Use:   "start <project> <workspace>",
-		Short: "Start a workspace and supervise it in the foreground",
-		Long: `Start every auto_start process of a workspace and stream their output.
-Interactive processes are skipped: attach to them from the TUI instead.
+		Short: "Start a workspace and follow it in the foreground",
+		Long: `Start every auto_start process of a workspace, through the DevDock daemon,
+and stream their output. Interactive processes are skipped: type into them or
+attach to them from the TUI instead.
 
-Processes run only while this command runs; they are not left running when it
-exits. Press Ctrl-C to stop them (SIGTERM, then SIGKILL after 10 seconds), or
-press Ctrl-C twice to kill them immediately.
+In the foreground, press Ctrl-C to stop the processes (SIGTERM, then SIGKILL
+after 10 seconds), or press Ctrl-C twice to kill them immediately. With
+--detach, the command returns once they started and the daemon keeps them
+running; stop them with 'devdock workspace stop'.
 
 If any process fails to start or exits with an error within the first second,
 the processes already started are stopped again.
@@ -50,9 +54,11 @@ Output is also written to log files under $XDG_STATE_HOME/devdock/logs
 (default ~/.local/state/devdock/logs).`,
 		Args: usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.runWorkspace(cmd, args[0], args[1])
+			return a.runWorkspace(cmd, args[0], args[1], detach)
 		},
 	}
+	cmd.Flags().BoolVar(&detach, "detach", false, "leave the processes running in the daemon and return")
+	return cmd
 }
 
 // newService wires a supervisor that logs under the state directory, and
@@ -75,8 +81,9 @@ func (a *program) newService(cfg *config.Config, sessions app.AgentSessionStore)
 	}), nil
 }
 
-// runTUI opens the TUI. Processes started from it are stopped when it exits,
-// however it exits.
+// runTUI opens the TUI on the daemon for the configuration, starting the
+// daemon if needed. Processes keep running in the daemon after the TUI
+// exits, unless the user stops them when quitting.
 func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
 	path, err := a.configPath()
 	if err != nil {
@@ -91,10 +98,19 @@ func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
 	case err != nil:
 		return fmt.Errorf("%w\nRun 'devdock doctor' to check your setup", err)
 	}
+	svc, err := a.connect(ctx, cfg.Path)
+	if err != nil {
+		return err
+	}
+	defer svc.Close()
+	sock, err := a.socketPath(cfg.Path)
+	if err != nil {
+		return err
+	}
+	runLock := sock + ".run.lock"
 	// The TUI still works without the task database; the Tasks view then
-	// explains the problem.
+	// explains the problem. Agent sessions are recorded by the daemon.
 	var tasks tui.Tasks
-	var sessions app.AgentSessionStore
 	dataDir, storeErr := config.DataDir(a.getenv, a.homeDir)
 	var store *sqlite.Store
 	if storeErr == nil {
@@ -102,11 +118,6 @@ func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
 	}
 	if storeErr == nil {
 		defer store.Close()
-		sessions = store
-	}
-	svc, err := a.newService(cfg, sessions)
-	if err != nil {
-		return err
 	}
 	var orch tui.Orchestrator
 	var ts *app.TaskService
@@ -114,23 +125,26 @@ func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
 	if storeErr == nil {
 		ts = app.NewTaskService(store, cfg.Projects, svc, app.TaskOptions{Git: git.Git{}})
 		tasks, taskStore = ts, store
-		orch = app.NewOrchestrator(ts, svc, cfg.Orchestration.MaxAgents)
+		orch = &guardedOrchestrator{Orchestrator: app.NewOrchestrator(ts, svc, cfg.Orchestration.MaxAgents), path: runLock}
 	}
 	projects := app.NewProjectService(cfg.Projects, a.configFile(cfg.Path), taskStore,
 		app.ProjectOptions{HomeDir: a.homeDir, Workspaces: svc, Tasks: ts, Suggest: detect.Scripts, Providers: agent.Providers()})
 	workDir, _ := os.Getwd()
-	runErr := tui.Run(ctx, svc, tui.Options{
+	var notice string
+	if in, err := svc.Info(); err == nil && len(in.Orphans) > 0 {
+		notice = fmt.Sprintf("%d processes were left running by a DevDock daemon that ended (%s, pid %d, …); stop them with: devdock process stop --orphans",
+			len(in.Orphans), in.Orphans[0].ID, in.Orphans[0].PID)
+	}
+	return tui.Run(ctx, svc, tui.Options{
 		Projects: cfg.Projects, Tasks: tasks, TasksErr: storeErr, Orchestrator: orch,
 		ProjectManager: projects, ConfigPath: cfg.Path, WorkDir: workDir, Shell: a.shell(),
 		Sampler: procstat.New(), GitInfo: gitInfo,
 		Theme: cfg.UI.Theme, Mouse: cfg.UI.Mouse, Notify: cfg.UI.Notify, Notifier: newDesktopNotifier(),
+		Notice: notice,
 	}, in, out)
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-	defer cancel()
-	return errors.Join(runErr, svc.Shutdown(sctx))
 }
 
-func (a *program) runWorkspace(cmd *cobra.Command, project, workspace string) error {
+func (a *program) runWorkspace(cmd *cobra.Command, project, workspace string, detach bool) error {
 	ctx := cmd.Context()
 	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
 
@@ -138,10 +152,11 @@ func (a *program) runWorkspace(cmd *cobra.Command, project, workspace string) er
 	if err != nil {
 		return err
 	}
-	svc, err := a.newService(cfg, nil)
+	svc, err := a.connect(ctx, cfg.Path)
 	if err != nil {
 		return err
 	}
+	defer svc.Close()
 
 	// Subscribe before starting so no output is missed. The printer is the
 	// only writer to out until it finishes; this goroutine writes to errOut.
@@ -152,12 +167,12 @@ func (a *program) runWorkspace(cmd *cobra.Command, project, workspace string) er
 		defer close(printed)
 		printEvents(out, sub.Events(), prefixWidth(cfg, project, workspace), changed)
 	}()
+	// Stops following; the processes were stopped already, or are left to
+	// the daemon.
 	shutdown := func() error {
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-		defer cancel()
-		err := svc.Shutdown(sctx)
+		sub.Close()
 		<-printed
-		return err
+		return nil
 	}
 
 	res, err := svc.StartWorkspace(ctx, project, workspace, app.StartOptions{SkipInteractive: true})
@@ -176,6 +191,11 @@ func (a *program) runWorkspace(cmd *cobra.Command, project, workspace string) er
 	if len(res.Started) == 0 {
 		fmt.Fprintf(errOut, "devdock: nothing to start in %s/%s (no process has auto_start enabled)\n", project, workspace)
 		return shutdown()
+	}
+	if detach {
+		shutdown()
+		fmt.Fprintf(errOut, "devdock: %s/%s started; the DevDock daemon keeps it running. Stop it with: devdock workspace stop %s %s\n", project, workspace, project, workspace)
+		return nil
 	}
 	fmt.Fprintf(errOut, "devdock: %s/%s started; press Ctrl-C to stop\n", project, workspace)
 
@@ -202,7 +222,7 @@ func (a *program) runWorkspace(cmd *cobra.Command, project, workspace string) er
 
 // waitForExitOrInterrupt waits until every started run has finished or ctx is
 // cancelled, reporting whether it was cancelled.
-func waitForExitOrInterrupt(ctx context.Context, svc *app.WorkspaceService, ids []domain.ProcessID, changed <-chan struct{}) bool {
+func waitForExitOrInterrupt(ctx context.Context, svc *daemon.Client, ids []domain.ProcessID, changed <-chan struct{}) bool {
 	for {
 		running := false
 		for _, st := range latestRuns(svc, ids) {
@@ -227,7 +247,7 @@ func waitForExitOrInterrupt(ctx context.Context, svc *app.WorkspaceService, ids 
 // stopWorkspace stops the workspace gracefully, escalating to an immediate
 // kill if another interrupt arrives. The first interrupt was consumed by the
 // context, so listening starts now.
-func stopWorkspace(ctx context.Context, errOut io.Writer, svc *app.WorkspaceService, project, workspace string) {
+func stopWorkspace(ctx context.Context, errOut io.Writer, svc *daemon.Client, project, workspace string) {
 	fmt.Fprintln(errOut, "\ndevdock: stopping; press Ctrl-C again to kill immediately")
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -346,7 +366,7 @@ func gitInfo(ctx context.Context, dir string) (string, int, error) {
 
 // latestRuns returns the latest run of each process the given runs belong
 // to, since a process restarted automatically has newer runs.
-func latestRuns(svc *app.WorkspaceService, ids []domain.ProcessID) []domain.ProcessStatus {
+func latestRuns(svc *daemon.Client, ids []domain.ProcessID) []domain.ProcessStatus {
 	var out []domain.ProcessStatus
 	for _, id := range ids {
 		st, err := svc.Status(id)

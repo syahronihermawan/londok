@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/helloEmsah/devdock/internal/domain"
 )
@@ -48,7 +49,7 @@ func (p RunPlan) Count(r domain.Readiness) int {
 // work, never retries a failed start or session, and never merges.
 type Orchestrator struct {
 	tasks *TaskService
-	ws    *WorkspaceService
+	ws    Runtime
 	max   int
 
 	mu       sync.Mutex // serializes Step
@@ -60,7 +61,7 @@ type Orchestrator struct {
 }
 
 // NewOrchestrator returns an orchestrator allowing max concurrent agents.
-func NewOrchestrator(tasks *TaskService, ws *WorkspaceService, max int) *Orchestrator {
+func NewOrchestrator(tasks *TaskService, ws Runtime, max int) *Orchestrator {
 	return &Orchestrator{tasks: tasks, ws: ws, max: max, startErr: map[domain.TaskID]string{}, verified: map[domain.AgentID]bool{}}
 }
 
@@ -244,7 +245,9 @@ func (o *Orchestrator) start(ctx context.Context, id domain.TaskID, size domain.
 }
 
 // verifyEnded runs, once per session, the process criteria of a task whose
-// agent session has ended. Results are evidence only.
+// agent session has ended. Results are evidence only. A criterion already
+// run after the session ended is not run again: the daemon remembers ended
+// sessions, so another orchestrator (a TUI opened later) sees them too.
 func (o *Orchestrator) verifyEnded(ctx context.Context, plan RunPlan) {
 	for _, it := range plan.Items {
 		a := it.Agent
@@ -254,7 +257,7 @@ func (o *Orchestrator) verifyEnded(ctx context.Context, plan RunPlan) {
 		o.verified[a.ID] = true
 		var criteria []int
 		for i, c := range it.Task.Criteria {
-			if c.Process != "" {
+			if c.Process != "" && !verifiedSince(c, a.FinishedAt) {
 				criteria = append(criteria, i+1)
 			}
 		}
@@ -271,4 +274,9 @@ func (o *Orchestrator) verifyEnded(ctx context.Context, plan RunPlan) {
 			}
 		}()
 	}
+}
+
+// verifiedSince reports whether a criterion's process ran after t.
+func verifiedSince(c domain.Criterion, t time.Time) bool {
+	return !t.IsZero() && c.LastRun != nil && c.LastRun.At.After(t)
 }

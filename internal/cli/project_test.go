@@ -31,7 +31,7 @@ func TestProjectRegistration(t *testing.T) {
 	}
 
 	out := ok("add", "shop", shop, "--workspace", "dev")
-	for _, want := range []string{"Added project shop (" + shop + ")", "Workspace dev has a shell (zsh) and a Claude Code agent", "restarted"} {
+	for _, want := range []string{"Added project shop (" + shop + ")", "Workspace dev has a shell (zsh) and a Claude Code agent"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("add output missing %q:\n%s", want, out)
 		}

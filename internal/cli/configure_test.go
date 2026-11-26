@@ -81,7 +81,7 @@ func TestProcessCommands(t *testing.T) {
 	out := c.ok("process", "add", "shop", "dev", "web", "--dir", "web", "--env", "PORT=5007", "--depends-on", "db",
 		"--ready", "log ready in", "--ready-timeout", "45s", "--restart", "on-failure", "--auto-start",
 		"--", "pnpm", "run", "dev", "--title", "my shop & co", "$HOME")
-	if !strings.Contains(out, `Added process web to shop/dev: pnpm run dev --title 'my shop & co' '$HOME'`) || !strings.Contains(out, restartNote) {
+	if !strings.Contains(out, `Added process web to shop/dev: pnpm run dev --title 'my shop & co' '$HOME'`) {
 		t.Errorf("add output:\n%s", out)
 	}
 	file := c.file()

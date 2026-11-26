@@ -81,7 +81,7 @@ Definitions (ADR-008):
 
 Allowed transitions: `starting → running | failed`; `running → stopping | exited | failed`; `stopping → exited | unknown`; `unknown → exited | failed`. They are enforced by tests against `domain.CanTransition`.
 
-Runtime IDs have the form `project/workspace/process#run` (agent sessions started for a task use the process name `<agent>.t<task>`); run numbers restart when DevDock restarts. Exit code and terminating signal are recorded separately.
+Runtime IDs have the form `project/workspace/process#run` (agent sessions started for a task use the process name `<agent>.t<task>`); run numbers restart when the daemon restarts (ADR-026). Exit code and terminating signal are recorded separately.
 
 A process state is not an agent state or task state.
 

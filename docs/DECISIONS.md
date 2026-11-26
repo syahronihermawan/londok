@@ -60,7 +60,7 @@ This file records decisions that shape the initial product. Add a dated entry wh
 
 **Decision:**
 - **MVP (Option A):** the DevDock TUI process owns and supervises its child processes. They live only as long as that DevDock process.
-- **Future direction (Option B):** a background supervisor daemon in the same binary, exposed to the CLI and TUI over a Unix socket. This is not scheduled; it requires its own design and approval.
+- **Future direction (Option B):** a background supervisor daemon in the same binary, exposed to the CLI and TUI over a Unix socket. This is not scheduled; it requires its own design and approval. (Implemented by ADR-026, M17a.)
 - The M2 supervisor is an independent component addressed by DevDock-generated IDs, accepting commands and publishing events. It must not expose `*os.Process`, `*exec.Cmd`, or PTY file descriptors to the application or TUI layers, so that it can later move behind a socket by changing only the transport.
 
 **Consequences:**
@@ -108,7 +108,7 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - Event subscribers have bounded queues; a slow subscriber loses events and receives an `EventLagged` instead of blocking the supervisor.
 - Workspace start: every process is checked (mode, working directory, executable) before any starts; processes start in configuration order; a 1 s startup grace period follows. A launch failure, a non-zero exit during the grace period, or cancellation rolls back the started processes in reverse order. No readiness probes.
 - All durations and limits above are constants, not configuration, in the MVP. Adding fields such as `stop_timeout` later is a non-breaking schema change.
-- `devdock workspace start` runs in the foreground: Ctrl-C (or SIGTERM/SIGHUP) stops gracefully, a second Ctrl-C kills.
+- `devdock workspace start` runs in the foreground: Ctrl-C (or SIGTERM/SIGHUP) stops gracefully, a second Ctrl-C kills. (Since ADR-026 it starts through the daemon with the same behavior, and `--detach` leaves the processes running.)
 
 **Not used:** `PR_SET_CHILD_SUBREAPER` (needs a `wait(-1)` loop that conflicts with `os/exec`), `Pdeathsig` (tied to the spawning OS thread), cgroups.
 
@@ -138,7 +138,7 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - On attach, DevDock re-applies the terminal modes the program enabled (alternate screen, cursor keys, mouse, bracketed paste, focus events, cursor visibility, kitty keyboard flags). For full-screen programs it nudges the PTY size so the program redraws; for others it replays up to 16 KiB of recent output. On detach it resets those modes.
 - Stdin reads during attach use `cancelreader`, so detaching does not swallow the next keystroke meant for the TUI.
 - `devdock workspace start` (CLI) skips interactive processes with a warning, since it cannot attach to them.
-- Quitting the TUI while processes run asks for confirmation, then stops them all; pressing `q` again while stopping kills them. Closing the terminal (SIGHUP) or SIGTERM also stops them.
+- Quitting the TUI while processes run asks for confirmation, then stops them all; pressing `q` again while stopping kills them. Closing the terminal (SIGHUP) or SIGTERM also stops them. (Amended by ADR-026: the daemon keeps them unless the user chooses to stop them when quitting.)
 
 **Limitations:**
 - Without a terminal emulator, a reattached line-based program shows only the replayed tail, and a full-screen program depends on redrawing when its size changes. Programs that ignore SIGWINCH show a blank screen until they next draw.
@@ -284,7 +284,7 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - `remove` never touches the project's files and is refused while the project has open tasks or active worktrees; closed tasks stay in the task history.
 - A project with tasks cannot be renamed (tasks, worktrees, and history refer to it by name), and one with active worktrees cannot be moved.
 - The checks live in `app.ProjectService`, behind an `app.ProjectConfig` port that `config.File` implements, so the TUI can use them (M9).
-- A DevDock that is already running keeps the configuration it loaded until restarted. (Amended by ADR-017: changes made in the TUI take effect at once; CLI changes still reach a running TUI only after a restart.)
+- A DevDock that is already running keeps the configuration it loaded until restarted. (Amended by ADR-017: changes made in the TUI take effect at once; CLI changes still reach a running TUI only after a restart. Amended by ADR-026: the CLI asks a running daemon to reload.)
 
 ## ADR-017: Projects in the TUI, help popup, and output scrolling
 
@@ -359,7 +359,7 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - A process's command comes after `--` and is passed on word for word, never through a shell; shell syntax in it gets the same warning as in the TUI. `--script <name>` makes the process from a project script (`process suggest` lists them).
 - `edit` changes only what is given: flags for settings, a new command after `--`. A list is cleared with an empty value (`--depends-on ""`); `--env KEY=VALUE` sets and `--unset-env KEY` removes variables.
 - Agent risks (ADR-020) are always printed. Risks that need confirmation and are new to the agent are asked about on a terminal; otherwise the command is refused unless `--yes` is given, so a script cannot quietly let an agent do more. New headless agents get the same $1.00 budget as in the TUI.
-- Commands report that a running DevDock sees the change after a restart. Without a daemon (ADR-005), the CLI cannot see processes or sessions running in an open TUI, so its checks for running processes and agents do not apply there; the checks on tasks, dependencies, and the configuration do.
+- Commands report that a running DevDock sees the change after a restart. Without a daemon (ADR-005), the CLI cannot see processes or sessions running in an open TUI, so its checks for running processes and agents do not apply there; the checks on tasks, dependencies, and the configuration do. (Amended by ADR-026: a running daemon is asked to reload.)
 
 ## ADR-023: Interactive processes shown in the main pane
 
@@ -416,3 +416,26 @@ This file records decisions that shape the initial product. Add a dated entry wh
 **Limitations:**
 - Scrollback lines keep the width they were written at; after a resize they are cut, not reflowed.
 - The CLI tests share a temporary task database set up in `TestMain`, so `go test -count=N` with N > 1 fails on tasks left by the previous run; repeat with separate `-count=1` runs.
+
+## ADR-026: Supervisor daemon (M17)
+
+**Status:** Accepted (2026-11-26); M17a implemented. The design is in `docs/design/M17-supervisor-daemon.md`. Implements ADR-005 Option B.
+
+**Decisions:**
+- A daemon in the same binary (`devdock daemon run`) owns the supervisor and the `WorkspaceService`: processes, PTYs, emulators, logs, agent sessions and their events, restarts, and readiness. The TUI and the CLI are clients. Configuration editing and the task database stay in the clients; the daemon records agent sessions. The orchestrator still runs in the TUI (M17b decides whether it moves).
+- **One daemon per configuration file**: its socket is `<hash of the config's absolute path>.sock` in `$XDG_RUNTIME_DIR/devdock` (or `run` in the state directory), so `--config` never mixes two configurations. A lock file next to it allows one daemon; the directory is 0700, the socket 0600, and the daemon checks the peer's user ID.
+- The TUI and the commands that run things (`workspace start`, `task work`) start the daemon when none answers, in a session of its own with its output in `$XDG_STATE_HOME/devdock/daemon.log`. It exits after a minute with no process running and no client connected, on `devdock daemon stop` (which stops its processes, asking first unless `--yes`), and on SIGTERM, SIGHUP, or SIGINT (stopping its processes).
+- Protocol: JSON lines on the Unix socket, standard library only. A control connection carries calls matched by ID, with cancellation (the client still waits for the daemon's answer, so a cancelled workspace start reports its rollback); a result is sent with an error when there is one (a failed start still lists what it skipped). Errors keep the `app.Err...` sentinels and `*app.DependenciesError` for `errors.Is`/`errors.As`. Events and attach each use a connection of their own. A handshake carries the protocol version; a mismatch is refused with advice to run `devdock daemon restart`, never restarted on its own. Calls without a context time out after 10 s.
+- `app.Runtime` is the seven methods the task, orchestration, and project services use; `WorkspaceService` and the client implement it. `WorkspaceService.StopAll` stops everything and leaves the service usable.
+- Quitting the TUI asks: leave the processes running (`enter`, the default) or stop them all (`s`). Closing the terminal leaves them running. A lost connection to the daemon is reported in the TUI.
+- New commands: `process list [project [workspace]]`, `process logs <run> [-n N] [-f]`, `process stop <run> [--force] | --orphans`, `workspace stop <project> <workspace> [--force]`, `workspace start --detach`, `daemon run|status|stop|restart`. A run is `project/workspace/process#run`, or `project/workspace/process` for its latest. These commands never start a daemon: with none, nothing runs.
+- Configuration changes from the CLI ask a running daemon to reload; an open TUI's lists still change only after a restart.
+- With the orchestrator still in the TUI (M17b decides), several TUIs can share a daemon. One multi-agent run goes at a time per configuration: starting a run takes a lock next to the daemon's socket (`<hash>.sock.run.lock`), released when the run is paused or that TUI exits; another TUI is told a run goes on elsewhere. Otherwise two runs could start an agent on the same ready task.
+- Since the daemon remembers ended sessions, a TUI opened later sees them: the orchestrator does not run a task's criteria again if they already ran after the session ended (their evidence is newer), so evidence is not doubled.
+- **Crash recovery**: the daemon keeps a run registry (`<hash>.runs.json` in the state directory) of running processes with their PID, the start time from `/proc/<pid>/stat`, and the agent session they carry, rewritten on every change and every second. A new daemon, `process list`, and `daemon status` (also with no daemon) report a recorded process that still runs with the same start time as **orphaned**; it is never adopted and only stopped on request (`process stop --orphans`), by signalling its process group (SIGTERM, then SIGKILL after 10 s), checking before each signal that the leader is still the recorded process. A reused PID never matches; a zombie counts as ended. Agent sessions found in the registry are recorded as `unknown`.
+
+**Limitations:**
+- Crash recovery reads `/proc`, so it works on Linux only; elsewhere no orphan is reported.
+- A process started less than a second before the daemon was killed may be missing from the registry.
+- The multi-agent run pauses while the TUI is closed (M17b); its agents keep running.
+- Notifications need the TUI; nothing notifies while it is closed.

@@ -258,7 +258,7 @@ Acceptance:
 
 ### M17 — Supervisor Daemon (ADR-005, Option B)
 
-**Status:** next; **design first.** **When:** after M16. A design document and ADR are reviewed and approved before any code, because this changes process ownership.
+**Status:** M17a implemented (2026-11-26; ADR-026, design in `docs/design/M17-supervisor-daemon.md`). M17b (the orchestrator in the daemon) is decided after reviewing M17a. A design document and ADR are reviewed and approved before any code, because this changes process ownership.
 
 Why: processes and agents currently stop when the TUI exits, and the CLI cannot see what the TUI runs. M15 made the supervisor's screen and input plain data (`Screen`, `WriteTerminal`, `ResizeTerminal`), so the port can move behind a socket.
 

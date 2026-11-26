@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/helloEmsah/devdock/internal/domain"
@@ -398,6 +399,41 @@ func (s *WorkspaceService) StopProcess(ctx context.Context, id domain.ProcessID,
 		s.CancelRestart(st.Project, st.Workspace, st.Process)
 	}
 	return s.sup.Stop(ctx, id, opts)
+}
+
+// StopAll stops every running process and agent session at once, as quitting
+// does, but leaves the service usable. Pending restarts are cancelled first,
+// and a stopped process is not restarted.
+func (s *WorkspaceService) StopAll(ctx context.Context, opts StopOptions) error {
+	s.rt.mu.Lock()
+	for _, ps := range s.rt.procs {
+		if ps.timer != nil {
+			ps.timer.Stop()
+			ps.timer = nil
+			ps.rt.RestartAt = time.Time{}
+		}
+	}
+	s.rt.notify()
+	s.rt.mu.Unlock()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var errs []error
+	for _, st := range s.sup.List() {
+		if st.State.Terminal() {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := s.sup.Stop(ctx, st.ID, opts); err != nil {
+				mu.Lock()
+				errs = append(errs, err)
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // Processes returns all known runs in start order.

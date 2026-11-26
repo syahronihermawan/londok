@@ -75,6 +75,9 @@ type Options struct {
 	Notify string
 	// Notifier shows desktop notifications; nil disables them.
 	Notifier Notifier
+	// Notice is shown as the first message, for example about processes a
+	// daemon that ended left running.
+	Notice string
 }
 
 // Run shows the TUI until the user quits or ctx is cancelled. When the user
@@ -96,6 +99,9 @@ func Run(ctx context.Context, svc Service, opts Options, in *os.File, out *os.Fi
 	m.configPath, m.workDir, m.shell = opts.ConfigPath, opts.WorkDir, opts.Shell
 	m.sampler, m.gitInfo = opts.Sampler, opts.GitInfo
 	m.theme, m.mouse, m.notify, m.notifier = opts.Theme, opts.Mouse, opts.Notify, opts.Notifier
+	if opts.Notice != "" {
+		m.setMessage(opts.Notice, true)
+	}
 	if m.theme == "light" {
 		applyTheme(false)
 	}
@@ -519,6 +525,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	switch msg := msg.(type) {
 	case runStartMsg:
+		if g, ok := m.orch.(RunGuard); ok {
+			if err := g.BeginRun(); err != nil {
+				m.setMessage(err.Error(), true)
+				return m, nil
+			}
+		}
 		m.orch.ClearErrors()
 		m.runActive = true
 		m.setMessage("run started", false)
@@ -537,10 +549,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.waitEvent(), notice)
 
 	case eventsClosed:
-		// The supervisor shut down; nothing more will happen.
+		// The daemon went away (or shut down while stopping everything);
+		// nothing more will happen.
 		if m.quit == quitStopping {
 			return m, nil
 		}
+		m.setMessage("lost the connection to the DevDock daemon; quit and open DevDock again", true)
 
 	case depsNeededMsg:
 		row, e := msg.row, msg.entry
@@ -771,7 +785,9 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch m.quit {
 	case quitConfirm:
 		switch key {
-		case "y", "Y", "enter":
+		case "enter", "l":
+			return m, tea.Quit // the daemon keeps them running
+		case "s", "S":
 			m.quit = quitStopping
 			return m, m.shutdown()
 		case "n", "N", "esc", "q":

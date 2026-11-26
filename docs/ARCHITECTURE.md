@@ -34,7 +34,7 @@ The diagram shows dependency direction, not a requirement to create an interface
 
 ## 4. Package layout
 
-Current (M15):
+Current (M17a):
 
 ```text
 cmd/devdock/          entry point: signal-aware context, exit code
@@ -54,12 +54,14 @@ internal/
   procstat/           per-process-group CPU and memory from /proc (Linux only)
   detect/             process suggestions from package.json scripts and Makefile targets (reads files only)
   terminal/           terminal protocol for attach: mode tracking, detach key, raw proxy
+  daemon/             the daemon's socket protocol, server, client (implements app.Runtime and the
+                      TUI's service), lock, and run registry for crash recovery (ADR-026)
   tui/                Bubble Tea UI over app.WorkspaceService
   doctor/             environmental diagnostics
   cli/                Cobra commands; runs the TUI when started without arguments
 ```
 
-Ports are defined in the package that consumes them (`app.Supervisor`), not in a central `ports` package. The CLI wires the adapters (`supervisor.New`, the SQLite store, the Git adapter, the providers) into the `app` services and hands them to the TUI.
+Ports are defined in the package that consumes them (`app.Supervisor`, `app.Runtime`), not in a central `ports` package. The daemon (`devdock daemon run`) wires the supervisor and providers into an `app.WorkspaceService` and serves it on a Unix socket; the TUI and CLI wire a `daemon.Client` into the task, orchestration, and project services and hand it to the TUI.
 
 Ports stay in the consuming package; split packages only when one becomes hard to work in. Keep packages cohesive and avoid empty packages.
 
@@ -170,7 +172,7 @@ Never automatically merge agent changes in the initial design. Never delete a wo
 
 Configuration is file-based initially. Runtime metadata persistence can be introduced when required for process/session recovery and task history.
 
-Runtime ownership is decided in ADR-005: in the MVP the TUI process owns its children, and a background supervisor daemon is the future direction. The M2 supervisor must be addressed by IDs through commands and events, without exposing `*os.Process`, `*exec.Cmd`, or PTY file descriptors to the application or TUI layers.
+Runtime ownership is decided in ADR-005: in the MVP the TUI process owned its children; since ADR-026 a background daemon, one per configuration file, owns them. The M2 supervisor must be addressed by IDs through commands and events, without exposing `*os.Process`, `*exec.Cmd`, or PTY file descriptors to the application or TUI layers.
 
 Before claiming detached processes survive an application crash or restart, design a reliable ownership and recovery mechanism. A PID file alone is not sufficient proof that a process is still the same managed child; account for PID reuse and stale metadata.
 

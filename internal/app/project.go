@@ -63,7 +63,7 @@ type ProjectOptions struct {
 	// Workspaces and Tasks, if set, are given the new projects after each
 	// change, so a running DevDock uses them at once. Projects with running
 	// processes are then not removed.
-	Workspaces *WorkspaceService
+	Workspaces Runtime
 	Tasks      *TaskService
 	// Suggest finds processes in a project's own scripts.
 	Suggest func(dir string) []ProcessSuggestion
@@ -80,7 +80,7 @@ type ProjectService struct {
 	store     TaskStore // needed to update or remove projects
 	homeDir   func() (string, error)
 	getwd     func() (string, error)
-	ws        *WorkspaceService
+	ws        Runtime
 	tasks     *TaskService
 	suggest   func(dir string) []ProcessSuggestion
 	providers map[string]AgentProvider

@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/helloEmsah/devdock/internal/daemon"
 )
 
 // The test binary doubles as the processes started by `workspace start`.
@@ -79,10 +81,16 @@ func runTests(m *testing.M) int {
 		panic(err)
 	}
 	defer os.RemoveAll(dir)
-	for _, v := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"} {
+	for _, v := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"} {
 		os.Setenv(v, filepath.Join(dir, v))
 	}
 	os.Unsetenv("DEVDOCK_CONFIG")
+	// Commands start the DevDock daemon by running this executable: it then
+	// runs DevDock (mainEnv), and exits soon once nothing runs. Daemons
+	// still running at the end are stopped.
+	os.Setenv(mainEnv, "1")
+	os.Setenv("DEVDOCK_DAEMON_IDLE", "2s")
+	defer stopTestDaemons(filepath.Join(dir, "XDG_RUNTIME_DIR", "devdock"))
 	// Git commands must not use the developer's Git configuration.
 	for k, v := range map[string]string{
 		"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1",
@@ -366,5 +374,29 @@ func TestWorkspaceStartInOrder(t *testing.T) {
 	}
 	if !strings.Contains(res.out, "api: running (pid ") || strings.Count(res.out, "api: running (pid ") != 2 {
 		t.Errorf("api was not restarted once:\n%s", res.out)
+	}
+}
+
+// stopTestDaemons stops the daemons tests left running, with their processes.
+func stopTestDaemons(dir string) {
+	socks, _ := filepath.Glob(filepath.Join(dir, "*.sock"))
+	for _, sock := range socks {
+		c, err := daemon.Dial(sock, currentVersion())
+		if err != nil {
+			continue
+		}
+		c.StopDaemon()
+		c.Close()
+	}
+	deadline := time.Now().Add(shutdownTimeout)
+	for _, sock := range socks {
+		for time.Now().Before(deadline) {
+			c, err := daemon.Dial(sock, currentVersion())
+			if err != nil {
+				break
+			}
+			c.Close()
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 }

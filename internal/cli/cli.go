@@ -102,6 +102,7 @@ in that order. Run 'devdock doctor' to check your setup.`,
 		a.newProcessCommand(),
 		a.newAgentCommand(),
 		a.newTaskCommand(),
+		a.newDaemonCommand(),
 		newInternalCommand(),
 	)
 	return root

@@ -276,3 +276,29 @@ func TestOrchestratorRemembersEndedSessionsAcrossRestarts(t *testing.T) {
 		t.Errorf("readiness = %s", plan.Items[0].Readiness)
 	}
 }
+
+// The daemon remembers ended sessions, so a TUI opened later has another
+// orchestrator that sees them: it does not run their criteria again.
+func TestOrchestratorDoesNotVerifyTwice(t *testing.T) {
+	f := newOrchFixture(t, 2)
+	id := f.task(t, "x")
+	f.step(t)
+	f.endSession(t, id, 0)
+	f.step(t)
+	f.orch.Wait()
+	task, _ := f.svc.Task(bg, id)
+	first := task.Criteria[0].LastRun
+	if first == nil {
+		t.Fatal("criteria not verified after the session")
+	}
+
+	other := NewOrchestrator(f.svc, f.ws, 2)
+	if _, err := other.Step(bg, domain.TerminalSize{}); err != nil {
+		t.Fatal(err)
+	}
+	other.Wait()
+	task, _ = f.svc.Task(bg, id)
+	if again := task.Criteria[0].LastRun; !again.At.Equal(first.At) {
+		t.Errorf("criteria verified again at %s, after %s", again.At, first.At)
+	}
+}

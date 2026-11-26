@@ -100,3 +100,18 @@ func DataDir(getenv func(string) string, homeDir func() (string, error)) (string
 	}
 	return filepath.Join(home, ".local", "share", "devdock"), nil
 }
+
+// RuntimeDir returns the directory for the daemon's socket:
+// $XDG_RUNTIME_DIR/devdock if XDG_RUNTIME_DIR is absolute (it is private to
+// the user and cleared at logout), otherwise "run" in the state directory.
+// It does not create the directory.
+func RuntimeDir(getenv func(string) string, homeDir func() (string, error)) (string, error) {
+	if xdg := getenv("XDG_RUNTIME_DIR"); xdg != "" && filepath.IsAbs(xdg) {
+		return filepath.Join(xdg, "devdock"), nil
+	}
+	state, err := StateDir(getenv, homeDir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(state, "run"), nil
+}

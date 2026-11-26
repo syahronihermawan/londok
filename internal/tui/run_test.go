@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -197,5 +198,43 @@ func TestRunConfirmationShowsHeadlessTerms(t *testing.T) {
 	m.Update(press(m, char('R'))())
 	if view := ansi.Strip(m.render()); !strings.Contains(view, "T9 cleanup — dev/bot, headless, permission mode acceptEdits, budget $0.5") {
 		t.Errorf("confirmation:\n%s", view)
+	}
+}
+
+// guardedOrch refuses to begin while busy.
+type guardedOrch struct {
+	*fakeOrch
+	busy         bool
+	begun, ended int
+}
+
+func (g *guardedOrch) BeginRun() error {
+	if g.busy {
+		return errors.New("a multi-agent run is going on in another DevDock")
+	}
+	g.begun++
+	return nil
+}
+
+func (g *guardedOrch) EndRun() { g.ended++ }
+
+// A run starts only if no other DevDock runs one, and pausing lets another
+// start.
+func TestRunGuard(t *testing.T) {
+	m, orch, _ := runModel(t)
+	g := &guardedOrch{fakeOrch: orch, busy: true}
+	m.orch = g
+	m.Update(runStartMsg{})
+	if m.runActive || !m.messageIsErr || !strings.Contains(m.message, "another DevDock") || orch.cleared != 0 {
+		t.Fatalf("started while another run goes on: active=%v message=%q", m.runActive, m.message)
+	}
+	g.busy = false
+	m.Update(runStartMsg{})
+	if !m.runActive || g.begun != 1 {
+		t.Fatalf("did not start: active=%v begun=%d", m.runActive, g.begun)
+	}
+	press(m, char('R'))
+	if m.runActive || g.ended != 1 {
+		t.Errorf("pause: active=%v ended=%d", m.runActive, g.ended)
 	}
 }

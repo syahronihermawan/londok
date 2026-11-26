@@ -380,3 +380,23 @@ func TestColorEnv(t *testing.T) {
 		t.Errorf("user NO_COLOR: env = %v", env)
 	}
 }
+
+// StopAll stops every running process and leaves the service usable.
+func TestStopAll(t *testing.T) {
+	dir := t.TempDir()
+	svc := newService(t, &fakeSupervisor{}, managed("a", dir), managed("b", dir))
+	if _, err := svc.StartWorkspace(context.Background(), "app", "dev", StartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.StopAll(context.Background(), StopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range svc.Processes() {
+		if !st.State.Terminal() {
+			t.Errorf("%s still %s", st.ID, st.State)
+		}
+	}
+	if _, err := svc.StartProcess(context.Background(), "app", "dev", "a", StartOptions{}); err != nil {
+		t.Errorf("start after StopAll: %v", err)
+	}
+}

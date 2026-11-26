@@ -37,11 +37,11 @@ func (a *program) withProjects(cmd *cobra.Command, f func(svc *app.ProjectServic
 	})
 }
 
-// done reports a change and that a running DevDock sees it after a restart.
-func done(cmd *cobra.Command, format string, args ...any) {
+// done reports a change and has a running daemon read it.
+func (a *program) done(cmd *cobra.Command, format string, args ...any) {
 	out := cmd.OutOrStdout()
 	fmt.Fprintf(out, format+"\n", args...)
-	fmt.Fprintln(out, restartNote)
+	a.printReloadNote(out)
 }
 
 // dashArgs splits positional arguments at "--": before it are names, after
@@ -77,7 +77,7 @@ devdock process add.`,
 				if err := svc.AddWorkspace(cmd.Context(), args[0], app.NewWorkspace{Name: args[1], Shell: a.shell(), NoAgent: noAgent}); err != nil {
 					return err
 				}
-				done(cmd, "Added workspace %s/%s.", args[0], args[1])
+				a.done(cmd, "Added workspace %s/%s.", args[0], args[1])
 				return nil
 			})
 		},
@@ -98,7 +98,7 @@ files are touched. A workspace used by open tasks is not removed.`,
 				if err := svc.RemoveWorkspace(cmd.Context(), args[0], args[1]); err != nil {
 					return err
 				}
-				done(cmd, "Removed workspace %s/%s.", args[0], args[1])
+				a.done(cmd, "Removed workspace %s/%s.", args[0], args[1])
 				return nil
 			})
 		},
@@ -212,8 +212,9 @@ func describeProcess(spec app.ProcessSpec) string {
 }
 
 func (a *program) newProcessCommand() *cobra.Command {
-	return newGroupCommand("process", "Add, edit, and remove processes", a.newProcessAddCommand(), a.newProcessEditCommand(),
-		a.newProcessRemoveCommand(), a.newProcessSuggestCommand())
+	return newGroupCommand("process", "List, follow, and stop running processes; add, edit, and remove them",
+		a.newProcessListCommand(), a.newProcessLogsCommand(), a.newProcessStopCommand(),
+		a.newProcessAddCommand(), a.newProcessEditCommand(), a.newProcessRemoveCommand(), a.newProcessSuggestCommand())
 }
 
 func (a *program) newProcessAddCommand() *cobra.Command {
@@ -270,7 +271,7 @@ devdock process suggest); the name defaults to the script's.`,
 				if _, err := svc.SaveProcess(cmd.Context(), project, ws, "", spec); err != nil {
 					return err
 				}
-				done(cmd, "Added process %s to %s/%s: %s", spec.Name, project, ws, describeProcess(spec))
+				a.done(cmd, "Added process %s to %s/%s: %s", spec.Name, project, ws, describeProcess(spec))
 				return nil
 			})
 		},
@@ -318,7 +319,7 @@ kept, comments inside it are dropped.`,
 				if _, err := svc.SaveProcess(cmd.Context(), project, ws, name, spec); err != nil {
 					return err
 				}
-				done(cmd, "Saved process %s in %s/%s: %s", spec.Name, project, ws, describeProcess(spec))
+				a.done(cmd, "Saved process %s in %s/%s: %s", spec.Name, project, ws, describeProcess(spec))
 				return nil
 			})
 		},
@@ -337,7 +338,7 @@ func (a *program) newProcessRemoveCommand() *cobra.Command {
 				if err := svc.RemoveProcess(cmd.Context(), args[0], args[1], args[2]); err != nil {
 					return err
 				}
-				done(cmd, "Removed process %s from %s/%s.", args[2], args[0], args[1])
+				a.done(cmd, "Removed process %s from %s/%s.", args[2], args[0], args[1])
 				return nil
 			})
 		},
@@ -517,7 +518,7 @@ are asked, and scripts must pass --yes. bypassPermissions is never allowed.`,
 				if _, err := svc.SaveAgent(cmd.Context(), args[0], args[1], "", spec); err != nil {
 					return err
 				}
-				done(cmd, "Added agent %s to %s/%s (%s, permission mode %s).", spec.Name, args[0], args[1], spec.Mode, spec.PermissionMode)
+				a.done(cmd, "Added agent %s to %s/%s (%s, permission mode %s).", spec.Name, args[0], args[1], spec.Mode, spec.PermissionMode)
 				return nil
 			})
 		},
@@ -560,7 +561,7 @@ agent do more without asking than before are confirmed, as for agent add.`,
 				if spec.MaxBudgetUSD > 0 {
 					budget = ", budget $" + strconv.FormatFloat(spec.MaxBudgetUSD, 'f', -1, 64)
 				}
-				done(cmd, "Saved agent %s in %s/%s (%s, permission mode %s%s).", spec.Name, args[0], args[1], spec.Mode, spec.PermissionMode, budget)
+				a.done(cmd, "Saved agent %s in %s/%s (%s, permission mode %s%s).", spec.Name, args[0], args[1], spec.Mode, spec.PermissionMode, budget)
 				return nil
 			})
 		},
@@ -579,7 +580,7 @@ func (a *program) newAgentRemoveCommand() *cobra.Command {
 				if err := svc.RemoveAgent(cmd.Context(), args[0], args[1], args[2]); err != nil {
 					return err
 				}
-				done(cmd, "Removed agent %s from %s/%s.", args[2], args[0], args[1])
+				a.done(cmd, "Removed agent %s from %s/%s.", args[2], args[0], args[1])
 				return nil
 			})
 		},
