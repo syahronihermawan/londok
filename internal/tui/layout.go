@@ -468,10 +468,16 @@ func (m *model) mainPane(w, h int) string {
 	}
 	if shown, ok := m.screenProcess(); ok {
 		if lines, ok := m.screenLines(shown.ID, w-2, innerH); ok {
+			if m.screenScroll > 0 {
+				title += fmt.Sprintf(" · scrolled %d lines · end: follow", m.screenScroll)
+			}
 			if m.typing == shown.ID {
 				return box("TYPING · "+title+" · "+terminal.DetachKeyName+": leave", right, lines, w, h, true)
 			}
 			hint := " · pgup: log"
+			if m.screen != nil && !m.screen.AltScreen {
+				hint = " · pgup: scroll back"
+			}
 			if shown.State == domain.StateRunning {
 				hint = " · enter: type · a: attach" + hint
 			}
@@ -513,6 +519,9 @@ func (m *model) footer(w int) string {
 	if m.searching {
 		return m.search.View() + "\n" + faint.Render(ansi.Truncate("enter filter · esc cancel", w, "…"))
 	}
+	if m.prompting {
+		return m.prompt.View() + "\n" + faint.Render(ansi.Truncate("enter send · esc cancel", w, "…"))
+	}
 	msg := m.message
 	style := lipgloss.NewStyle().Foreground(colorGreen)
 	switch {
@@ -534,7 +543,7 @@ func (m *model) workspaceHints() string {
 	case paneTasks:
 		return "enter open task · t tasks view · 1-4 pane · ? help · q quit"
 	}
-	return "enter start/type · a attach · d stop · e edit · i info · / filter · w wrap · z zoom · 1-4 pane · ? help · q quit"
+	return "enter start/type · a attach · p prompt · d stop · e edit · i info · / filter · w wrap · z zoom · 1-4 pane · ? help · q quit"
 }
 
 func (m *model) startSearch() {

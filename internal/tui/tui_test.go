@@ -124,7 +124,7 @@ func (f *fakeService) Attach(_ context.Context, id domain.ProcessID, size domain
 
 func (f *fakeService) Subscribe(int) app.Subscription { return f.sub }
 
-func (f *fakeService) Screen(id domain.ProcessID) (app.TerminalScreen, error) {
+func (f *fakeService) Screen(id domain.ProcessID, scroll int) (app.TerminalScreen, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	rows, ok := f.screens[id]
@@ -133,6 +133,9 @@ func (f *fakeService) Screen(id domain.ProcessID) (app.TerminalScreen, error) {
 	}
 	scr := f.screen
 	scr.Rows = rows
+	if !scr.AltScreen {
+		scr.Scroll = max(0, min(scroll, scr.ScrollbackLen))
+	}
 	return scr, nil
 }
 

@@ -268,9 +268,33 @@ projects:
 		t.Errorf("process list missing:\n%s", screen)
 	}
 
-	// Reattach: recent output is replayed.
+	// Paste many lines into it, then scroll back through its scrollback to
+	// its first line, and return to the bottom.
+	s.send("\r")
+	s.waitFor("TYPING · shell")
+	var pasted strings.Builder
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&pasted, "l%d\n", i)
+	}
+	s.send("\x1b[200~" + pasted.String() + "\x1b[201~")
+	s.waitFor("got: l40")
+	s.send("\x1d")
+	s.waitFor("enter start/type")
+	s.send("\x1b[H") // home
+	s.waitFor("· scrolled ", "tty=true size=66x25")
+	s.send("G")
+	s.waitFor("got: l40")
+
+	// p sends one line without typing mode.
+	s.send("p")
+	s.waitFor("shell>", "enter send · esc cancel")
+	s.send("hi\r")
+	s.waitFor("sent to shell", "got: hi")
+
+	// Reattach: recent output is replayed (the banner has scrolled off
+	// behind it).
 	s.send("a")
-	s.waitFor("[devdock] attached", "got: hello")
+	s.waitFor("got: hi")
 	s.send("exit 0\r")
 	s.waitFor("shell exited", "Workspaces")
 

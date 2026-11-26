@@ -8,14 +8,17 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
 )
 
 // A running interactive process is shown as its terminal screen, fitted to
-// the main pane; scrolling up or filtering shows its line log instead.
+// the main pane; for a full-screen program (no scrollback), scrolling up or
+// filtering shows its line log instead.
 func TestScreenInMainPane(t *testing.T) {
 	shell := running("app", "dev", "shell", 2, domain.ModeInteractive)
 	svc := &fakeService{
+		screen:   app.TerminalScreen{AltScreen: true},
 		statuses: []domain.ProcessStatus{shell},
 		logs:     map[domain.ProcessID][]domain.LogLine{shell.ID: repeatLog("log line", 60)},
 		screens:  map[domain.ProcessID][]string{shell.ID: {"\x1b[1mprompt>\x1b[m drawn in place\x1b]8;;http://x\x07link\x1b]8;;\x07", "second row"}},
@@ -100,4 +103,58 @@ func repeatLog(text string, n int) []domain.LogLine {
 		lines[i] = domain.LogLine{Text: text, Stream: domain.StreamStdout}
 	}
 	return lines
+}
+
+// A program on the main screen (a shell) scrolls back through its
+// scrollback with pgup, home, and the wheel; end and typing return.
+func TestScreenScrollback(t *testing.T) {
+	shell := running("app", "dev", "shell", 2, domain.ModeInteractive)
+	svc := &fakeService{
+		screen:   app.TerminalScreen{ScrollbackLen: 100},
+		statuses: []domain.ProcessStatus{shell},
+		logs:     map[domain.ProcessID][]domain.LogLine{shell.ID: repeatLog("log line", 60)},
+		screens:  map[domain.ProcessID][]string{shell.ID: {"$ make test"}},
+	}
+	m := newTestModel(t, svc)
+	press(m, keyTab, keyDown)
+
+	press(m, tea.KeyPressMsg{Code: tea.KeyPgUp})
+	view := ansi.Strip(m.render())
+	if m.screenScroll != m.logHeight()-1 || !strings.Contains(view, "scrolled 34 lines · end: follow") || strings.Contains(view, "log line") {
+		t.Errorf("pgup: screenScroll=%d\n%s", m.screenScroll, view)
+	}
+	press(m, tea.KeyPressMsg{Code: tea.KeyHome})
+	if m.screenScroll != 100 {
+		t.Errorf("home: screenScroll=%d, want the top (100)", m.screenScroll)
+	}
+	g := m.geometry()
+	m.Update(tea.MouseWheelMsg{X: g.leftW + 5, Y: 5, Button: tea.MouseWheelDown})
+	if m.screenScroll != 97 {
+		t.Errorf("wheel down: screenScroll=%d, want 97", m.screenScroll)
+	}
+	press(m, char('G'))
+	if m.screenScroll != 0 || strings.Contains(ansi.Strip(m.render()), "scrolled") {
+		t.Errorf("end: screenScroll=%d", m.screenScroll)
+	}
+
+	// While typing, the wheel scrolls back too, and a key returns.
+	press(m, keyEnter)
+	m.Update(tea.MouseWheelMsg{X: g.leftW + 5, Y: 5, Button: tea.MouseWheelUp})
+	if m.screenScroll != 3 {
+		t.Errorf("wheel while typing: screenScroll=%d, want 3", m.screenScroll)
+	}
+	press(m, char('x'))
+	if m.screenScroll != 0 {
+		t.Errorf("typing did not return to the bottom: screenScroll=%d", m.screenScroll)
+	}
+	// The line log is still a filter away.
+	m.stopTyping()
+	press(m, char('/'))
+	for _, r := range "log" {
+		press(m, char(r))
+	}
+	press(m, keyEnter)
+	if view := ansi.Strip(m.render()); !strings.Contains(view, "log line") {
+		t.Errorf("the filter should show the line log:\n%s", view)
+	}
 }

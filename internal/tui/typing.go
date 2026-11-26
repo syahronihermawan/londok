@@ -93,6 +93,7 @@ func (m *model) inputModes() app.TerminalInputModes {
 // quickly when the program does not read, so they run in Update, which
 // keeps keys in order.
 func (m *model) sendInput(p []byte) tea.Cmd {
+	m.screenScroll = 0 // as in a terminal, typing shows the bottom again
 	if err := m.svc.WriteTerminal(m.typing, p); err != nil {
 		m.stopTyping()
 		m.setMessage(err.Error(), true)

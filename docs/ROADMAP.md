@@ -244,21 +244,21 @@ Order and timing: one milestone at a time, each reviewed before the next starts.
 
 ### M16 — Stabilize and Small UX
 
-**Status:** planned. **When:** next; it is small and lowers daily friction and test noise before the daemon.
+**Status:** implemented (2026-11-26). Decisions in ADR-025. **When:** it came first, being small and lowering daily friction and test noise before the daemon.
 
 Scope:
 - fix the intermittent `TestTUIMouseAndAgents` failure under `-race` (a click is sometimes never handled; it already failed before M15);
-- scrollback for interactive programs that do not ask for mouse events (shells, test runners): the emulator keeps about 1000 lines, and the wheel or `pgup` scrolls them in the pane instead of switching to the line log;
+- scrollback for interactive programs that do not ask for mouse events (shells, test runners): the emulator keeps 500 lines (1000 measured too costly; see ADR-025), and the wheel or `pgup` scrolls them in the pane instead of switching to the line log;
 - send a one-line prompt to an interactive agent without entering typing mode.
 
 Acceptance:
-- the CLI end-to-end tests pass repeatedly under `-race`;
+- the CLI end-to-end tests pass repeatedly under `-race` (separate `-count=1` runs; see ADR-025);
 - a shell's earlier output can be scrolled back in the pane; memory per process stays bounded;
 - a prompt reaches the agent exactly as if typed, through `WriteTerminal`.
 
 ### M17 — Supervisor Daemon (ADR-005, Option B)
 
-**Status:** planned; **design first.** **When:** after M16. A design document and ADR are reviewed and approved before any code, because this changes process ownership.
+**Status:** next; **design first.** **When:** after M16. A design document and ADR are reviewed and approved before any code, because this changes process ownership.
 
 Why: processes and agents currently stop when the TUI exits, and the CLI cannot see what the TUI runs. M15 made the supervisor's screen and input plain data (`Screen`, `WriteTerminal`, `ResizeTerminal`), so the port can move behind a socket.
 

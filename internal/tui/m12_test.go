@@ -344,3 +344,18 @@ func TestThemeSetting(t *testing.T) {
 		t.Errorf("logo = %q", ansi.Strip(logo()))
 	}
 }
+
+// Before the terminal's size is known nothing is drawn, so no frame shows a
+// layout for a guessed size.
+func TestNoFrameBeforeSize(t *testing.T) {
+	svc := &fakeService{}
+	svc.sub = fakeSub{ch: make(chan domain.ProcessEvent, 1)}
+	m := newModel(context.Background(), svc, testProjects, svc.sub)
+	if v := m.View(); v.Content != "" || !v.AltScreen {
+		t.Errorf("drew %q before the first WindowSizeMsg", v.Content)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	if v := m.View(); !strings.Contains(v.Content, "Workspaces") {
+		t.Error("nothing drawn once the size is known")
+	}
+}

@@ -81,6 +81,11 @@ type TerminalScreen struct {
 	CursorX, CursorY int
 	CursorVisible    bool
 	Input            TerminalInputModes
+	// AltScreen is set while the program uses the alternate screen, which
+	// has no scrollback. ScrollbackLen is how many lines can be scrolled
+	// back; Scroll is how far Rows are, after clamping.
+	AltScreen             bool
+	ScrollbackLen, Scroll int
 }
 
 // TerminalInputModes are the modes a program set that change how keys
@@ -113,8 +118,9 @@ type Supervisor interface {
 	// Attach connects to a running interactive process. Only one session may
 	// be attached to a process at a time.
 	Attach(ctx context.Context, id domain.ProcessID, size domain.TerminalSize) (TerminalSession, error)
-	// Screen returns what an interactive process's terminal shows.
-	Screen(id domain.ProcessID) (TerminalScreen, error)
+	// Screen returns what an interactive process's terminal shows, scrolled
+	// back scroll lines into its scrollback.
+	Screen(id domain.ProcessID, scroll int) (TerminalScreen, error)
 	// WriteTerminal sends input to an interactive process, as if typed. It
 	// fails rather than waits when the program does not read its input, and
 	// returns ErrAlreadyAttached while a session is attached.

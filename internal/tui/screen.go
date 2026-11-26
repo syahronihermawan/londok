@@ -72,12 +72,29 @@ func (m *model) refreshScreen() {
 	if st.State == domain.StateRunning {
 		_ = m.svc.ResizeTerminal(st.ID, m.screenSize())
 	}
-	scr, err := m.svc.Screen(st.ID)
+	scr, err := m.svc.Screen(st.ID, m.screenScroll)
 	if err != nil {
 		m.screen, m.screenID = nil, ""
 		return
 	}
-	m.screen, m.screenID = &scr, st.ID
+	m.screen, m.screenID, m.screenScroll = &scr, st.ID, scr.Scroll
+}
+
+// scrollbackTop scrolls as far back as the scrollback goes.
+const scrollbackTop = 1 << 30
+
+// scrollScreen scrolls the shown screen n lines back into its scrollback
+// (forward if n is negative), as a terminal scrolls a shell. It reports
+// false when the shown process has no scrollback: none is shown, or the
+// program uses the alternate screen (full-screen programs scroll their own
+// view, by the wheel when they ask for it).
+func (m *model) scrollScreen(n int) bool {
+	if _, ok := m.screenProcess(); !ok || m.screen == nil || m.screen.AltScreen {
+		return false
+	}
+	m.screenScroll = clamp(m.screenScroll+n, 0, m.screen.ScrollbackLen)
+	m.refreshScreen()
+	return true
 }
 
 // screenLines renders the screen of the shown process for the main pane,

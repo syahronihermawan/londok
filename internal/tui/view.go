@@ -19,7 +19,14 @@ const (
 )
 
 func (m *model) View() tea.View {
-	v := tea.NewView(m.render())
+	// Nothing is drawn before the terminal's size is known: a first frame
+	// at a guessed size would flash a different layout (and put things
+	// where a click on that frame no longer lands).
+	content := ""
+	if m.width > 0 && m.height > 0 {
+		content = m.render()
+	}
+	v := tea.NewView(content)
 	v.AltScreen = true
 	v.ReportFocus = true
 	if m.mouse {

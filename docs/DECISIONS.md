@@ -398,5 +398,21 @@ This file records decisions that shape the initial product. Add a dated entry wh
 
 **Limitations:**
 - Kitty keyboard flags other than "disambiguate" (such as reporting all keys as escape codes) are not supported; keys they would change are sent as without them.
-- Clicks and drags are not sent to the program, only the wheel. A program without mouse events (a shell) has no scrollback in the pane; its line log is shown when scrolled.
+- Clicks and drags are not sent to the program, only the wheel. (A program without mouse events, such as a shell, scrolls back through its scrollback since ADR-025.)
 - Keys that the user's terminal does not report distinctly to DevDock (for example Shift+Enter in a terminal without the kitty protocol) cannot be sent; Alt+Enter also gives a newline in Claude Code.
+
+## ADR-025: Scrollback, one-line prompts, and a startup fix (M16)
+
+**Status:** Accepted (2026-11-26)
+
+**Decisions:**
+- The TUI draws nothing until it knows the terminal's size. It used to draw a first frame for a guessed 100×30 terminal, which flashed a different layout and made `TestTUIMouseAndAgents` click where that frame, not the real one, had the agent's row (the test failed intermittently under `-race`, also before M15).
+- Each interactive run's emulator keeps a scrollback of 500 lines on the main screen; the alternate screen has none. `Screen` takes how far to scroll back and reports the scrollback's length, whether the alternate screen is in use, and the scroll applied. The supervisor now guards a plain `vt.Emulator` with its own mutex, so the screen and its scrollback are read together.
+- Measured cost: the emulator keeps each cell with its style, about 7 KB per line of typical output and 25 KB per full 200-column line, so 500 lines cost about 4–13 MB per run that writes to the main screen. Full-screen programs (Claude Code, vim) add nothing. 1000 lines (12–32 MB) was judged too much.
+- In the main pane, a program on the main screen (a shell, a test runner) scrolls back with `pgup`/`pgdn`, `home`, and the wheel, also while typing; `end`/`G` and typing return to the bottom; the title says how far it is scrolled. A program that asks for mouse events still gets the wheel (ADR-024). For full-screen programs, `pgup` still shows the line log; for every program, the filter (`/`) does.
+- `p` sends one line to a running shell or interactive agent, without typing mode: pasted (bracketed if the program asked) and followed by Enter, through `WriteTerminal`. It is refused while the agent asks for permission, checked when the prompt opens and again when it is sent, because text sent to a permission dialog could answer it. TUI only, until a daemon lets the CLI reach sessions (M17).
+- Text inputs (the filter and the prompt) now take every key, including `q`, `?`, and `m`, which were caught by the global keys before (so a filter could not contain them).
+
+**Limitations:**
+- Scrollback lines keep the width they were written at; after a resize they are cut, not reflowed.
+- The CLI tests share a temporary task database set up in `TestMain`, so `go test -count=N` with N > 1 fails on tasks left by the previous run; repeat with separate `-count=1` runs.

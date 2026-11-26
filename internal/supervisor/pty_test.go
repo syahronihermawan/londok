@@ -15,8 +15,8 @@ import (
 	"github.com/helloEmsah/devdock/internal/domain"
 )
 
-func interactiveSpec(t *testing.T, name, mode string, size domain.TerminalSize) app.LaunchSpec {
-	spec := helperSpec(t, name, mode)
+func interactiveSpec(t *testing.T, name, mode string, size domain.TerminalSize, args ...string) app.LaunchSpec {
+	spec := helperSpec(t, name, mode, args...)
 	spec.Mode = domain.ModeInteractive
 	spec.TerminalSize = size
 	return spec
@@ -92,7 +92,7 @@ func waitScreen(t *testing.T, s *Supervisor, id domain.ProcessID, what string, o
 	t.Helper()
 	var rows []string
 	waitFor(t, what, 10*time.Second, func() bool {
-		scr, err := s.Screen(id)
+		scr, err := s.Screen(id, 0)
 		rows = scr.Rows
 		return err == nil && ok(rows)
 	})
@@ -116,7 +116,7 @@ func TestScreen(t *testing.T) {
 	if got := ansi.Strip(rows[2]); !strings.HasPrefix(got, "    drawn") {
 		t.Errorf("row 3 = %q", got)
 	}
-	scr, _ := s.Screen(id)
+	scr, _ := s.Screen(id, 0)
 	if scr.CursorX != 0 || scr.CursorY != 4 || !scr.CursorVisible {
 		t.Errorf("cursor at %d,%d visible=%v; want 0,4 visible", scr.CursorX, scr.CursorY, scr.CursorVisible)
 	}
@@ -149,21 +149,52 @@ func TestScreen(t *testing.T) {
 	if err := s.ResizeTerminal(id, domain.TerminalSize{Cols: 30, Rows: 10}); !errors.Is(err, app.ErrNotRunning) {
 		t.Errorf("ResizeTerminal after exit = %v, want ErrNotRunning", err)
 	}
-	if scr, err := s.Screen(id); err != nil || !screenHas(0, "reply=")(scr.Rows) {
+	if scr, err := s.Screen(id, 0); err != nil || !screenHas(0, "reply=")(scr.Rows) {
 		t.Errorf("Screen after exit = %q, %v; want the last screen", scr.Rows, err)
+	}
+}
+
+// Lines that scrolled off the screen are kept, and the screen can be read
+// scrolled back into them; the alternate screen has no scrollback.
+func TestScreenScrollback(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "flood", domain.TerminalSize{Cols: 40, Rows: 10}, "100"))
+	waitScreen(t, s, id, "the last line", screenHas(8, "line 99"))
+	row := func(scr app.TerminalScreen, i int) string { return strings.TrimSpace(ansi.Strip(scr.Rows[i])) }
+
+	scr, _ := s.Screen(id, 0)
+	if scr.ScrollbackLen != 91 || scr.Scroll != 0 || scr.AltScreen || row(scr, 0) != "line 91" {
+		t.Errorf("not scrolled: scrollback %d, scroll %d, alt %v, first row %q", scr.ScrollbackLen, scr.Scroll, scr.AltScreen, row(scr, 0))
+	}
+	scr, _ = s.Screen(id, 5)
+	if scr.Scroll != 5 || len(scr.Rows) != 10 || row(scr, 0) != "line 86" || row(scr, 5) != "line 91" {
+		t.Errorf("scrolled 5: scroll %d, %d rows, rows 0 and 5: %q, %q", scr.Scroll, len(scr.Rows), row(scr, 0), row(scr, 5))
+	}
+	scr, _ = s.Screen(id, 1000)
+	if scr.Scroll != 91 || row(scr, 0) != "line 0" {
+		t.Errorf("scrolled to the top: scroll %d, first row %q", scr.Scroll, row(scr, 0))
+	}
+	if scr, _ = s.Screen(id, -3); scr.Scroll != 0 {
+		t.Errorf("negative scroll = %d", scr.Scroll)
+	}
+
+	full := mustStart(t, s, interactiveSpec(t, "editor", "fullscreen", domain.TerminalSize{Cols: 40, Rows: 10}))
+	waitScreen(t, s, full, "the full-screen program", screenHas(0, "screen"))
+	if scr, _ := s.Screen(full, 5); !scr.AltScreen || scr.ScrollbackLen != 0 || scr.Scroll != 0 {
+		t.Errorf("alternate screen: alt %v, scrollback %d, scroll %d", scr.AltScreen, scr.ScrollbackLen, scr.Scroll)
 	}
 }
 
 func TestScreenErrors(t *testing.T) {
 	s := newSupervisor(t, testOptions(t))
 	id := mustStart(t, s, helperSpec(t, "web", "sleep"))
-	if _, err := s.Screen(id); !errors.Is(err, app.ErrNotInteractive) {
+	if _, err := s.Screen(id, 0); !errors.Is(err, app.ErrNotInteractive) {
 		t.Errorf("Screen of a managed process = %v", err)
 	}
 	if err := s.ResizeTerminal(id, domain.TerminalSize{Cols: 80, Rows: 24}); !errors.Is(err, app.ErrNotInteractive) {
 		t.Errorf("ResizeTerminal of a managed process = %v", err)
 	}
-	if _, err := s.Screen("app/dev/none#1"); !errors.Is(err, app.ErrNotFound) {
+	if _, err := s.Screen("app/dev/none#1", 0); !errors.Is(err, app.ErrNotFound) {
 		t.Errorf("Screen of an unknown process = %v", err)
 	}
 }

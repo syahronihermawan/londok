@@ -81,7 +81,7 @@ func (f *fakeSupervisor) Shutdown(context.Context) error                       {
 func (f *fakeSupervisor) Attach(context.Context, domain.ProcessID, domain.TerminalSize) (TerminalSession, error) {
 	return nil, ErrNotInteractive
 }
-func (f *fakeSupervisor) Screen(domain.ProcessID) (TerminalScreen, error) {
+func (f *fakeSupervisor) Screen(domain.ProcessID, int) (TerminalScreen, error) {
 	return TerminalScreen{}, ErrNotInteractive
 }
 func (f *fakeSupervisor) WriteTerminal(domain.ProcessID, []byte) error { return ErrNotInteractive }

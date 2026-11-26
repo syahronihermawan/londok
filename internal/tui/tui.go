@@ -34,7 +34,7 @@ type Service interface {
 	StopProcess(ctx context.Context, id domain.ProcessID, opts app.StopOptions) error
 	Logs(id domain.ProcessID, maxLines int) ([]domain.LogLine, error)
 	Attach(ctx context.Context, id domain.ProcessID, size domain.TerminalSize) (app.TerminalSession, error)
-	Screen(id domain.ProcessID) (app.TerminalScreen, error)
+	Screen(id domain.ProcessID, scroll int) (app.TerminalScreen, error)
 	ResizeTerminal(id domain.ProcessID, size domain.TerminalSize) error
 	WriteTerminal(id domain.ProcessID, p []byte) error
 	StartAgent(ctx context.Context, project, workspace, agent string, opts app.StartOptions) (domain.AgentID, error)
@@ -226,6 +226,12 @@ type model struct {
 	out       outputView
 	searching bool
 	search    textinput.Model
+	// prompting is set while a one-line prompt for promptID is typed
+	// (prompt.go).
+	prompting  bool
+	prompt     textinput.Model
+	promptID   domain.ProcessID
+	promptName string
 
 	// statuses holds the latest run of each process definition, keyed by
 	// "project/workspace/process".
@@ -244,6 +250,9 @@ type model struct {
 	// one (screen.go).
 	screen   *app.TerminalScreen
 	screenID domain.ProcessID
+	// screenScroll is how many lines the screen is scrolled back into its
+	// scrollback; 0 shows the screen as the program draws it.
+	screenScroll int
 	// typing is the process keys are sent to, in typing mode (typing.go);
 	// typeArmed marks a single Ctrl-] press, the armSeq-th.
 	typing    domain.ProcessID
@@ -303,6 +312,7 @@ func newModel(ctx context.Context, svc Service, projects []domain.Project, sub a
 	m.rows = buildRows(projects, m.collapsed)
 	m.search = textinput.New()
 	m.search.Prompt = "/"
+	m.prompt = textinput.New()
 	m.refreshStatuses()
 	m.refreshAgents()
 	m.loadLogs()
@@ -414,7 +424,7 @@ func (m *model) entryStatus(row wsRow, e entry) (domain.ProcessStatus, bool) {
 }
 
 func (m *model) loadLogs() {
-	m.logs, m.logScroll = nil, 0
+	m.logs, m.logScroll, m.screenScroll = nil, 0, 0
 	defer m.refreshScreen()
 	_, _, st, ok := m.selectedProcess()
 	if !ok {
@@ -488,6 +498,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.PasteMsg:
 			return m, m.cform.update(m, msg)
 		}
+	}
+	if paste, ok := msg.(tea.PasteMsg); ok && m.prompting {
+		return m, m.handlePromptMsg(paste)
 	}
 	if m.form != nil {
 		switch msg := msg.(type) {
@@ -772,6 +785,13 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	// Text inputs take every key, including the global ones below.
+	if m.searching && m.view == viewWorkspaces {
+		return m, m.handleSearchKey(msg)
+	}
+	if m.prompting && m.view == viewWorkspaces {
+		return m, m.handlePromptMsg(msg)
+	}
 
 	switch key {
 	case "q", "ctrl+c":
@@ -796,9 +816,6 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.view == viewRun {
 		return m.handleRunKey(key)
-	}
-	if m.searching {
-		return m, m.handleSearchKey(msg)
 	}
 	switch key {
 	case "t":
@@ -836,13 +853,20 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		m.move(1)
 	case "pgup":
-		m.scrollLogs(m.logHeight() - 1)
+		if !m.scrollScreen(m.logHeight() - 1) {
+			m.scrollLogs(m.logHeight() - 1)
+		}
 	case "pgdown":
-		m.scrollLogs(-(m.logHeight() - 1))
+		if !m.scrollScreen(-(m.logHeight() - 1)) {
+			m.scrollLogs(-(m.logHeight() - 1))
+		}
 	case "home":
-		m.scrollLogs(m.outputCount())
+		if !m.scrollScreen(scrollbackTop) {
+			m.scrollLogs(m.outputCount())
+		}
 	case "end", "G":
-		m.logScroll = 0
+		m.logScroll, m.screenScroll = 0, 0
+		m.refreshScreen()
 	case "z":
 		m.zoom = !m.zoom
 	case "i":
@@ -853,7 +877,7 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "/":
 		m.startSearch()
 	case "esc":
-		m.out.filter, m.zoom, m.logScroll = "", false, 0
+		m.out.filter, m.zoom, m.logScroll, m.screenScroll = "", false, 0, 0
 	case "s":
 		return m, m.startWorkspace()
 	case "x":
@@ -873,6 +897,8 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.activate()
 	case "a":
 		return m, m.attach()
+	case "p":
+		m.openPrompt()
 	case "d":
 		return m, m.stopProcess()
 	default:

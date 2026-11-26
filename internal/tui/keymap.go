@@ -53,11 +53,12 @@ var workspaceHelp = []helpSection{
 	{"Process", []binding{
 		bind("enter", "start; if interactive and running, type into it in the main pane", "enter"),
 		bind("a", "attach, with the whole terminal", "a"),
+		bind("p", "send one line to a running shell or agent (not while it asks for permission)", "p"),
 		bind("d", "stop process", "d"),
 	}},
 	{"Output", []binding{
-		bind("pgup/pgdn", "scroll the output", "pgup", "pgdown"),
-		bind("home", "oldest output", "home"),
+		bind("pgup/pgdn", "scroll the output; a shell's screen scrolls back through its scrollback", "pgup", "pgdown"),
+		bind("home", "oldest output, or the top of the scrollback", "home"),
 		bind("end G", "follow new output", "end", "G"),
 		bind("/", "filter lines", "/"),
 		bind("w", "wrap long lines", "w"),

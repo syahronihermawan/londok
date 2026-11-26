@@ -22,7 +22,7 @@ type lastClick struct {
 }
 
 func (m *model) handleMouse(msg tea.Msg) tea.Cmd {
-	if m.quit != quitNone || m.cform != nil || m.form != nil || m.confirm != nil || m.menu != nil || m.searching {
+	if m.quit != quitNone || m.cform != nil || m.form != nil || m.confirm != nil || m.menu != nil || m.searching || m.prompting {
 		return nil
 	}
 	if m.popup != nil {
@@ -38,8 +38,14 @@ func (m *model) handleMouse(msg tea.Msg) tea.Cmd {
 	}
 	if m.typing != "" {
 		// A click outside the main pane leaves typing and acts as usual;
-		// inside it, and a wheel the program did not ask for, do nothing
-		// while typing.
+		// inside it, nothing. A wheel the program did not ask for scrolls
+		// its scrollback, if it has one.
+		if wheel, ok := msg.(tea.MouseWheelMsg); ok {
+			if m.inMainPane(wheel.X, wheel.Y) {
+				m.scrollScreen(map[bool]int{true: 3, false: -3}[wheel.Button == tea.MouseWheelUp])
+			}
+			return nil
+		}
 		click, ok := msg.(tea.MouseClickMsg)
 		if !ok || m.inMainPane(click.X, click.Y) {
 			return nil
@@ -295,7 +301,9 @@ func (m *model) clickMainTabs(x, w int) {
 func (m *model) wheelWorkspaces(x, y int, delta int) tea.Cmd {
 	g := m.geometry()
 	if m.zoom || x >= g.leftW {
-		m.scrollLogs(-3 * delta)
+		if !m.scrollScreen(-3 * delta) {
+			m.scrollLogs(-3 * delta)
+		}
 		return nil
 	}
 	p, _, ok := m.leftPaneAt(y, g)

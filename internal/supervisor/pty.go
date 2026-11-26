@@ -29,19 +29,27 @@ const (
 	// redrawDelay separates the two resizes used to make a full-screen
 	// program redraw after attach, so it sees two distinct SIGWINCHs.
 	redrawDelay = 50 * time.Millisecond
+	// scrollbackLines is how many lines that scrolled off an interactive
+	// run's screen are kept, for scrolling back in the TUI. The emulator
+	// keeps every cell with its style: about 7 KB per line of typical
+	// output, 25 KB for a full 200-column line (measured), so 500 lines cost
+	// about 4-13 MB per run that uses the main screen.
+	scrollbackLines = 500
 	// inputTimeout bounds WriteTerminal when the program does not read.
 	inputTimeout = 200 * time.Millisecond
 )
 
 // ptyState is the terminal side of an interactive run. Its fields are
 // guarded by mu, except master, which is set once before any goroutine uses
-// it, and screen and attached, which are safe for concurrent use. mu is never
-// held while calling screen, whose writes can wait for answer.
+// it, screen, which is guarded by screenMu, and attached. mu is never held
+// while holding screenMu: the emulator's writes can wait for answer.
 type ptyState struct {
 	master *os.File
-	// screen emulates the terminal, so the screen can be shown without a
-	// client attached.
-	screen   *vt.SafeEmulator
+	// screen emulates the terminal, so the screen and its scrollback can be
+	// shown without a client attached. Its replies are read by answer
+	// without screenMu, which the emulator allows.
+	screenMu sync.Mutex
+	screen   *vt.Emulator
 	attached atomic.Bool
 	// input serializes WriteTerminal, which sets a write deadline.
 	input sync.Mutex
@@ -58,8 +66,8 @@ func newPTYState(size domain.TerminalSize) *ptyState {
 	if !size.Valid() {
 		size = domain.DefaultTerminalSize
 	}
-	screen := vt.NewSafeEmulator(size.Cols, size.Rows)
-	screen.SetScrollbackSize(1) // only the screen is shown
+	screen := vt.NewEmulator(size.Cols, size.Rows)
+	screen.SetScrollbackSize(scrollbackLines)
 	return &ptyState{screen: screen, modes: terminal.NewModeTracker(), size: size}
 }
 
@@ -85,7 +93,9 @@ func (t *ptyState) resize(size domain.TerminalSize) error {
 	if err := setSize(t.master, size); err != nil {
 		return err
 	}
+	t.screenMu.Lock()
 	t.screen.Resize(size.Cols, size.Rows)
+	t.screenMu.Unlock()
 	t.mu.Lock()
 	t.size = size
 	t.mu.Unlock()
@@ -108,7 +118,9 @@ func (s *Supervisor) readPTY(p *proc, lines *lineWriter, done chan<- struct{}) {
 			t.modes.Feed(chunk)
 			sess := t.session
 			t.mu.Unlock()
+			t.screenMu.Lock()
 			_, _ = t.screen.Write(chunk)
+			t.screenMu.Unlock()
 			lines.Write(chunk)
 			if sess != nil {
 				sess.deliver(chunk)
@@ -228,20 +240,50 @@ func (s *Supervisor) term(op string, id domain.ProcessID) (*ptyState, error) {
 	return p.term, nil
 }
 
-// Screen returns what an interactive run's terminal shows.
-func (s *Supervisor) Screen(id domain.ProcessID) (app.TerminalScreen, error) {
+// Screen returns what an interactive run's terminal shows, scrolled back
+// scroll lines into its scrollback (clamped to what there is).
+func (s *Supervisor) Screen(id domain.ProcessID, scroll int) (app.TerminalScreen, error) {
 	t, err := s.term("screen", id)
 	if err != nil {
 		return app.TerminalScreen{}, err
 	}
-	scr := app.TerminalScreen{Rows: strings.Split(t.screen.Render(), "\n"), CursorVisible: !t.screen.CursorHidden()}
-	pos := t.screen.CursorPosition()
-	scr.CursorX, scr.CursorY = pos.X, pos.Y
+	t.screenMu.Lock()
+	scr := t.snapshot(scroll)
+	t.screenMu.Unlock()
 	t.mu.Lock()
 	scr.Input = app.TerminalInputModes{CursorKeys: t.modes.CursorKeys(), BracketedPaste: t.modes.BracketedPaste(), KittyFlags: t.modes.KittyFlags(),
 		Mouse: t.modes.MouseTracking(), MouseSGR: t.modes.MouseSGR()}
 	t.mu.Unlock()
 	return scr, nil
+}
+
+// snapshot reads the screen, scrolled back into the scrollback. The
+// alternate screen has no scrollback. The caller holds screenMu.
+func (t *ptyState) snapshot(scroll int) app.TerminalScreen {
+	e := t.screen
+	rows := strings.Split(e.Render(), "\n")
+	scr := app.TerminalScreen{CursorVisible: !e.CursorHidden(), AltScreen: e.IsAltScreen()}
+	if !scr.AltScreen {
+		scr.ScrollbackLen = e.ScrollbackLen()
+	}
+	scr.Scroll = max(0, min(scroll, scr.ScrollbackLen))
+	pos := e.CursorPosition()
+	scr.CursorX, scr.CursorY = pos.X, pos.Y+scr.Scroll
+	if scr.Scroll == 0 {
+		scr.Rows = rows
+		return scr
+	}
+	// Row r shows screen row r-Scroll, or a scrollback line above the screen.
+	sb := e.Scrollback()
+	scr.Rows = make([]string, len(rows))
+	for r := range scr.Rows {
+		if i := r - scr.Scroll; i >= 0 {
+			scr.Rows[r] = rows[i]
+		} else {
+			scr.Rows[r] = sb.Line(scr.ScrollbackLen + i).Render()
+		}
+	}
+	return scr
 }
 
 // WriteTerminal sends input to an interactive run that no client is

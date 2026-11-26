@@ -419,8 +419,8 @@ func (s *WorkspaceService) Attach(ctx context.Context, id domain.ProcessID, size
 }
 
 // Screen returns what an interactive process shows; see Supervisor.Screen.
-func (s *WorkspaceService) Screen(id domain.ProcessID) (TerminalScreen, error) {
-	return s.sup.Screen(id)
+func (s *WorkspaceService) Screen(id domain.ProcessID, scroll int) (TerminalScreen, error) {
+	return s.sup.Screen(id, scroll)
 }
 
 // WriteTerminal types into an interactive process; see
