@@ -295,3 +295,57 @@ func TestDependencies(t *testing.T) {
 		t.Error("depended on a missing task")
 	}
 }
+
+// A database at migration 3 gets the layouts table; layouts are saved,
+// replaced only by newer changes, renamed, and removed.
+func TestLayouts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devdock.db")
+	all := migrations
+	migrations = all[:3]
+	openStore(t, path).Close()
+	migrations = all
+
+	s := openStore(t, path)
+	t0 := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	save := func(project, workspace, doc string, at time.Time) {
+		t.Helper()
+		if err := s.SaveLayout(ctx, app.Layout{Project: project, Workspace: workspace, Document: doc, ChangedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	docs := func() map[string]string {
+		list, err := s.Layouts(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, l := range list {
+			out[l.Project+"/"+l.Workspace] = l.Document
+		}
+		return out
+	}
+	save("shop", "dev", "a", t0)
+	save("shop", "ci", "b", t0)
+	save("blog", "dev", "c", t0)
+	save("shop", "dev", "newer", t0.Add(time.Second))
+	save("shop", "dev", "older", t0.Add(time.Millisecond)) // a slow save must not win
+	if got := docs(); got["shop/dev"] != "newer" || got["shop/ci"] != "b" || len(got) != 3 {
+		t.Fatalf("layouts = %v", got)
+	}
+
+	if err := s.RenameLayouts(ctx, "shop", "store"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteLayouts(ctx, "store", "ci"); err != nil {
+		t.Fatal(err)
+	}
+	if got := docs(); got["store/dev"] != "newer" || got["store/ci"] != "" || got["blog/dev"] != "c" || len(got) != 2 {
+		t.Fatalf("after rename and delete: %v", got)
+	}
+	if err := s.DeleteLayouts(ctx, "store", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := docs(); len(got) != 1 {
+		t.Errorf("after deleting a project's: %v", got)
+	}
+}

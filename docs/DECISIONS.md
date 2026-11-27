@@ -381,6 +381,7 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - Output of interactive processes passes through the emulator before the line log and the attached client, so a program writing faster than about 5 MB/s is slowed, as by a slow terminal.
 - The emulator's answers make programs see a capable terminal before anyone attaches; the attached terminal may support less.
 - Typing in the pane without attaching is not part of this decision.
+- **Amended (2026-11-27):** interactive programs get `TERM=xterm-256color` and `COLORTERM=truecolor`, which describe the emulator they talk to, instead of whatever terminal the daemon was started from (a definition's `env` may still set them), as tmux does for its panes. And the TUI uses 24-bit color when `COLORTERM` is `truecolor` or `24bit`: detection from the terminal's name took tmux for 256 colors even with `COLORTERM=truecolor`, rounding every color a program such as Neovim drew (measured: 0 of 253 colors sent as 24-bit before, 252 of 252 after). Still open: the emulator answers queries for the terminal's colors with black and white, so programs that pick a dark or light variant from them may pick wrong.
 
 ## ADR-024: Typing into interactive processes from the main pane
 
@@ -439,3 +440,22 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - A process started less than a second before the daemon was killed may be missing from the registry.
 - The multi-agent run pauses while the TUI is closed (M17b); its agents keep running.
 - Notifications need the TUI; nothing notifies while it is closed.
+
+## ADR-027: Workbench (M18)
+
+**Status:** Accepted (2026-11-27). The design is in `docs/design/M18-workbench.md`.
+
+**Context:** a day's work needs an editor, an agent, a dev server, and a Git tool side by side; with one process in the main pane, DevDock needed tmux or herdr beside it. Free tiling, though, is what herdr is; DevDock keeps its focus on workspaces, processes, agents, and tasks.
+
+**Decisions:**
+- The main pane holds one to four cells, each showing a process or an agent of the selected workspace as the main pane did (screen, output, scrollback, typing, the wheel). Layouts come from five presets (`L`): single, side by side, stacked, main + 2, grid. The main split's ratio cycles through 50/50, 60/40, 70/30 (`=`). `]`/`[` move the focus, `b` hides the left panes, `z` zooms the focused cell; a click focuses the cell under it, and the wheel acts on the cell under the pointer.
+- The focused cell always shows the selection in the left panes, both ways: selecting fills it, and focusing a cell selects what it shows. So every existing key about a process acts on the focused cell, unchanged. Only the focused cell shows the Info tab and the hints in its title.
+- **Amended (2026-11-27):** an empty cell, when focused (`]`, `[`, a click), gets the first process or agent, in configuration order, that no shown cell shows yet; only when every one is shown does it show the selection, with a message. The wheel never moves the focus to an empty cell. At first an empty cell took the selection, which the cell just left already showed: pressing `]` through a grid, or scrolling over its cells, made all four show one process, and the duplicates were saved. Layouts read from the database now show a process once, in its first cell.
+- A layout is a tree inside (`presetTree`); presets are the only way to build one in M18. Free splitting, closing and swapping cells, and dragging borders can follow on the same tree.
+- Cells smaller than 20×5 inside are not allowed: `L` skips a preset that would make them, and a window too small for the layout shows the focused cell alone. With several cells in a main pane narrower than 100 columns, the status bar suggests `b`, `=`, or `z`.
+- Every shown interactive process is resized to its cell and its screen read each tick; one shown in two cells takes the focused cell's size only, so the two do not resize it back and forth. Each shown cell receives its own run's output.
+- Each workspace has its own workbench, kept in the task database (migration 4, `ui_layouts`) as a JSON document with its own version: preset, ratio, focus, and each cell's process or agent by name. Documents of another version, an unknown preset, or that do not parse are ignored (the workspace starts with one cell). A change is saved once it stayed unchanged for a second, in the background, and what is left when the TUI quits; the database never replaces a newer change with an older one. Without the database, layouts last for the session. Removing a workspace or project removes its layouts, and renaming a project carries them over (`app.LayoutStore`, best effort).
+
+**Consequences:**
+- An older DevDock refuses the database once migration 4 ran; after upgrading, run `devdock daemon restart`.
+- Hiding the left panes and zooming are for the session, not saved.

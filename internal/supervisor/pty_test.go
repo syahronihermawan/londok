@@ -417,3 +417,20 @@ func TestPTYReaderStopsWhenDescendantHoldsTerminal(t *testing.T) {
 	}
 	waitFor(t, "grandchild to be cleaned up", 5*time.Second, func() bool { return processGone(grandchild) })
 }
+
+// Interactive programs are told the terminal they talk to is DevDock's
+// emulator, an xterm with 24-bit color, unless their definition says
+// otherwise; managed processes keep the environment.
+func TestInteractiveTerminalEnvironment(t *testing.T) {
+	t.Setenv("TERM", "tmux-256color")
+	t.Setenv("COLORTERM", "")
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "termenv", domain.TerminalSize{Cols: 80, Rows: 24}))
+	waitOutput(t, s, id, "TERM=xterm-256color COLORTERM=truecolor")
+
+	own := interactiveSpec(t, "own", "termenv", domain.TerminalSize{Cols: 80, Rows: 24})
+	own.Env["TERM"] = "screen-256color"
+	waitOutput(t, s, mustStart(t, s, own), "TERM=screen-256color COLORTERM=truecolor")
+
+	waitOutput(t, s, mustStart(t, s, helperSpec(t, "web", "termenv")), "TERM=tmux-256color COLORTERM=")
+}

@@ -200,7 +200,14 @@ func (s *Supervisor) Start(ctx context.Context, spec app.LaunchSpec) (domain.Pro
 	stderr := newLineWriter(s.opts.MaxLineBytes, func(text string) { s.output(p, domain.StreamStderr, text) })
 	cmd := exec.Command(spec.Executable, spec.Args...)
 	cmd.Dir = spec.Dir
-	cmd.Env = mergeEnv(os.Environ(), spec.Env)
+	env := os.Environ()
+	if p.term != nil {
+		// The program talks to DevDock's emulator, an xterm with 24-bit
+		// color, not to the terminal DevDock was started in; the definition
+		// may still set these.
+		env = mergeEnv(env, ptyEnv)
+	}
+	cmd.Env = mergeEnv(env, spec.Env)
 	var startErr error
 	if p.term != nil {
 		p.term.master, startErr = startPTY(cmd, p.term.size)

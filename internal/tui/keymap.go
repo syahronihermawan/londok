@@ -63,13 +63,19 @@ var workspaceHelp = []helpSection{
 		bind("/", "filter lines", "/"),
 		bind("w", "wrap long lines", "w"),
 		bind("i", "details, with CPU and memory (Linux)", "i"),
-		bind("z", "zoom the output to the whole screen", "z"),
+		bind("z", "zoom the focused cell to the whole screen", "z"),
 		bind("esc", "clear the filter and zoom", "esc"),
 	}},
 	{"Configuration", []binding{
 		bind("n", "add a project, workspace, process, or agent", "n"),
 		bind("e", "edit the selected process or agent", "e"),
 		bind("D", "remove a process, agent, workspace, or project (no files are touched)", "D"),
+	}},
+	{"Workbench", []binding{
+		bind("L", "next layout: single, side by side, stacked, main + 2, grid", "L"),
+		bind("=", "next ratio of the main split: 50/50, 60/40, 70/30", "="),
+		bind("] [", "focus the next or previous cell; it shows what you select", "]", "["),
+		bind("b", "hide or show the left panes", "b"),
 	}},
 	{"Views", []binding{
 		bind("t", "tasks", "t"),

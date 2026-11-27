@@ -144,7 +144,7 @@ func TestEditProcess(t *testing.T) {
 	press(m, keyTab) // web
 	openForm(t, m, press(m, char('e')))
 	view := ansi.Strip(m.render())
-	for _, want := range []string{"Edit process web in app/dev", "pnpm run dev", "web", "A=1", "yes", "comments inside it are dropped", "Color       no"} {
+	for _, want := range []string{"Edit process web in app/dev", "pnpm run dev", "web", "A=1", "yes", "comments inside it are dropped", "Color          no"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("edit form missing %q:\n%s", want, view)
 		}

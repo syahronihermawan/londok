@@ -302,8 +302,8 @@ func (f *agentForm) render(m *model, w, h int) string {
 		lines = append(lines, "", faint.Render("y save anyway · n go back"))
 		return formBox(title, lines, w, h)
 	}
-	choice := func(field int, value, hint string) string {
-		return fieldLabel(agentFieldLabels[field], f.focus == field) + choiceText(value, f.focus == field) + faint.Render("   "+hint)
+	choice := func(field int, value string, width int, hint string) string {
+		return fieldLabel(agentFieldLabels[field], f.focus == field) + choiceText(value, f.focus == field, width) + faint.Render("   "+hint)
 	}
 	modeHint := "you attach and answer its prompts"
 	if f.headless() {
@@ -312,9 +312,9 @@ func (f *agentForm) render(m *model, w, h int) string {
 	perm := permissionModes[f.permission]
 	lines := []string{
 		fieldLabel("Name", f.focus == afName) + f.name.View(),
-		choice(afProvider, f.providers[f.provider], ""),
-		choice(afMode, string(f.mode), modeHint),
-		choice(afPermission, perm, permissionHints[perm]),
+		choice(afProvider, f.providers[f.provider], choiceWidth(f.providers...), ""),
+		choice(afMode, string(f.mode), choiceWidth(string(domain.ModeInteractive), string(domain.ModeHeadless)), modeHint),
+		choice(afPermission, perm, choiceWidth(permissionModes...), permissionHints[perm]),
 		fieldLabel("Model", f.focus == afModel) + f.model.View(),
 		fieldLabel("Tools", f.focus == afTools) + f.tools.View(),
 	}
@@ -323,7 +323,7 @@ func (f *agentForm) render(m *model, w, h int) string {
 	}
 	lines = append(lines, fieldLabel("Working dir", f.focus == afDir)+f.dir.View())
 	if !f.headless() {
-		lines = append(lines, choice(afAutoStart, yesNo(f.autoStart), "start with the workspace"))
+		lines = append(lines, choice(afAutoStart, yesNo(f.autoStart), 3, "start with the workspace"))
 	}
 	lines = append(lines, "", faint.Render("Tools are allowed without asking. bypassPermissions is never offered."))
 	if spec, err := f.spec(); err == nil {
@@ -332,7 +332,7 @@ func (f *agentForm) render(m *model, w, h int) string {
 			if r.High {
 				c = colorRed
 			}
-			lines = append(lines, lipgloss.NewStyle().Foreground(c).Width(max(w-10, 20)).Render("! "+r.Message))
+			lines = append(lines, lipgloss.NewStyle().Foreground(c).Width(formInner(w)).Render("! "+r.Message))
 		}
 	}
 	if f.comments {

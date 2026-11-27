@@ -39,6 +39,11 @@ const (
 	inputTimeout = 200 * time.Millisecond
 )
 
+// ptyEnv describes the terminal interactive programs run in: DevDock's
+// emulator (x/vt), whatever terminal the daemon was started from. tmux does
+// the same for its panes.
+var ptyEnv = map[string]string{"TERM": "xterm-256color", "COLORTERM": "truecolor"}
+
 // ptyState is the terminal side of an interactive run. Its fields are
 // guarded by mu, except master, which is set once before any goroutine uses
 // it, screen, which is guarded by screenMu, and attached. mu is never held

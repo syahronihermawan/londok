@@ -208,7 +208,7 @@ func TestZoomFilterAndInfo(t *testing.T) {
 		t.Errorf("filtered:\n%s", view)
 	}
 	press(m, keyFor("esc"))
-	if m.out.filter != "" || m.zoom {
+	if m.cell().out.filter != "" || m.zoom {
 		t.Error("esc should clear the filter and zoom")
 	}
 	press(m, char('i'))

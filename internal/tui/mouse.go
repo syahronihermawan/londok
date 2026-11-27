@@ -31,23 +31,32 @@ func (m *model) handleMouse(msg tea.Msg) tea.Cmd {
 		}
 		return nil
 	}
-	if wheel, ok := msg.(tea.MouseWheelMsg); ok {
+	if wheel, ok := msg.(tea.MouseWheelMsg); ok && m.view == viewWorkspaces {
+		// The wheel acts on the cell under the pointer.
+		if i, _, inCell := m.cellAt(wheel.X, wheel.Y); inCell && i != m.bench().focus {
+			// The wheel moves the focus only to a cell that shows
+			// something, and not while typing.
+			if m.typing != "" || m.bench().cells[i].entry.Name == "" {
+				return nil
+			}
+			m.focusCell(i)
+		}
 		if cmd, ok := m.wheelToScreen(wheel); ok {
 			return cmd
 		}
 	}
 	if m.typing != "" {
-		// A click outside the main pane leaves typing and acts as usual;
-		// inside it, nothing. A wheel the program did not ask for scrolls
-		// its scrollback, if it has one.
+		// A click outside the cell typed into leaves typing and acts as
+		// usual; inside it, nothing. A wheel the program did not ask for
+		// scrolls its scrollback, if it has one.
 		if wheel, ok := msg.(tea.MouseWheelMsg); ok {
-			if m.inMainPane(wheel.X, wheel.Y) {
+			if m.inFocusedCell(wheel.X, wheel.Y) {
 				m.scrollScreen(map[bool]int{true: 3, false: -3}[wheel.Button == tea.MouseWheelUp])
 			}
 			return nil
 		}
 		click, ok := msg.(tea.MouseClickMsg)
-		if !ok || m.inMainPane(click.X, click.Y) {
+		if !ok || m.inFocusedCell(click.X, click.Y) {
 			return nil
 		}
 		m.stopTyping()
@@ -166,9 +175,10 @@ func (m *model) clickWorkspaces(x, y int) tea.Cmd {
 	if y < 1 || y >= 1+g.bodyH {
 		return nil
 	}
-	if m.zoom || x >= g.leftW {
-		if y == 1 {
-			m.clickMainTabs(x-g.leftW, g.mainW)
+	if i, r, ok := m.cellAt(x, y); ok {
+		m.focusCell(i)
+		if y == r.y {
+			m.clickMainTabs(x-r.x, r.w)
 			return nil
 		}
 		// A click on a running interactive process's screen types into it.
@@ -201,10 +211,10 @@ func (m *model) clickWorkspaces(x, y int) tea.Cmd {
 			m.wsCursor = r
 			m.collapse(false)
 			return nil
-		} else {
-			m.wsCursor, m.procCursor, m.agentCursor = r, 0, 0
+		} else if r != m.wsCursor {
+			m.wsCursor = r
+			m.workspaceChanged()
 		}
-		m.loadLogs()
 	case paneProcesses, paneAgents:
 		if !rowOK {
 			return nil
@@ -246,40 +256,36 @@ func (m *model) wheelToScreen(msg tea.MouseWheelMsg) (tea.Cmd, bool) {
 		return nil, false
 	}
 	st, ok := m.screenProcess()
-	if !ok || st.State != domain.StateRunning || m.screen == nil || m.screenID != st.ID {
+	if !ok || st.State != domain.StateRunning || m.cell().screen == nil || m.cell().screenID != st.ID {
 		return nil, false
 	}
 	x, y, ok := m.screenCell(msg.X, msg.Y)
 	if !ok {
 		return nil, false
 	}
-	b := encodeWheel(msg.Button == tea.MouseWheelUp, x, y, m.screen.Input)
+	b := encodeWheel(msg.Button == tea.MouseWheelUp, x, y, m.cell().screen.Input)
 	if b == nil || m.svc.WriteTerminal(st.ID, b) != nil {
 		return nil, false
 	}
 	return tea.Tick(typedRefresh, func(time.Time) tea.Msg { return typeRefreshMsg{} }), true
 }
 
-// screenCell returns the cell of the main pane's screen at a screen
-// position.
+// screenCell returns the terminal cell of the focused cell's screen at a
+// screen position.
 func (m *model) screenCell(x, y int) (int, int, bool) {
-	g := m.geometry()
-	left := g.leftW
-	if m.zoom {
-		left = 0
-	}
-	cx, cy := x-left-1, y-2 // inside the border, below the header
-	if cx < 0 || cy < 0 || cx >= g.mainW-2 || cy >= g.bodyH-2 {
+	r := m.focusedRect()
+	cx, cy := x-r.x-1, y-r.y-1 // inside the border
+	if cx < 0 || cy < 0 || cx >= r.w-2 || cy >= r.h-2 {
 		return 0, 0, false
 	}
 	return cx, cy, true
 }
 
-// inMainPane reports whether a screen position is inside the main pane of
-// the Workspaces view, below its top border.
-func (m *model) inMainPane(x, y int) bool {
-	g := m.geometry()
-	return m.view == viewWorkspaces && y > 1 && y < g.bodyH && (m.zoom || x >= g.leftW)
+// inFocusedCell reports whether a screen position is inside the focused
+// cell of the Workspaces view, below its top border.
+func (m *model) inFocusedCell(x, y int) bool {
+	r := m.focusedRect()
+	return m.view == viewWorkspaces && r.contains(x, y) && y > r.y
 }
 
 // clickMainTabs switches between Output and Info when their tab, at the
@@ -292,9 +298,9 @@ func (m *model) clickMainTabs(x, w int) {
 	end := w - 2
 	switch {
 	case x >= end-info && x < end:
-		m.showInfo = true
+		m.cell().showInfo = true
 	case x >= end-info-output && x < end-info:
-		m.showInfo = false
+		m.cell().showInfo = false
 	}
 }
 

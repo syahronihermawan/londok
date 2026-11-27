@@ -400,3 +400,11 @@ func stopTestDaemons(dir string) {
 		}
 	}
 }
+
+func TestTrueColor(t *testing.T) {
+	for colorterm, want := range map[string]bool{"truecolor": true, "24bit": true, "": false, "256": false} {
+		if got := trueColor(colorterm); got != want {
+			t.Errorf("trueColor(%q) = %v", colorterm, got)
+		}
+	}
+}

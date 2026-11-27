@@ -118,6 +118,9 @@ func runHelper(mode string, args []string) {
 		term.MakeRaw(os.Stdin.Fd())
 		fmt.Print("raw\r\n")
 		sleepForever()
+	case "termenv": // report the terminal variables
+		fmt.Printf("TERM=%s COLORTERM=%s\n", os.Getenv("TERM"), os.Getenv("COLORTERM"))
+		sleepForever()
 	case "env":
 		wd, _ := os.Getwd()
 		fmt.Println("var=" + os.Getenv("DD_TEST_VAR"))

@@ -139,10 +139,10 @@ func TestTypingOnlyIntoInteractive(t *testing.T) {
 	if m.typing != "" {
 		t.Errorf("typing into a managed process")
 	}
-	m.out.filter = "x"
+	m.cell().out.filter = "x"
 	m.Update(tea.MouseClickMsg{X: m.geometry().leftW + 5, Y: 5, Button: tea.MouseLeft})
-	if m.typing != "" || m.out.filter != "x" {
-		t.Errorf("a click on a managed process's output: typing=%q filter=%q", m.typing, m.out.filter)
+	if m.typing != "" || m.cell().out.filter != "x" {
+		t.Errorf("a click on a managed process's output: typing=%q filter=%q", m.typing, m.cell().out.filter)
 	}
 }
 
@@ -162,8 +162,8 @@ func TestWheelToScreen(t *testing.T) {
 	if got := svc.writes(); got != want {
 		t.Errorf("written = %s\nwant      %s", got, want)
 	}
-	if m.logScroll != 0 || m.screenID != id {
-		t.Errorf("the wheel scrolled DevDock's output: logScroll=%d", m.logScroll)
+	if m.cell().logScroll != 0 || m.cell().screenID != id {
+		t.Errorf("the wheel scrolled DevDock's output: logScroll=%d", m.cell().logScroll)
 	}
 
 	// Over the left panes, the wheel moves through the list as before.

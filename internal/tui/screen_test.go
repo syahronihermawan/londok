@@ -59,7 +59,7 @@ func TestScreenInMainPane(t *testing.T) {
 	n := len(svc.resized)
 	m.attachedNow = true
 	m.Update(screenTickMsg{})
-	if len(svc.resized) != n || m.screen != nil {
+	if len(svc.resized) != n || m.cell().screen != nil {
 		t.Errorf("refreshed while attached: resized = %q", svc.resized[n:])
 	}
 }
@@ -120,32 +120,32 @@ func TestScreenScrollback(t *testing.T) {
 
 	press(m, tea.KeyPressMsg{Code: tea.KeyPgUp})
 	view := ansi.Strip(m.render())
-	if m.screenScroll != m.logHeight()-1 || !strings.Contains(view, "scrolled 34 lines · end: follow") || strings.Contains(view, "log line") {
-		t.Errorf("pgup: screenScroll=%d\n%s", m.screenScroll, view)
+	if m.cell().screenScroll != m.logHeight()-1 || !strings.Contains(view, "scrolled 34 lines · end: follow") || strings.Contains(view, "log line") {
+		t.Errorf("pgup: screenScroll=%d\n%s", m.cell().screenScroll, view)
 	}
 	press(m, tea.KeyPressMsg{Code: tea.KeyHome})
-	if m.screenScroll != 100 {
-		t.Errorf("home: screenScroll=%d, want the top (100)", m.screenScroll)
+	if m.cell().screenScroll != 100 {
+		t.Errorf("home: screenScroll=%d, want the top (100)", m.cell().screenScroll)
 	}
 	g := m.geometry()
 	m.Update(tea.MouseWheelMsg{X: g.leftW + 5, Y: 5, Button: tea.MouseWheelDown})
-	if m.screenScroll != 97 {
-		t.Errorf("wheel down: screenScroll=%d, want 97", m.screenScroll)
+	if m.cell().screenScroll != 97 {
+		t.Errorf("wheel down: screenScroll=%d, want 97", m.cell().screenScroll)
 	}
 	press(m, char('G'))
-	if m.screenScroll != 0 || strings.Contains(ansi.Strip(m.render()), "scrolled") {
-		t.Errorf("end: screenScroll=%d", m.screenScroll)
+	if m.cell().screenScroll != 0 || strings.Contains(ansi.Strip(m.render()), "scrolled") {
+		t.Errorf("end: screenScroll=%d", m.cell().screenScroll)
 	}
 
 	// While typing, the wheel scrolls back too, and a key returns.
 	press(m, keyEnter)
 	m.Update(tea.MouseWheelMsg{X: g.leftW + 5, Y: 5, Button: tea.MouseWheelUp})
-	if m.screenScroll != 3 {
-		t.Errorf("wheel while typing: screenScroll=%d, want 3", m.screenScroll)
+	if m.cell().screenScroll != 3 {
+		t.Errorf("wheel while typing: screenScroll=%d, want 3", m.cell().screenScroll)
 	}
 	press(m, char('x'))
-	if m.screenScroll != 0 {
-		t.Errorf("typing did not return to the bottom: screenScroll=%d", m.screenScroll)
+	if m.cell().screenScroll != 0 {
+		t.Errorf("typing did not return to the bottom: screenScroll=%d", m.cell().screenScroll)
 	}
 	// The line log is still a filter away.
 	m.stopTyping()

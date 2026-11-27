@@ -180,6 +180,10 @@ Do not delete a worktree with uncommitted changes without explicit approval.
 
 As implemented (M6, ADR-012): one worktree record per task (its latest), with repository root, worktree path, the project's directory inside it, branch, base ref and commit, state (`active` or `removed`), and timestamps. Agents relate to worktrees through the task they work on.
 
+## 8a. Workbench layout
+
+How the TUI shows a workspace, not domain data (ADR-027). One per workspace, in the task database (`ui_layouts`), keyed by project and workspace names, holding a JSON document the TUI versions on its own (version 1: preset, ratio, focused cell, and each cell's process or agent by name) and when it last changed. It follows removed workspaces and projects and renamed projects; a document the TUI cannot read is ignored.
+
 ## 9. Relationships
 
 - Project 1 -> many Workspaces.

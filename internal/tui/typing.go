@@ -34,7 +34,7 @@ func (m *model) startTyping() bool {
 		return false
 	}
 	// The screen is shown while typing, whatever the output showed.
-	m.logScroll, m.out.filter, m.showInfo = 0, "", false
+	m.cell().logScroll, m.cell().out.filter, m.cell().showInfo = 0, "", false
 	m.typing, m.typeArmed = st.ID, false
 	m.refreshScreen()
 	return true
@@ -83,17 +83,17 @@ func (m *model) typePaste(text string) tea.Cmd {
 }
 
 func (m *model) inputModes() app.TerminalInputModes {
-	if m.screen == nil {
+	if m.cell().screen == nil {
 		return app.TerminalInputModes{}
 	}
-	return m.screen.Input
+	return m.cell().screen.Input
 }
 
 // sendInput writes to the process typed into. Writes are small and fail
 // quickly when the program does not read, so they run in Update, which
 // keeps keys in order.
 func (m *model) sendInput(p []byte) tea.Cmd {
-	m.screenScroll = 0 // as in a terminal, typing shows the bottom again
+	m.cell().screenScroll = 0 // as in a terminal, typing shows the bottom again
 	if err := m.svc.WriteTerminal(m.typing, p); err != nil {
 		m.stopTyping()
 		m.setMessage(err.Error(), true)

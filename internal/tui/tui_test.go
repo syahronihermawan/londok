@@ -296,13 +296,13 @@ func TestEventsUpdateStateAndLogs(t *testing.T) {
 
 	st := running("app", "dev", "web", 1, domain.ModeManaged)
 	m.Update(eventMsg{Type: domain.EventState, ID: st.ID, Status: st})
-	if m.logID != st.ID || len(m.logs) != 1 || m.logs[0].plain != "listening on :8080" || m.logs[0].text != "\x1b[32mlistening\x1b[0m on :8080\x1b[0m" {
-		t.Fatalf("logs not loaded for the selected run: %+v (id %s)", m.logs, m.logID)
+	if m.cell().logID != st.ID || len(m.cell().logs) != 1 || m.cell().logs[0].plain != "listening on :8080" || m.cell().logs[0].text != "\x1b[32mlistening\x1b[0m on :8080\x1b[0m" {
+		t.Fatalf("logs not loaded for the selected run: %+v (id %s)", m.cell().logs, m.cell().logID)
 	}
 	m.Update(eventMsg{Type: domain.EventOutput, ID: st.ID, Line: domain.LogLine{Text: "GET /\r\x07"}})
 	m.Update(eventMsg{Type: domain.EventOutput, ID: "app/dev/shell#1", Line: domain.LogLine{Text: "other"}})
-	if len(m.logs) != 2 || m.logs[1].plain != "GET /" {
-		t.Errorf("logs = %+v", m.logs)
+	if len(m.cell().logs) != 2 || m.cell().logs[1].plain != "GET /" {
+		t.Errorf("logs = %+v", m.cell().logs)
 	}
 	view := m.render()
 	for _, want := range []string{"running", "pid 4001", "web · run 1", "GET /", "1/2"} {

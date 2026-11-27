@@ -19,6 +19,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
@@ -78,6 +79,12 @@ type Options struct {
 	// Notice is shown as the first message, for example about processes a
 	// daemon that ended left running.
 	Notice string
+	// Layouts keeps the Workbench layouts; nil keeps them for the session.
+	Layouts Layouts
+	// TrueColor uses 24-bit color whatever the terminal's name suggests;
+	// without it, the profile is detected from the environment, which
+	// takes tmux for 256 colors even when it passes 24-bit color on.
+	TrueColor bool
 }
 
 // Run shows the TUI until the user quits or ctx is cancelled. When the user
@@ -102,11 +109,25 @@ func Run(ctx context.Context, svc Service, opts Options, in *os.File, out *os.Fi
 	if opts.Notice != "" {
 		m.setMessage(opts.Notice, true)
 	}
+	if opts.Layouts != nil {
+		m.layouts = opts.Layouts
+		if err := m.loadLayouts(ctx); err != nil {
+			m.setMessage("layouts are kept for this session only: "+err.Error(), true)
+		}
+	}
 	if m.theme == "light" {
 		applyTheme(false)
 	}
-	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out))
+	progOpts := []tea.ProgramOption{tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out)}
+	if opts.TrueColor {
+		progOpts = append(progOpts, tea.WithColorProfile(colorprofile.TrueColor))
+	}
+	p := tea.NewProgram(m, progOpts...)
 	_, err := p.Run()
+	// Changes not saved yet are saved now.
+	for _, l := range m.saveLayouts(time.Time{}) {
+		m.layouts.SaveLayout(context.WithoutCancel(ctx), l)
+	}
 	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
 		return nil
 	}
@@ -228,8 +249,6 @@ type model struct {
 	ticks     int
 
 	zoom      bool
-	showInfo  bool
-	out       outputView
 	searching bool
 	search    textinput.Model
 	// prompting is set while a one-line prompt for promptID is typed
@@ -247,18 +266,14 @@ type model struct {
 	// statuses.
 	agents map[string]domain.AgentStatus
 	now    func() time.Time
-	logID  domain.ProcessID
-	logs   []logLine
-	// logScroll is how many lines the output is scrolled up from the
-	// newest; 0 follows new output.
-	logScroll int
-	// screen is the terminal screen of screenID, when the main pane shows
-	// one (screen.go).
-	screen   *app.TerminalScreen
-	screenID domain.ProcessID
-	// screenScroll is how many lines the screen is scrolled back into its
-	// scrollback; 0 shows the screen as the program draws it.
-	screenScroll int
+	// benches are each workspace's Workbench layout and cells, by
+	// "project/workspace/" (workbench.go).
+	benches map[string]*workbench
+	// sidebarHidden hides the left panes, giving the cells the width.
+	sidebarHidden bool
+	// layouts keeps the workbenches across sessions; nil keeps them for the
+	// session only.
+	layouts Layouts
 	// typing is the process keys are sent to, in typing mode (typing.go);
 	// typeArmed marks a single Ctrl-] press, the armSeq-th.
 	typing    domain.ProcessID
@@ -314,7 +329,8 @@ func newModel(ctx context.Context, svc Service, projects []domain.Project, sub a
 		subject: paneProcesses, collapsed: map[string]bool{}, focused: true,
 		lastAgents: map[domain.AgentID]domain.AgentStatus{}, runtime: map[string]domain.ProcessRuntime{},
 		usage: map[domain.ProcessID]*usageHistory{}, git: map[string]gitStatus{},
-		reviews: map[domain.TaskID]*app.WorktreeReview{}, reviewErr: map[domain.TaskID]string{}}
+		reviews: map[domain.TaskID]*app.WorktreeReview{}, reviewErr: map[domain.TaskID]string{},
+		benches: map[string]*workbench{}}
 	m.rows = buildRows(projects, m.collapsed)
 	m.search = textinput.New()
 	m.search.Prompt = "/"
@@ -429,22 +445,39 @@ func (m *model) entryStatus(row wsRow, e entry) (domain.ProcessStatus, bool) {
 	return st, ok
 }
 
+// loadLogs shows the selection in the focused cell (workbench.go).
 func (m *model) loadLogs() {
-	m.logs, m.logScroll, m.screenScroll = nil, 0, 0
+	c := m.cell()
+	c.logs, c.logScroll, c.screenScroll = nil, 0, 0
 	defer m.refreshScreen()
-	_, _, st, ok := m.selectedProcess()
+	_, def, st, ok := m.selectedProcess()
+	if e := (cellEntry{Name: def.Name, Agent: def.Agent}); e != c.entry {
+		c.entry = e
+		m.markChanged()
+	}
 	if !ok {
-		m.logID = ""
+		c.logID = ""
 		return
 	}
-	m.logID = st.ID
+	c.logID = st.ID
 	lines, err := m.svc.Logs(st.ID, logLines)
 	if err != nil {
 		return
 	}
 	for _, l := range lines {
-		m.logs = append(m.logs, newLogLine(l))
+		c.logs = append(c.logs, newLogLine(l))
 	}
+}
+
+// workspaceChanged shows the newly selected workspace's workbench: its
+// focused cell's process is selected again, and its other cells loaded.
+func (m *model) workspaceChanged() {
+	m.stopTyping()
+	m.procCursor, m.agentCursor = 0, 0
+	b := m.bench()
+	m.selectEntry(b.cells[b.focus].entry)
+	m.loadLogs()
+	m.loadCells()
 }
 
 func (m *model) running() []domain.ProcessStatus {
@@ -598,7 +631,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case agentTickMsg:
 		m.ticks++
-		cmds := []tea.Cmd{agentTick(), m.runTick(), m.refreshAgents(), m.refreshRuntime()}
+		cmds := []tea.Cmd{agentTick(), m.runTick(), m.refreshAgents(), m.refreshRuntime(), m.saveLayoutsCmd()}
 		// Every tick (500ms) in the Tasks view, every 2s for the Tasks
 		// pane; usage every second; Git every 10s.
 		if m.view == viewTasks || m.ticks%4 == 0 {
@@ -618,6 +651,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case typeRefreshMsg:
 		m.refreshScreen()
+
+	case layoutSaveFailedMsg:
+		m.setMessage("could not save the layout: "+msg.err.Error(), true)
 
 	case usageMsg:
 		m.recordUsage(msg)
@@ -742,22 +778,34 @@ func (m *model) handleEvent(ev domain.ProcessEvent) tea.Cmd {
 		prev, known := m.procByID[ev.Status.ID]
 		cmd = m.noticeProcess(prev, known, ev.Status)
 		m.recordStatus(ev.Status)
-		if _, _, st, ok := m.selectedProcess(); ok && st.ID != m.logID {
-			m.loadLogs()
+		b := m.bench()
+		for i := range m.cellRects() {
+			// A new run of what a cell shows replaces the one it showed.
+			if _, _, st, ok := m.target(i); ok && st.ID != b.cells[i].logID {
+				if i == b.focus {
+					m.loadLogs()
+				} else {
+					m.loadCell(i)
+				}
+			}
 		}
 	case domain.EventOutput:
-		if ev.ID == m.logID {
-			if m.logScroll > 0 {
-				m.logScroll++ // keep the scrolled view where it is
-			}
-			m.logs = append(m.logs, newLogLine(ev.Line))
-			if len(m.logs) > logLines {
-				m.logs = slices.Delete(m.logs, 0, len(m.logs)-logLines)
+		b := m.bench()
+		for i := range m.cellRects() {
+			if c := &b.cells[i]; ev.ID == c.logID {
+				if c.logScroll > 0 {
+					c.logScroll++ // keep the scrolled view where it is
+				}
+				c.logs = append(c.logs, newLogLine(ev.Line))
+				if len(c.logs) > logLines {
+					c.logs = slices.Delete(c.logs, 0, len(c.logs)-logLines)
+				}
 			}
 		}
 	case domain.EventLagged:
 		m.refreshStatuses()
 		m.loadLogs()
+		m.loadCells()
 	}
 	return cmd
 }
@@ -881,19 +929,31 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.scrollLogs(m.outputCount())
 		}
 	case "end", "G":
-		m.logScroll, m.screenScroll = 0, 0
+		m.cell().logScroll, m.cell().screenScroll = 0, 0
 		m.refreshScreen()
 	case "z":
 		m.zoom = !m.zoom
+		m.refreshScreen()
+	case "L":
+		m.cycleLayout()
+	case "=":
+		m.cycleRatio()
+	case "]":
+		m.cycleCell(1)
+	case "[":
+		m.cycleCell(-1)
+	case "b":
+		m.sidebarHidden = !m.sidebarHidden
+		m.refreshScreen()
 	case "i":
-		m.showInfo = !m.showInfo
+		m.cell().showInfo = !m.cell().showInfo
 	case "w":
-		m.out.wrap = !m.out.wrap
-		m.logScroll = 0
+		m.cell().out.wrap = !m.cell().out.wrap
+		m.cell().logScroll = 0
 	case "/":
 		m.startSearch()
 	case "esc":
-		m.out.filter, m.zoom, m.logScroll, m.screenScroll = "", false, 0, 0
+		m.cell().out.filter, m.zoom, m.cell().logScroll, m.cell().screenScroll = "", false, 0, 0
 	case "s":
 		return m, m.startWorkspace()
 	case "x":
@@ -925,15 +985,18 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // scrollLogs scrolls the output up by n lines (down if negative).
 func (m *model) scrollLogs(n int) {
-	m.logScroll = clamp(m.logScroll+n, 0, max(m.outputCount()-m.logHeight(), 0))
+	m.cell().logScroll = clamp(m.cell().logScroll+n, 0, max(m.outputCount()-m.logHeight(), 0))
 }
 
 func (m *model) move(delta int) {
 	row, ok := m.selectedRow()
 	switch m.focus {
 	case paneWorkspaces:
-		m.wsCursor = clamp(m.wsCursor+delta, 0, len(m.rows)-1)
-		m.procCursor, m.agentCursor = 0, 0
+		if ws := clamp(m.wsCursor+delta, 0, len(m.rows)-1); ws != m.wsCursor {
+			m.wsCursor = ws
+			m.workspaceChanged()
+		}
+		return
 	case paneProcesses:
 		if ok {
 			m.procCursor = clamp(m.procCursor+delta, 0, len(row.processEntries())-1)
@@ -1067,7 +1130,12 @@ func (m *model) activate() tea.Cmd {
 			}
 			return m.attach()
 		}
-		m.setMessage(def.Name+" is running; its output is shown below", false)
+		if def.Mode == domain.ModeHeadless {
+			m.setMessage(def.Name+" is headless: it runs without a terminal; its output is shown", false)
+		} else {
+			m.setMessage(def.Name+" is running as a managed process, with no terminal to type into; "+
+				"its output is shown. To type into it, make it interactive (e).", false)
+		}
 		return nil
 	}
 	m.setMessage("starting "+def.Name+"…", false)

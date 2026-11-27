@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -163,5 +164,40 @@ func TestDependedOnProcess(t *testing.T) {
 	}
 	if len(cfg.calls) != 1 {
 		t.Errorf("calls = %v", cfg.calls)
+	}
+}
+
+type layoutCalls struct{ calls []string }
+
+func (l *layoutCalls) DeleteLayouts(_ context.Context, project, workspace string) error {
+	l.calls = append(l.calls, "delete "+project+"/"+workspace)
+	return nil
+}
+
+func (l *layoutCalls) RenameLayouts(_ context.Context, from, to string) error {
+	l.calls = append(l.calls, "rename "+from+" "+to)
+	return nil
+}
+
+// Layouts follow removed workspaces and projects, and renamed projects.
+func TestLayoutsFollowTheConfiguration(t *testing.T) {
+	f := newTaskFixture(t)
+	projects := f.ws.projects.all()
+	projects[0].RootPath = t.TempDir()
+	layouts := &layoutCalls{}
+	cfg := &fakeProjectConfig{projects: projects}
+	svc := NewProjectService(projects, cfg, f.store, ProjectOptions{Layouts: layouts})
+	if err := svc.RemoveWorkspace(bg, "app", "dev"); err != nil {
+		t.Fatal(err)
+	}
+	name := "shop"
+	if _, err := svc.Update(bg, "app", ProjectChange{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Remove(bg, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(layouts.calls, "; "); got != "delete app/dev; rename app shop; delete shop/" {
+		t.Errorf("layout calls = %q", got)
 	}
 }

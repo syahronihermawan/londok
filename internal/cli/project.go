@@ -177,7 +177,7 @@ Nothing on disk is moved: point the project at where its files already are.`,
 				return usageError{errors.New("give --name or --path")}
 			}
 			return a.withTasks(cmd, false, func(e *taskEnv) error {
-				svc := app.NewProjectService(e.cfg.Projects, a.configFile(e.cfg.Path), e.store, app.ProjectOptions{HomeDir: a.homeDir})
+				svc := app.NewProjectService(e.cfg.Projects, a.configFile(e.cfg.Path), e.store, app.ProjectOptions{HomeDir: a.homeDir, Layouts: e.store})
 				done, err := svc.Update(cmd.Context(), args[0], c)
 				if err != nil {
 					return err
@@ -221,7 +221,7 @@ cancel the tasks, and remove the worktrees, first.`,
 				if err != nil {
 					return err
 				}
-				svc := app.NewProjectService(e.cfg.Projects, a.configFile(e.cfg.Path), e.store, app.ProjectOptions{HomeDir: a.homeDir})
+				svc := app.NewProjectService(e.cfg.Projects, a.configFile(e.cfg.Path), e.store, app.ProjectOptions{HomeDir: a.homeDir, Layouts: e.store})
 				closed, err := svc.Remove(cmd.Context(), p.Name)
 				if err != nil {
 					return err

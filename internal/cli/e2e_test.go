@@ -360,3 +360,78 @@ func TestTUILeavesProcessesRunningOnHangup(t *testing.T) {
 		t.Errorf("web (pid %d) still running after the daemon stopped", webPID)
 	}
 }
+
+// The Workbench: two cells show a managed process and an interactive one at
+// once, typing goes to the focused cell, and the layout comes back when the
+// TUI is opened again (ADR-027).
+func TestTUIWorkbenchEndToEnd(t *testing.T) {
+	if _, err := exec.LookPath("stty"); err != nil {
+		t.Skip("needs a Unix PTY environment")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.yaml")
+	src := fmt.Sprintf(`version: 1
+projects:
+  - name: app
+    path: %[1]s
+    workspaces:
+      - name: dev
+        processes:
+          - name: web
+            mode: managed
+            executable: %[2]s
+            env: {%[3]s: serve}
+          - name: shell
+            mode: interactive
+            executable: %[2]s
+            env: {%[3]s: tty}
+`, dir, exe, helperEnv)
+	if err := os.WriteFile(cfg, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { run(t, "--config", cfg, "daemon", "stop", "--yes") })
+
+	s := startTUI(t, cfg, 120, 36)
+	s.waitFor("Workspaces", "web", "shell")
+	s.send("s")
+	s.waitFor("started app/dev (2 processes)", "ready")
+
+	// Side by side: web in the first cell, shell in the second.
+	s.send("\t")
+	s.send("L")
+	s.waitFor("layout: side by side")
+	s.send("]")
+	s.send("\x1b[B")
+	s.waitFor("ready", "tty=true")
+
+	// Typing goes to the focused cell; the other keeps showing web.
+	s.send("\r")
+	s.waitFor("TYPING · shell")
+	s.send("hello\r")
+	s.waitFor("got: hello", "ready")
+	s.send("\x1d")
+	time.Sleep(500 * time.Millisecond) // Ctrl-] waits for a second press
+
+	// Leave both running; the layout is saved and comes back.
+	s.send("q")
+	s.waitFor("Quit DevDock?")
+	s.send("\r")
+	select {
+	case <-s.exited:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+	}
+	again := startTUI(t, cfg, 120, 36)
+	again.waitFor("ready", "got: hello")
+	if screen := again.screen.text(); !strings.Contains(screen, "╮╭─ web · run 1") || !strings.Contains(screen, "╮╭─ shell · run 1") {
+		t.Errorf("the two cells did not come back side by side:\n%s", screen)
+	}
+	again.send("q")
+	again.waitFor("Quit DevDock?")
+	again.send("s")
+	<-again.exited
+}

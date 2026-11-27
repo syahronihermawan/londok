@@ -31,7 +31,7 @@ import (
 func (a *program) withProjects(cmd *cobra.Command, f func(svc *app.ProjectService, cfg *config.Config) error) error {
 	return a.withTasks(cmd, false, func(e *taskEnv) error {
 		svc := app.NewProjectService(e.cfg.Projects, a.configFile(e.cfg.Path), e.store, app.ProjectOptions{
-			HomeDir: a.homeDir, Suggest: detect.Scripts, Providers: agent.Providers(),
+			HomeDir: a.homeDir, Suggest: detect.Scripts, Providers: agent.Providers(), Layouts: e.store,
 		})
 		return f(svc, e.cfg)
 	})

@@ -120,15 +120,18 @@ func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
 		defer store.Close()
 	}
 	var orch tui.Orchestrator
+	var layouts tui.Layouts
+	var layoutStore app.LayoutStore
 	var ts *app.TaskService
 	var taskStore app.TaskStore // a nil *sqlite.Store must not become a non-nil interface
 	if storeErr == nil {
 		ts = app.NewTaskService(store, cfg.Projects, svc, app.TaskOptions{Git: git.Git{}})
 		tasks, taskStore = ts, store
+		layouts, layoutStore = store, store
 		orch = &guardedOrchestrator{Orchestrator: app.NewOrchestrator(ts, svc, cfg.Orchestration.MaxAgents), path: runLock}
 	}
 	projects := app.NewProjectService(cfg.Projects, a.configFile(cfg.Path), taskStore,
-		app.ProjectOptions{HomeDir: a.homeDir, Workspaces: svc, Tasks: ts, Suggest: detect.Scripts, Providers: agent.Providers()})
+		app.ProjectOptions{HomeDir: a.homeDir, Workspaces: svc, Tasks: ts, Suggest: detect.Scripts, Providers: agent.Providers(), Layouts: layoutStore})
 	workDir, _ := os.Getwd()
 	var notice string
 	if in, err := svc.Info(); err == nil && len(in.Orphans) > 0 {
@@ -140,7 +143,7 @@ func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
 		ProjectManager: projects, ConfigPath: cfg.Path, WorkDir: workDir, Shell: a.shell(),
 		Sampler: procstat.New(), GitInfo: gitInfo,
 		Theme: cfg.UI.Theme, Mouse: cfg.UI.Mouse, Notify: cfg.UI.Notify, Notifier: newDesktopNotifier(),
-		Notice: notice,
+		Notice: notice, Layouts: layouts, TrueColor: trueColor(a.getenv("COLORTERM")),
 	}, in, out)
 }
 
@@ -348,6 +351,12 @@ func outputText(w io.Writer, text string) string {
 		return text
 	}
 	return ansi.Strip(text)
+}
+
+// trueColor reports whether COLORTERM says the terminal shows 24-bit color,
+// the common signal terminals (and tmux with RGB) set.
+func trueColor(colorterm string) bool {
+	return colorterm == "truecolor" || colorterm == "24bit"
 }
 
 // gitInfo reads a project directory's branch and number of changed files.

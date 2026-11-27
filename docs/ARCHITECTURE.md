@@ -45,7 +45,8 @@ internal/
   preflight/          launch checks shared by doctor and app (dirs, executables)
   app/                use cases (WorkspaceService with agents, TaskService, Orchestrator); Supervisor, AgentProvider, TaskStore, Git ports
   storage/
-    sqlite/           TaskStore on SQLite: migrations, tasks, history, agent sessions, worktrees
+    sqlite/           TaskStore on SQLite: migrations, tasks, history, agent sessions, worktrees,
+                      and the TUI's layouts (ADR-027)
   git/                Git CLI adapter for worktrees (never commits, merges, or pushes)
   agent/              registry of supported agent providers
     claude/           Claude Code adapter: flags, hook settings, event parsing
@@ -56,7 +57,8 @@ internal/
   terminal/           terminal protocol for attach: mode tracking, detach key, raw proxy
   daemon/             the daemon's socket protocol, server, client (implements app.Runtime and the
                       TUI's service), lock, and run registry for crash recovery (ADR-026)
-  tui/                Bubble Tea UI over app.WorkspaceService
+  tui/                Bubble Tea UI over the daemon's client; the main pane is a Workbench of
+                      cells from preset layout trees (workbench.go, ADR-027)
   doctor/             environmental diagnostics
   cli/                Cobra commands; runs the TUI when started without arguments
 ```

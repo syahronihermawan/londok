@@ -97,6 +97,15 @@ var migrations = []string{
 		depends_on INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
 		PRIMARY KEY (task_id, depends_on)
 	);`,
+	// 4: the TUI's Workbench layout per workspace (ADR-027). The document is
+	// the TUI's, versioned on its own; this table only keeps it.
+	`CREATE TABLE ui_layouts (
+		project    TEXT NOT NULL,
+		workspace  TEXT NOT NULL,
+		document   TEXT NOT NULL,
+		updated_at INTEGER NOT NULL, -- Unix nanoseconds, of the change saved
+		PRIMARY KEY (project, workspace)
+	);`,
 }
 
 // Store implements app.TaskStore.
@@ -523,4 +532,61 @@ func (s *Store) SetDependency(ctx context.Context, task, on domain.TaskID, add b
 		return err
 	}
 	return tx.Commit()
+}
+
+// Layouts returns every workspace's layout document.
+func (s *Store) Layouts(ctx context.Context) ([]app.Layout, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT project, workspace, document FROM ui_layouts`)
+	if err != nil {
+		return nil, fmt.Errorf("read layouts: %w", err)
+	}
+	defer rows.Close()
+	var list []app.Layout
+	for rows.Next() {
+		var l app.Layout
+		if err := rows.Scan(&l.Project, &l.Workspace, &l.Document); err != nil {
+			return nil, fmt.Errorf("read layouts: %w", err)
+		}
+		list = append(list, l)
+	}
+	return list, rows.Err()
+}
+
+// SaveLayout inserts or replaces a workspace's layout document, unless a
+// newer change is saved already (two TUIs, or a save that was still going on
+// when the TUI quit).
+func (s *Store) SaveLayout(ctx context.Context, l app.Layout) error {
+	at := l.ChangedAt
+	if at.IsZero() {
+		at = time.Now()
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO ui_layouts (project, workspace, document, updated_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT (project, workspace) DO UPDATE SET document = excluded.document, updated_at = excluded.updated_at
+		WHERE excluded.updated_at >= ui_layouts.updated_at`,
+		l.Project, l.Workspace, l.Document, at.UnixNano())
+	if err != nil {
+		return fmt.Errorf("save layout: %w", err)
+	}
+	return nil
+}
+
+// DeleteLayouts removes a workspace's layout, or every one of a project's
+// when workspace is empty.
+func (s *Store) DeleteLayouts(ctx context.Context, project, workspace string) error {
+	q, args := `DELETE FROM ui_layouts WHERE project = ?`, []any{project}
+	if workspace != "" {
+		q, args = q+` AND workspace = ?`, append(args, workspace)
+	}
+	if _, err := s.db.ExecContext(ctx, q, args...); err != nil {
+		return fmt.Errorf("delete layouts: %w", err)
+	}
+	return nil
+}
+
+// RenameLayouts moves a project's layouts to its new name.
+func (s *Store) RenameLayouts(ctx context.Context, from, to string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE ui_layouts SET project = ? WHERE project = ?`, to, from); err != nil {
+		return fmt.Errorf("rename layouts: %w", err)
+	}
+	return nil
 }

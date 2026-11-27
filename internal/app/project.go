@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/helloEmsah/devdock/internal/domain"
 )
@@ -69,6 +70,28 @@ type ProjectOptions struct {
 	Suggest func(dir string) []ProcessSuggestion
 	// Providers are the agent providers, by configuration name.
 	Providers map[string]AgentProvider
+	// Layouts, if set, has the TUI's layouts follow removed and renamed
+	// workspaces and projects.
+	Layouts LayoutStore
+}
+
+// Layout is the TUI's layout document for a workspace (ADR-027); only the
+// TUI reads its contents.
+type Layout struct {
+	Project, Workspace string
+	Document           string
+	// ChangedAt is when the layout changed; an older change never replaces
+	// a newer one.
+	ChangedAt time.Time
+}
+
+// LayoutStore keeps layouts. ProjectService keeps them in step with the
+// configuration, best effort: a layout left behind is harmless.
+type LayoutStore interface {
+	// DeleteLayouts removes a workspace's layout, or all of a project's
+	// when workspace is empty.
+	DeleteLayouts(ctx context.Context, project, workspace string) error
+	RenameLayouts(ctx context.Context, from, to string) error
 }
 
 // ProjectService registers, changes, and removes projects. It refuses
@@ -84,13 +107,15 @@ type ProjectService struct {
 	tasks     *TaskService
 	suggest   func(dir string) []ProcessSuggestion
 	providers map[string]AgentProvider
+	layouts   LayoutStore
 }
 
 // NewProjectService returns a service for the given registered projects.
 // store may be nil when only adding projects.
 func NewProjectService(projects []domain.Project, config ProjectConfig, store TaskStore, opts ProjectOptions) *ProjectService {
 	s := &ProjectService{projects: projectList{list: projects}, config: config, store: store,
-		homeDir: opts.HomeDir, getwd: opts.Getwd, ws: opts.Workspaces, tasks: opts.Tasks, suggest: opts.Suggest, providers: opts.Providers}
+		homeDir: opts.HomeDir, getwd: opts.Getwd, ws: opts.Workspaces, tasks: opts.Tasks, suggest: opts.Suggest, providers: opts.Providers,
+		layouts: opts.Layouts}
 	if s.homeDir == nil {
 		s.homeDir = os.UserHomeDir
 	}
@@ -190,6 +215,9 @@ func (s *ProjectService) Update(ctx context.Context, name string, c ProjectChang
 	if err := s.config.UpdateProject(name, c); err != nil {
 		return c, err
 	}
+	if c.Name != nil && s.layouts != nil {
+		s.layouts.RenameLayouts(ctx, name, *c.Name)
+	}
 	return c, s.reload()
 }
 
@@ -221,6 +249,9 @@ func (s *ProjectService) Remove(ctx context.Context, name string) (int, error) {
 	}
 	if err := s.config.RemoveProject(name); err != nil {
 		return 0, err
+	}
+	if s.layouts != nil {
+		s.layouts.DeleteLayouts(ctx, name, "")
 	}
 	return len(tasks), s.reload()
 }

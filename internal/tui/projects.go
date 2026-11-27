@@ -297,23 +297,36 @@ func (m *model) openProcessForm(project, ws, original string) tea.Cmd {
 }
 
 // formStyle draws a form's box.
+// formWidth is a form's width, whatever its fields show, so choosing a
+// value or showing a warning does not resize it; longer lines wrap. Inputs
+// are at most 60 columns, after a 13-column label.
+const formWidth = 92
+
+// formInner is the width inside a form's box on a w-column screen.
+func formInner(w int) int { return min(formWidth, w) - 4 }
+
 func formBox(title string, lines []string, w, h int) string {
 	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(colorCyan).
 		Padding(0, 1).
-		MaxWidth(w).
+		Width(min(formWidth, w)).
 		MaxHeight(h).
 		Render(bold.Render(title) + "\n\n" + strings.Join(lines, "\n"))
 	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, box)
 }
+
+// labelWidth is a field label's width, its value starting after it.
+const labelWidth = 13
 
 func fieldLabel(label string, focused bool) string {
 	style := faint
 	if focused {
 		style = lipgloss.NewStyle().Foreground(colorCyan).Bold(true)
 	}
-	return style.Render(fmt.Sprintf("%-12s", label))
+	// The label is padded, and always followed by a space: "Claude agent"
+	// fills the 12 columns.
+	return style.Render(fmt.Sprintf("%-*s", labelWidth-1, label)) + " "
 }
 
 func errorLines(err string) []string {
@@ -506,7 +519,7 @@ func (f *workspaceForm) save(m *model) tea.Cmd {
 func (f *workspaceForm) render(_ *model, w, h int) string {
 	lines := []string{
 		fieldLabel("Name", f.focus == 0) + f.name.View(),
-		fieldLabel("Claude agent", f.focus == 1) + choiceText(yesNo(f.agent), f.focus == 1),
+		fieldLabel("Claude agent", f.focus == 1) + choiceText(yesNo(f.agent), f.focus == 1, 3),
 		"",
 		faint.Render("The workspace starts with a shell, and optionally a Claude Code"),
 		faint.Render("agent whose permission prompts you answer."),
@@ -523,11 +536,25 @@ func yesNo(b bool) string {
 	return "no"
 }
 
-func choiceText(value string, focused bool) string {
+// choiceText shows a choice's value, padded to width (its longest option),
+// between the arrows that mark it focused; unfocused, spaces take their
+// place, so neither the line nor what follows moves when the value or the
+// focus changes. The two leading columns line up with a text input's prompt.
+func choiceText(value string, focused bool, width int) string {
+	value += strings.Repeat(" ", max(width-lipgloss.Width(value), 0))
 	if focused {
 		return "‹ " + value + " ›"
 	}
-	return value
+	return "  " + value + "  "
+}
+
+// choiceWidth is the width of the longest option.
+func choiceWidth(options ...string) int {
+	w := 0
+	for _, o := range options {
+		w = max(w, lipgloss.Width(o))
+	}
+	return w
 }
 
 // Process form fields, in tab order.
@@ -830,10 +857,10 @@ func (f *processForm) render(_ *model, w, h int) string {
 			value = app.JoinCommand(append([]string{s.Spec.Executable}, s.Spec.Args...))
 			detail = s.Source + ": " + s.Detail
 		}
-		lines = append(lines, fieldLabel("Suggestion", f.focus == pfSuggestion)+choiceText(value, f.focus == pfSuggestion)+
+		lines = append(lines, fieldLabel("Suggestion", f.focus == pfSuggestion)+choiceText(value, f.focus == pfSuggestion, 0)+
 			faint.Render(fmt.Sprintf("  %d/%d", f.suggestion, len(f.suggestions))))
 		if detail != "" {
-			lines = append(lines, strings.Repeat(" ", 12)+faint.Render(detail))
+			lines = append(lines, strings.Repeat(" ", labelWidth+2)+faint.Render(detail))
 		}
 		lines = append(lines, "")
 	}
@@ -842,25 +869,29 @@ func (f *processForm) render(_ *model, w, h int) string {
 		fieldLabel("Command", f.focus == pfCommand)+f.command.View(),
 	)
 	if hint := app.ShellHint(f.command.Value()); hint != "" {
-		lines = append(lines, lipgloss.NewStyle().Foreground(colorYellow).Width(max(w-8, 20)).Render("! "+hint))
+		lines = append(lines, lipgloss.NewStyle().Foreground(colorYellow).Width(formInner(w)).Render("! "+hint))
 	}
 	lines = append(lines,
-		fieldLabel("Mode", f.focus == pfMode)+choiceText(string(f.mode), f.focus == pfMode)+faint.Render("   (managed: output shown here · interactive: you attach to it)"),
+		fieldLabel("Mode", f.focus == pfMode)+choiceText(string(f.mode), f.focus == pfMode, choiceWidth("managed", "interactive"))+faint.Render("   (managed: output shown here · interactive: you attach to it)"),
 		fieldLabel("Working dir", f.focus == pfDir)+f.dir.View(),
 		fieldLabel("Env", f.focus == pfEnv),
 		f.env.View(),
-		fieldLabel("Auto start", f.focus == pfAutoStart)+choiceText(yesNo(f.autoStart), f.focus == pfAutoStart)+faint.Render("   (start with the workspace: s)"),
-		fieldLabel("Color", f.focus == pfColor)+choiceText(yesNo(f.color), f.focus == pfColor)+faint.Render("   (ask the program for colored output)"),
+		fieldLabel("Auto start", f.focus == pfAutoStart)+choiceText(yesNo(f.autoStart), f.focus == pfAutoStart, 3)+faint.Render("   (start with the workspace: s)"),
+		fieldLabel("Color", f.focus == pfColor)+choiceText(yesNo(f.color), f.focus == pfColor, 3)+faint.Render("   (ask the program for colored output)"),
 		fieldLabel("Depends on", f.focus == pfDeps)+f.deps.View(),
 		fieldLabel("Ready check", f.focus == pfReady)+f.ready.View(),
 	)
+	// The restart line is always there, so changing the mode does not
+	// change the form's height.
 	if f.mode == domain.ModeManaged {
 		policy := string(restartChoices[f.restart])
 		if policy == "" {
 			policy = "never"
 		}
-		lines = append(lines, fieldLabel("Restart", f.focus == pfRestart)+choiceText(policy, f.focus == pfRestart)+
-			faint.Render(fmt.Sprintf("   (on-failure: after a crash · always: whenever it ends; up to %d times in 10 min)", app.RestartLimit)))
+		lines = append(lines, fieldLabel("Restart", f.focus == pfRestart)+choiceText(policy, f.focus == pfRestart, choiceWidth("never", "on-failure", "always"))+
+			faint.Render("   (on-failure: after a crash · always: whenever it ends)"))
+	} else {
+		lines = append(lines, fieldLabel("Restart", false)+faint.Render("  never: interactive processes are not restarted"))
 	}
 	lines = append(lines,
 		"",

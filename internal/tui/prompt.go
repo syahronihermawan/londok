@@ -75,14 +75,14 @@ func (m *model) sendLine(id domain.ProcessID, name, text string) tea.Cmd {
 		return nil
 	}
 	modes := m.inputModes()
-	if m.screenID != id {
+	if m.cell().screenID != id {
 		modes.BracketedPaste = false
 	}
 	if err := m.svc.WriteTerminal(id, append(encodePaste(text, modes), '\r')); err != nil {
 		m.setMessage(err.Error(), true)
 		return nil
 	}
-	m.screenScroll = 0
+	m.cell().screenScroll = 0
 	m.setMessage("sent to "+name, false)
 	m.refreshScreen()
 	return nil

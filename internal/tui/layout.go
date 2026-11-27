@@ -31,7 +31,7 @@ func (m *model) geometry() geometry {
 		w, h = 100, 30
 	}
 	g := geometry{bodyH: max(h-3, 4)} // header, and two status lines
-	if m.zoom {
+	if m.zoom || m.sidebarHidden {
 		g.mainW = w
 		return g
 	}
@@ -81,23 +81,34 @@ func (m *model) paneHeights(bodyH int) [paneCount]int {
 	return hs
 }
 
+// paneVisible reports whether a left pane can have focus. While the left
+// panes are hidden (zoom, b), they still can: the selection moves, and the
+// focused cell shows it.
 func (m *model) paneVisible(p int) bool {
-	return m.zoom || m.geometry().heights[p] > 0
+	return m.zoom || m.sidebarHidden || m.geometry().heights[p] > 0
 }
 
-// logHeight is how many output lines the main pane shows.
-func (m *model) logHeight() int { return max(m.geometry().bodyH-2, 1) }
+// focusedRect is the focused cell's rectangle.
+func (m *model) focusedRect() rect {
+	if r, ok := m.cellRects()[m.bench().focus]; ok {
+		return r
+	}
+	return m.mainArea()
+}
 
-// outputCount is how many lines the output has as shown.
+// logHeight is how many output lines the focused cell shows.
+func (m *model) logHeight() int { return max(m.focusedRect().h-2, 1) }
+
+// outputCount is how many lines the focused cell's output has as shown.
 func (m *model) outputCount() int {
-	return len(m.out.lines(m.logs, max(m.geometry().mainW-2, 1)))
+	return len(m.cell().out.lines(m.cell().logs, max(m.focusedRect().w-2, 1)))
 }
 
 func (m *model) renderWorkspaces(w, h int) string {
 	g := m.geometry()
-	main := m.mainPane(g.mainW, g.bodyH)
+	main := m.renderCells()
 	body := main
-	if !m.zoom {
+	if !m.zoom && !m.sidebarHidden {
 		var left []string
 		for p, render := range []func(int, int) string{m.projectsPane, m.processesPane, m.agentsPane, m.tasksPane} {
 			if g.heights[p] > 0 {
@@ -429,16 +440,45 @@ func (m *model) openSelectedTask() tea.Cmd {
 	return tea.Batch(m.loadTasks(), m.loadReview())
 }
 
-// mainPane shows the selected process's or agent's output, or its details.
-func (m *model) mainPane(w, h int) string {
-	_, def, st, started := m.selectedProcess()
+// renderCells draws the shown cells of the workbench into the main area.
+func (m *model) renderCells() string {
+	area := m.mainArea()
+	rects := m.cellRects()
+	if len(rects) == 1 {
+		for i, r := range rects {
+			return m.cellPane(i, r.w, r.h)
+		}
+	}
+	// Each cell is drawn at its offset in a canvas the size of the main area.
+	layers := make([]*lipgloss.Layer, 0, len(rects))
+	for i, r := range rects {
+		layers = append(layers, lipgloss.NewLayer(m.cellPane(i, r.w, r.h)).X(r.x-area.x).Y(r.y-area.y))
+	}
+	c := lipgloss.NewCanvas(area.w, area.h)
+	c.Compose(lipgloss.NewCompositor(layers...))
+	return c.Render()
+}
+
+// cellPane draws cell i: the output or details of what it shows. The
+// focused cell's border is highlighted when there are several.
+func (m *model) cellPane(i, w, h int) string {
+	b := m.bench()
+	c := &b.cells[i]
+	focused := i == b.focus
+	accent := focused && len(m.cellRects()) > 1
+	_, def, st, started := m.target(i)
+	showInfo := focused && c.showInfo
 	tab := 0
-	if m.showInfo {
+	if showInfo {
 		tab = 1
 	}
 	right := tabs([]string{"Output", "Info"}, tab)
 	if def.Name == "" {
-		return box("Output", right, []string{faint.Render(" Select a process or an agent.")}, w, h, false)
+		hint := " Select a process or an agent."
+		if !focused {
+			hint = " Empty: focus it (] or a click), then select a process or an agent."
+		}
+		return box("Output", right, []string{faint.Render(hint)}, w, h, accent)
 	}
 	row, _ := m.selectedRow()
 	title := def.Name
@@ -459,51 +499,54 @@ func (m *model) mainPane(w, h int) string {
 			title += " · " + lipgloss.NewStyle().Foreground(colorYellow).Render("changed: restart to apply")
 		}
 	}
-	if m.showInfo {
-		return box(title, right, m.infoLines(w-2), w, h, false)
+	if showInfo {
+		return box(title, right, m.infoLines(w-2), w, h, accent)
 	}
 	innerH := h - 2
 	if !started {
-		return box(title, right, []string{faint.Render(" Not started; press enter to start it.")}, w, h, false)
+		return box(title, right, []string{faint.Render(" Not started; press enter to start it.")}, w, h, accent)
 	}
-	if shown, ok := m.screenProcess(); ok {
-		if lines, ok := m.screenLines(shown.ID, w-2, innerH); ok {
-			if m.screenScroll > 0 {
-				title += fmt.Sprintf(" · scrolled %d lines · end: follow", m.screenScroll)
+	if shown, ok := m.screenProcessOf(i); ok {
+		if lines, ok := m.screenLines(i, shown.ID, w-2, innerH); ok {
+			if c.screenScroll > 0 {
+				title += fmt.Sprintf(" · scrolled %d lines · end: follow", c.screenScroll)
 			}
-			if m.typing == shown.ID {
+			if focused && m.typing == shown.ID {
 				return box("TYPING · "+title+" · "+terminal.DetachKeyName+": leave", right, lines, w, h, true)
 			}
-			hint := " · pgup: log"
-			if m.screen != nil && !m.screen.AltScreen {
-				hint = " · pgup: scroll back"
+			if focused {
+				hint := " · pgup: log"
+				if c.screen != nil && !c.screen.AltScreen {
+					hint = " · pgup: scroll back"
+				}
+				if shown.State == domain.StateRunning {
+					hint = " · enter: type · a: attach" + hint
+				}
+				title += hint
 			}
-			if shown.State == domain.StateRunning {
-				hint = " · enter: type · a: attach" + hint
-			}
-			return box(title+hint, right, lines, w, h, false)
+			return box(title, right, lines, w, h, accent)
 		}
 	}
-	lines := m.out.lines(m.logs, w-2)
-	end := len(lines) - clamp(m.logScroll, 0, max(len(lines)-innerH, 0))
+	lines := c.out.lines(c.logs, w-2)
+	end := len(lines) - clamp(c.logScroll, 0, max(len(lines)-innerH, 0))
 	shown := lines[max(end-innerH, 0):end]
 	var notes []string
-	if m.out.filter != "" {
-		notes = append(notes, fmt.Sprintf("filter %q: %d lines (esc clears)", m.out.filter, len(lines)))
+	if c.out.filter != "" {
+		notes = append(notes, fmt.Sprintf("filter %q: %d lines (esc clears)", c.out.filter, len(lines)))
 	}
 	if end < len(lines) {
 		notes = append(notes, fmt.Sprintf("%d newer lines (end: follow)", len(lines)-end))
 	}
-	if m.out.wrap {
+	if c.out.wrap {
 		notes = append(notes, "wrapped")
 	}
 	if len(notes) > 0 {
 		title += " · " + strings.Join(notes, " · ")
 	}
-	if len(lines) == 0 && m.out.filter == "" {
+	if len(lines) == 0 && c.out.filter == "" {
 		shown = []string{faint.Render(" No output yet.")}
 	}
-	return box(title, right, shown, w, h, false)
+	return box(title, right, shown, w, h, accent)
 }
 
 // footer renders the status line and the keys for the focused pane.
@@ -527,6 +570,8 @@ func (m *model) footer(w int) string {
 	switch {
 	case msg == "" && len(m.projects) == 0:
 		msg, style = "Press n to add your first project.", faint
+	case msg == "" && len(m.cellRects()) > 1 && !m.sidebarHidden && m.geometry().mainW < 100:
+		msg, style = "The cells are narrow: press b to hide the left panes, = to widen the main cell, or z to zoom one.", faint
 	case msg == "":
 		msg, style = "Select a workspace and press s to start it, or ? for all keys.", faint
 	case m.messageIsErr:
@@ -543,12 +588,12 @@ func (m *model) workspaceHints() string {
 	case paneTasks:
 		return "enter open task · t tasks view · 1-4 pane · ? help · q quit"
 	}
-	return "enter start/type · a attach · p prompt · d stop · e edit · i info · / filter · w wrap · z zoom · 1-4 pane · ? help · q quit"
+	return "enter start/type · a attach · p prompt · d stop · e edit · i info · / filter · w wrap · z zoom · L layout · ] cell · b panes · 1-4 pane · ? help · q quit"
 }
 
 func (m *model) startSearch() {
 	m.searching = true
-	m.search.SetValue(m.out.filter)
+	m.search.SetValue(m.cell().out.filter)
 	m.search.CursorEnd()
 	m.search.Focus()
 }
@@ -556,8 +601,8 @@ func (m *model) startSearch() {
 func (m *model) handleSearchKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "enter":
-		m.out.filter = strings.TrimSpace(m.search.Value())
-		m.searching, m.logScroll = false, 0
+		m.cell().out.filter = strings.TrimSpace(m.search.Value())
+		m.searching, m.cell().logScroll = false, 0
 		m.search.Blur()
 		return nil
 	case "esc":

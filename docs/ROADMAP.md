@@ -258,7 +258,7 @@ Acceptance:
 
 ### M17 — Supervisor Daemon (ADR-005, Option B)
 
-**Status:** M17a implemented (2026-11-26; ADR-026, design in `docs/design/M17-supervisor-daemon.md`). M17b (the orchestrator in the daemon) is decided after reviewing M17a. A design document and ADR are reviewed and approved before any code, because this changes process ownership.
+**Status:** M17a implemented (2026-11-26; ADR-026, design in `docs/design/M17-supervisor-daemon.md`). M17b (the orchestrator in the daemon) is deferred until multi-agent runs need to go on with the TUI closed; meanwhile one run goes at a time per configuration (ADR-026). A design document and ADR are reviewed and approved before any code, because this changes process ownership.
 
 Why: processes and agents currently stop when the TUI exits, and the CLI cannot see what the TUI runs. M15 made the supervisor's screen and input plain data (`Screen`, `WriteTerminal`, `ResizeTerminal`), so the port can move behind a socket.
 
@@ -275,26 +275,49 @@ Acceptance:
 - the CLI lists, follows, and stops what the TUI started;
 - stopping the daemon stops its processes as DevDock does today; nothing is left orphaned in tested paths.
 
-### M18 — Agent Grid
+### M18 — Workbench
 
-**Status:** planned. **When:** after M17, when several agents run in parallel regularly.
+**Status:** implemented (2026-11-27). Decisions in ADR-027; design in `docs/design/M18-workbench.md`. **When:** it came next. Decided on 2026-11-27 after trying herdr and agent-deck: the daily flow of an editor, an agent, a dev server, and a Git tool side by side is what made DevDock need tmux beside it.
 
 Scope:
-- a view that shows two to four agent screens at once, for watching a multi-agent run; typing mode goes to the selected cell.
-- not a general split layout: no arbitrary splits, no layout files.
+- the main pane holds one to four cells, each showing a process or an agent (its screen or its output), from five presets: one; two side by side; two stacked; a main cell and two stacked; two by two;
+- the main split's ratio cycles through 50/50, 60/40, and 70/30; the focused cell zooms; the left panes hide on request;
+- a layout per workspace, kept in the task database as a versioned document, so it is restored when the workspace or DevDock is opened again;
+- the layout is a tree inside, so free splitting and dragging borders can follow without rewriting it; they are not part of M18.
 
-### M19 — Second Agent Provider
+Not in M18: free splits, closing or swapping cells, dragging borders, more than four cells, tabs. They become a milestone of their own only if the presets prove too tight in use.
+
+### M19 — Review and Polish
+
+**Status:** planned; next. **When:** after M18.
+
+Scope, from the ideas noted under Open items:
+- delete a task created by mistake (no agent session, no worktree, no dependents; confirmed), and hide closed tasks in the Tasks view by default;
+- a multi-line prompt composer for `p` (`Ctrl+J` for a new line, `$EDITOR` for a long prompt);
+- a read-only diff of a task's worktree in the Tasks view;
+- suggest an editor (`nvim`) and a Git tool (`lazygit`) as interactive processes when a workspace is created, if they are installed, so reviewing an agent's work happens in Workbench cells.
+
+### M20 — Second Agent Provider
 
 **Status:** on demand only. **When:** when a second agent CLI (for example Codex or opencode) is used regularly.
 
 Scope:
 - a provider behind `app.AgentProvider`, verified against the real CLI as ADR-010 and ADR-014 did;
-- optionally, a provider-neutral state signal for agents without hooks (for example herdr's OSC 7501), evaluated in its ADR.
+- optionally, a provider-neutral state signal for agents without hooks (for example herdr's detection manifests and integrations), evaluated in its ADR.
 
 ## Open items
 
 - Candidates noted while building M11–M14, not yet planned: health checks while a process runs (restart a process that stops answering), configurable restart limits, starting a criterion's dependencies in `task verify`, and testing on macOS.
 - Considered and not planned: arbitrary split panes or a tmux-like layout, copy mode in the pane (the terminal's own Shift+drag selection works), and remote access over SSH (it can follow M17's socket later if needed).
+- Ideas from comparable tools (herdr, agent-deck; compared on 2026-11-26). Those taken into M19 and M20 are planned there; the others are noted, not planned:
+  - a multi-line prompt composer for `p`: `Ctrl+J` for a new line, and opening `$EDITOR` for a long prompt (agent-deck's `o`);
+  - `devdock agent send <agent> <text>` and `devdock agent wait <agent> --until idle`, so scripts can drive agents through the daemon (herdr's `agent prompt --wait`);
+  - deleting a task by mistake: only one with no agent session, no worktree, and no dependents, after confirmation; and hiding closed tasks in the Tasks view by default;
+  - opening the editor (`$VISUAL`/`$EDITOR`, or `ui.editor`) on the project or a task's worktree, and handing the terminal to `lazygit` there, for reviewing an agent's work;
+  - a read-only diff of a task's worktree in the Tasks view;
+  - copy mode and mouse selection in the pane (herdr's `prefix+[`), if Shift+drag proves not enough;
+  - a provider-neutral state signal for agents without hooks (herdr's detection manifests and agent integrations), with M20;
+  - answering programs' queries for the terminal's colors (OSC 10/11) with the user's real ones, known to the TUI, so programs choose the right dark or light variant (ADR-023's amendment).
 
 ## Out of scope until separately approved
 

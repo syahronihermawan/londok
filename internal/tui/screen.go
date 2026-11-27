@@ -30,13 +30,22 @@ func screenTick() tea.Cmd {
 	return tea.Tick(screenPoll, func(time.Time) tea.Msg { return screenTickMsg{} })
 }
 
-// screenProcess returns the process whose screen the main pane shows, if
-// it shows one.
+// screenProcess returns the process whose screen the focused cell shows,
+// if it shows one.
 func (m *model) screenProcess() (domain.ProcessStatus, bool) {
-	if m.typing == "" && (m.showInfo || m.logScroll > 0 || m.out.filter != "") || m.attachedNow {
+	return m.screenProcessOf(m.bench().focus)
+}
+
+// screenProcessOf returns the process whose screen cell i shows, if it
+// shows one.
+func (m *model) screenProcessOf(i int) (domain.ProcessStatus, bool) {
+	b := m.bench()
+	c := &b.cells[i]
+	typing := i == b.focus && m.typing != ""
+	if !typing && ((i == b.focus && c.showInfo) || c.logScroll > 0 || c.out.filter != "") || m.attachedNow {
 		return domain.ProcessStatus{}, false
 	}
-	_, def, st, started := m.selectedProcess()
+	_, def, st, started := m.target(i)
 	// A run that never launched has no screen; one that ended keeps its
 	// last screen, which says more than its line log.
 	if !started || def.Mode != domain.ModeInteractive || st.PID == 0 || st.Attached {
@@ -45,39 +54,54 @@ func (m *model) screenProcess() (domain.ProcessStatus, bool) {
 	return st, true
 }
 
-// screenSize is the size of the main pane's inside: the terminal size of a
-// process shown there. Processes started from the TUI start with it.
-func (m *model) screenSize() domain.TerminalSize {
-	g := m.geometry()
-	size := domain.TerminalSize{Cols: g.mainW - 2, Rows: g.bodyH - 2}
+// screenSize is the size of the focused cell's inside: the terminal size of
+// a process shown there. Processes started from the TUI start with it.
+func (m *model) screenSize() domain.TerminalSize { return insideSize(m.focusedRect()) }
+
+func insideSize(r rect) domain.TerminalSize {
+	size := domain.TerminalSize{Cols: r.w - 2, Rows: r.h - 2}
 	if !size.Valid() {
 		return domain.DefaultTerminalSize
 	}
 	return size
 }
 
-// refreshScreen fits the shown process's terminal to the main pane and
-// reads its screen. Resizing to the current size does nothing, so this can
-// run on every tick; a program redraws after a resize, and the next tick
-// shows it.
+// refreshScreen fits each shown cell's running interactive process to the
+// cell and reads its screen. Resizing to the current size does nothing, so
+// this can run on every tick; a program redraws after a resize, and the
+// next tick shows it. A process shown in two cells takes the focused one's
+// size (or the first's), so the two do not resize it back and forth.
 func (m *model) refreshScreen() {
-	st, ok := m.screenProcess()
-	if m.typing != "" && (!ok || st.ID != m.typing || st.State != domain.StateRunning) {
+	b := m.bench()
+	if st, ok := m.screenProcess(); m.typing != "" && (!ok || st.ID != m.typing || st.State != domain.StateRunning) {
 		m.stopTyping() // the process ended or is no longer shown
 	}
-	if !ok {
-		m.screen, m.screenID = nil, ""
-		return
+	rects := m.cellRects()
+	order := []int{b.focus}
+	for i := range maxCells {
+		if _, shown := rects[i]; shown && i != b.focus {
+			order = append(order, i)
+		}
 	}
-	if st.State == domain.StateRunning {
-		_ = m.svc.ResizeTerminal(st.ID, m.screenSize())
+	resized := map[domain.ProcessID]bool{}
+	for _, i := range order {
+		c := &b.cells[i]
+		st, ok := m.screenProcessOf(i)
+		if !ok {
+			c.screen, c.screenID = nil, ""
+			continue
+		}
+		if st.State == domain.StateRunning && !resized[st.ID] {
+			resized[st.ID] = true
+			_ = m.svc.ResizeTerminal(st.ID, insideSize(rects[i]))
+		}
+		scr, err := m.svc.Screen(st.ID, c.screenScroll)
+		if err != nil {
+			c.screen, c.screenID = nil, ""
+			continue
+		}
+		c.screen, c.screenID, c.screenScroll = &scr, st.ID, scr.Scroll
 	}
-	scr, err := m.svc.Screen(st.ID, m.screenScroll)
-	if err != nil {
-		m.screen, m.screenID = nil, ""
-		return
-	}
-	m.screen, m.screenID, m.screenScroll = &scr, st.ID, scr.Scroll
 }
 
 // scrollbackTop scrolls as far back as the scrollback goes.
@@ -89,22 +113,22 @@ const scrollbackTop = 1 << 30
 // program uses the alternate screen (full-screen programs scroll their own
 // view, by the wheel when they ask for it).
 func (m *model) scrollScreen(n int) bool {
-	if _, ok := m.screenProcess(); !ok || m.screen == nil || m.screen.AltScreen {
+	if _, ok := m.screenProcess(); !ok || m.cell().screen == nil || m.cell().screen.AltScreen {
 		return false
 	}
-	m.screenScroll = clamp(m.screenScroll+n, 0, m.screen.ScrollbackLen)
+	m.cell().screenScroll = clamp(m.cell().screenScroll+n, 0, m.cell().screen.ScrollbackLen)
 	m.refreshScreen()
 	return true
 }
 
-// screenLines renders the screen of the shown process for the main pane,
-// or reports that there is none. While typing, the program's cursor is
-// drawn.
-func (m *model) screenLines(id domain.ProcessID, width, height int) ([]string, bool) {
-	if m.screen == nil || m.screenID != id {
+// screenLines renders the screen cell i shows, or reports that there is
+// none. While typing, the program's cursor is drawn.
+func (m *model) screenLines(i int, id domain.ProcessID, width, height int) ([]string, bool) {
+	c := &m.bench().cells[i]
+	if c.screen == nil || c.screenID != id {
 		return nil, false
 	}
-	scr := m.screen
+	scr := c.screen
 	rows := scr.Rows[:min(len(scr.Rows), height)]
 	lines := make([]string, len(rows))
 	for i, r := range rows {

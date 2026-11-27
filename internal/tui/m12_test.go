@@ -275,20 +275,20 @@ func TestMouse(t *testing.T) {
 
 	// The wheel over the main pane scrolls the output.
 	m.Update(tea.MouseWheelMsg{X: g.leftW + 10, Y: 10, Button: tea.MouseWheelUp})
-	if m.logScroll != 3 {
-		t.Errorf("wheel up: scroll %d", m.logScroll)
+	if m.cell().logScroll != 3 {
+		t.Errorf("wheel up: scroll %d", m.cell().logScroll)
 	}
 	m.Update(tea.MouseWheelMsg{X: g.leftW + 10, Y: 10, Button: tea.MouseWheelDown})
-	if m.logScroll != 0 {
-		t.Errorf("wheel down: scroll %d", m.logScroll)
+	if m.cell().logScroll != 0 {
+		t.Errorf("wheel down: scroll %d", m.cell().logScroll)
 	}
 	// The Info tab, at the right of the main pane's border.
 	m.Update(click(g.leftW+g.mainW-4, 1))
-	if !m.showInfo {
+	if !m.cell().showInfo {
 		t.Error("click on Info did not switch")
 	}
 	m.Update(click(g.leftW+g.mainW-10, 1))
-	if m.showInfo {
+	if m.cell().showInfo {
 		t.Error("click on Output did not switch")
 	}
 	// Header tabs switch views.

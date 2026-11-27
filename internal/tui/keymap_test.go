@@ -172,7 +172,7 @@ func TestLogScroll(t *testing.T) {
 		t.Errorf("end:\n%s", view)
 	}
 	press(m, keyFor("pgup"), keyFor("pgdown"))
-	if m.logScroll != 0 {
-		t.Errorf("pgdown back = %d", m.logScroll)
+	if m.cell().logScroll != 0 {
+		t.Errorf("pgdown back = %d", m.cell().logScroll)
 	}
 }

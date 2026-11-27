@@ -133,6 +133,9 @@ func (s *ProjectService) RemoveWorkspace(ctx context.Context, project, workspace
 	if err := s.config.RemoveWorkspace(project, workspace); err != nil {
 		return err
 	}
+	if s.layouts != nil {
+		s.layouts.DeleteLayouts(ctx, project, workspace)
+	}
 	return s.reload()
 }
 
