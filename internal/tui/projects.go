@@ -34,6 +34,7 @@ type ProjectManager interface {
 	Agent(project, workspace, agent string) (app.AgentSpec, bool, error)
 	AgentRisks(a app.AgentSpec) []domain.AgentRisk
 	AgentProviders() []string
+	AgentProviderInfo(provider string) app.ProviderInfo
 }
 
 // configChangedMsg reports a change to the configuration, and what to

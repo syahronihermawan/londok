@@ -13,7 +13,6 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/helloEmsah/devdock/internal/agent"
-	"github.com/helloEmsah/devdock/internal/agent/claude"
 	"github.com/helloEmsah/devdock/internal/domain"
 )
 
@@ -57,6 +56,7 @@ type rawAgent struct {
 	Model          string   `yaml:"model"`
 	PermissionMode string   `yaml:"permission_mode"`
 	AllowedTools   []string `yaml:"allowed_tools"`
+	ProviderAgent  string   `yaml:"provider_agent"`
 	MaxBudgetUSD   float64  `yaml:"max_budget_usd"`
 	AutoStart      *bool    `yaml:"auto_start"`
 }
@@ -318,14 +318,15 @@ func (b *builder) agents(workspace fieldPath, root string, raw []rawAgent, seen 
 			Model:          ra.Model,
 			PermissionMode: ra.PermissionMode,
 			AllowedTools:   ra.AllowedTools,
+			ProviderAgent:  ra.ProviderAgent,
 			MaxBudgetUSD:   ra.MaxBudgetUSD,
 			AutoStart:      ra.AutoStart != nil && *ra.AutoStart,
 		}
-		if def.PermissionMode == "" {
-			def.PermissionMode = claude.DefaultPermissionMode
-		}
 		providers := agent.Providers()
 		provider, ok := providers[ra.Provider]
+		if ok && def.PermissionMode == "" {
+			def.PermissionMode = provider.Info().DefaultPermissionMode()
+		}
 		switch {
 		case ra.Provider == "":
 			b.addf(at.with("provider"), "provider is required (supported: %s)", providerNames(providers))
@@ -337,12 +338,22 @@ func (b *builder) agents(workspace fieldPath, root string, raw []rawAgent, seen 
 			}
 		}
 		b.checkNoNUL(at.with("model"), ra.Model)
+		b.checkNoNUL(at.with("provider_agent"), ra.ProviderAgent)
 		for j, tool := range ra.AllowedTools {
 			b.checkNoNUL(at.with("allowed_tools", j), tool)
 		}
 		defs = append(defs, def)
 	}
 	return defs
+}
+
+// defaultPermissionMode is the permission mode of an agent that names none:
+// its provider's most conservative one.
+func defaultPermissionMode(provider string) string {
+	if p, ok := agent.Providers()[provider]; ok {
+		return p.Info().DefaultPermissionMode()
+	}
+	return ""
 }
 
 func providerNames[V any](m map[string]V) string {

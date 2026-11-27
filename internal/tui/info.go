@@ -136,9 +136,12 @@ func (m *model) infoLines(width int) []string {
 	var lines []string
 	if e.Agent {
 		def, _ := row.workspace.Agent(e.Name)
-		mode := string(def.Mode)
+		provider := def.Provider
+		if def.ProviderAgent != "" {
+			provider += " " + def.ProviderAgent
+		}
 		lines = append(lines,
-			label("Agent", def.Provider+" · "+mode),
+			label("Agent", provider+" · "+string(def.Mode)),
 			label("Permissions", orNone(def.PermissionMode, "provider default")),
 			label("Model", orNone(def.Model, "provider default")),
 			label("Tools", orNone(strings.Join(def.AllowedTools, ", "), "none allowed in advance")),

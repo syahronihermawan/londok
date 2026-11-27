@@ -1,0 +1,10 @@
+{"v":1,"event":"ready"}
+{"v":1,"session":"ses_de2166345ffeOC5zLnE2UIcxrR","subagent":false,"event":"session.created"}
+{"v":1,"session":"ses_de2166345ffeOC5zLnE2UIcxrR","subagent":false,"event":"prompt"}
+{"v":1,"session":"ses_de2166345ffeOC5zLnE2UIcxrR","subagent":false,"event":"session.status","status":"busy"}
+{"v":1,"session":"ses_de2166345ffeOC5zLnE2UIcxrR","subagent":false,"event":"session.status","status":"busy"}
+{"v":1,"session":"ses_de2166345ffeOC5zLnE2UIcxrR","subagent":false,"event":"tool.before","tool":"bash"}
+{"v":1,"session":"ses_de2166345ffeOC5zLnE2UIcxrR","subagent":false,"event":"permission.asked","permission":"bash"}
+{"v":1,"session":"ses_de2166345ffeOC5zLnE2UIcxrR","subagent":false,"event":"permission.replied","reply":"reject"}
+{"v":1,"session":"ses_de2166345ffeOC5zLnE2UIcxrR","subagent":false,"event":"session.status","status":"idle"}
+{"v":1,"session":"ses_de2166345ffeOC5zLnE2UIcxrR","subagent":false,"event":"session.idle"}

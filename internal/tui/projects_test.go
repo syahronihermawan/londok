@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/helloEmsah/devdock/internal/agent"
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
 )
@@ -146,8 +147,12 @@ func (f *fakeProjects) SaveAgent(_ context.Context, project, ws, original string
 	if f.err != nil {
 		return false, f.err
 	}
-	f.record(fmt.Sprintf("save agent %s/%s %q: %s %s %s tools=%q budget=%g model=%q auto=%v", project, ws, original, a.Name, a.Mode,
-		a.PermissionMode, a.AllowedTools, a.MaxBudgetUSD, a.Model, a.AutoStart))
+	call := fmt.Sprintf("save agent %s/%s %q: %s %s %s tools=%q budget=%g model=%q auto=%v", project, ws, original, a.Name, a.Mode,
+		a.PermissionMode, a.AllowedTools, a.MaxBudgetUSD, a.Model, a.AutoStart)
+	if a.ProviderAgent != "" {
+		call += fmt.Sprintf(" agent=%q", a.ProviderAgent)
+	}
+	f.record(call)
 	def := a.Definition()
 	f.changeWorkspace(project, ws, func(w *domain.Workspace) {
 		w.Agents = slices.Clone(w.Agents)
@@ -191,6 +196,13 @@ func (f *fakeProjects) AgentRisks(a app.AgentSpec) []domain.AgentRisk {
 }
 
 func (f *fakeProjects) AgentProviders() []string { return []string{"claude"} }
+
+func (f *fakeProjects) AgentProviderInfo(provider string) app.ProviderInfo {
+	if p, ok := agent.Providers()[provider]; ok {
+		return p.Info()
+	}
+	return app.ProviderInfo{}
+}
 
 func projectModel(t *testing.T) (*model, *fakeProjects) {
 	t.Helper()

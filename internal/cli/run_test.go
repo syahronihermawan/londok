@@ -19,8 +19,11 @@ import (
 const helperEnv = "DEVDOCK_CLI_HELPER"
 
 func TestMain(m *testing.M) {
-	if filepath.Base(os.Args[0]) == "claude" {
+	switch filepath.Base(os.Args[0]) {
+	case "claude":
 		runFakeClaude()
+	case "opencode":
+		runFakeOpencode()
 	}
 	// Helpers are started by devdock and inherit mainEnv, so check them first.
 	switch os.Getenv(helperEnv) {

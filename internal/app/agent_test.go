@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,23 +22,49 @@ type fakeProvider struct {
 	mu        sync.Mutex
 	sessionID string
 	hook      []string
+	dir       string
 	validate  error
 	launchErr error
 	prompt    string
+	// ownSessions makes the provider assign session IDs, as opencode does.
+	ownSessions bool
+	files       map[string][]byte
+	// agents are the provider's own agents, for preparer.
+	agents   []string
+	prepared any
 }
 
 func (p *fakeProvider) Executable() string { return "fakeagent" }
 
+func (p *fakeProvider) Info() ProviderInfo {
+	return ProviderInfo{PermissionModes: []PermissionMode{{Name: "careful", Hint: "asks"}, {Name: "risky", Hint: "does not ask"}}}
+}
+
 func (p *fakeProvider) Validate(domain.AgentDefinition) error { return p.validate }
 
-func (p *fakeProvider) Launch(def domain.AgentDefinition, sessionID string, hook []string, prompt string) (AgentLaunch, error) {
+func (p *fakeProvider) Launch(def domain.AgentDefinition, req LaunchRequest) (AgentLaunch, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.sessionID, p.hook, p.prompt = sessionID, hook, prompt
+	p.sessionID, p.hook, p.prompt, p.dir = req.SessionID, req.Hook, req.Prompt, req.Dir
+	p.prepared = req.Prepared
 	if p.launchErr != nil {
 		return AgentLaunch{}, p.launchErr
 	}
-	return AgentLaunch{Args: []string{"--session", sessionID}, Env: map[string]string{"A": "1"}}, nil
+	launch := AgentLaunch{Args: []string{"--session", req.SessionID}, Env: map[string]string{"A": "1"}, Files: p.files}
+	if !p.ownSessions {
+		launch.SessionID = req.SessionID
+	}
+	return launch, nil
+}
+
+// preparer is a fakeProvider that checks the agent a definition chose.
+type preparer struct{ *fakeProvider }
+
+func (p preparer) Prepare(ctx context.Context, def domain.AgentDefinition, exe string) (any, error) {
+	if !slices.Contains(p.agents, def.ProviderAgent) {
+		return nil, fmt.Errorf("no agent %q", def.ProviderAgent)
+	}
+	return exe + " " + def.ProviderAgent, nil
 }
 
 func (p *fakeProvider) Risks(def domain.AgentDefinition) []domain.AgentRisk {
@@ -498,5 +525,64 @@ func TestHeadlessAgentFailure(t *testing.T) {
 	st := waitAgent(t, svc, id, inState(domain.AgentFailed))
 	if st.Detail != "exited with code 2" {
 		t.Errorf("detail = %q", st.Detail)
+	}
+}
+
+func TestAgentProviderSessionID(t *testing.T) {
+	prov := &fakeProvider{ownSessions: true, files: map[string][]byte{"plugin.js": []byte("export {}")}}
+	svc := newAgentService(t, &fakeSupervisor{}, prov, agentDef("oc", t.TempDir()))
+	id, err := svc.StartAgent(context.Background(), "app", "dev", "oc", StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(prov.dir, "plugin.js")); err != nil || string(data) != "export {}" {
+		t.Errorf("launch file = %q, %v", data, err)
+	}
+	if st := svc.Agents()[0]; st.ProviderSessionID != "" {
+		t.Errorf("session ID before any event = %q", st.ProviderSessionID)
+	}
+	events := prov.eventsPath()
+	emit(t, events, "session_started child subagent x") // a subagent's session is not this one
+	emit(t, events, "session_started ses_1")
+	st := waitAgent(t, svc, id, inState(domain.AgentIdle))
+	if st.ProviderSessionID != "ses_1" {
+		t.Errorf("session ID = %q, want the first main session's", st.ProviderSessionID)
+	}
+	emit(t, events, "tool_started ses_2 Bash") // another session
+	emit(t, events, "permission_required ses_1 Bash")
+	waitAgent(t, svc, id, inState(domain.AgentWaitingForInput))
+}
+
+func TestAgentLaunchFileNames(t *testing.T) {
+	for _, name := range []string{"", "../x.js", "a/b.js", ".hidden"} {
+		prov := &fakeProvider{files: map[string][]byte{name: nil}}
+		svc := newAgentService(t, &fakeSupervisor{}, prov, agentDef("oc", t.TempDir()))
+		if _, err := svc.StartAgent(context.Background(), "app", "dev", "oc", StartOptions{}); err == nil {
+			t.Errorf("launch file %q accepted", name)
+		}
+		if _, err := os.Stat(prov.eventsPath()); !os.IsNotExist(err) {
+			t.Errorf("event file kept after a failed launch: %v", err)
+		}
+	}
+}
+
+func TestAgentPrepare(t *testing.T) {
+	prov := &fakeProvider{agents: []string{"build", "plan"}}
+	def := agentDef("oc", t.TempDir())
+	def.ProviderAgent = "plna"
+	svc := newAgentService(t, &fakeSupervisor{}, prov, def)
+	svc.providers["fake"] = preparer{prov}
+	_, err := svc.StartAgent(context.Background(), "app", "dev", "oc", StartOptions{})
+	if err == nil || !strings.Contains(err.Error(), `no agent "plna"`) {
+		t.Fatalf("err = %v", err)
+	}
+	def.ProviderAgent = "plan"
+	svc = newAgentService(t, &fakeSupervisor{}, prov, def)
+	svc.providers["fake"] = preparer{prov}
+	if _, err := svc.StartAgent(context.Background(), "app", "dev", "oc", StartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if prov.prepared != "/usr/bin/fakeagent plan" {
+		t.Errorf("Launch got %v from Prepare", prov.prepared)
 	}
 }

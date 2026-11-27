@@ -373,19 +373,20 @@ devdock process add <project> <workspace> --script <name>.`,
 
 // agentFlags are the agent settings a command can change.
 type agentFlags struct {
-	provider, permission, tools, model, dir, name string
-	budget                                        float64
-	headless, autoStart, yes                      bool
+	provider, permission, tools, model, dir, name, providerAgent string
+	budget                                                       float64
+	headless, autoStart, yes                                     bool
 }
 
 func (f *agentFlags) register(cmd *cobra.Command, edit bool) {
 	fl := cmd.Flags()
-	fl.StringVar(&f.provider, "provider", "claude", "agent provider")
+	fl.StringVar(&f.provider, "provider", "claude", "agent provider: claude or opencode")
+	fl.StringVar(&f.providerAgent, "provider-agent", "", "opencode only: its agent to run as, such as plan (default: build)")
 	fl.BoolVar(&f.headless, "headless", false, "work on one task without a terminal (--headless=false: interactive)")
-	fl.StringVar(&f.permission, "permission-mode", "manual", "manual, plan, dontAsk, acceptEdits, or auto")
-	fl.StringVar(&f.tools, "tools", "", `tools allowed without asking, as "Read,Grep,Bash(git status:*)" ("" for none)`)
-	fl.Float64Var(&f.budget, "budget", 0, "headless only: the most a session may spend, in US dollars (new headless agents: 1.00)")
-	fl.StringVar(&f.model, "model", "", "model (default: the provider's)")
+	fl.StringVar(&f.permission, "permission-mode", "", "claude: manual, plan, dontAsk, acceptEdits, or auto; opencode: ask (default: the provider's most cautious)")
+	fl.StringVar(&f.tools, "tools", "", `tools allowed without asking: claude "Read,Grep,Bash(git status:*)", opencode "edit,bash(git status*)" ("" for none)`)
+	fl.Float64Var(&f.budget, "budget", 0, "claude headless only: the most a session may spend, in US dollars (new headless agents: 1.00)")
+	fl.StringVar(&f.model, "model", "", `model (claude default: the provider's; opencode: required, as "provider/model")`)
 	fl.StringVar(&f.dir, "dir", "", "working directory: relative to the project root, absolute, or ~/...")
 	fl.BoolVar(&f.autoStart, "auto-start", false, "interactive only: start with the workspace")
 	fl.BoolVar(&f.yes, "yes", false, "confirm settings that let the agent do more without asking")
@@ -398,10 +399,19 @@ func (f *agentFlags) register(cmd *cobra.Command, edit bool) {
 // TUI's agent form.
 const defaultHeadlessBudget = 1.00
 
-func (f *agentFlags) apply(cmd *cobra.Command, spec *app.AgentSpec, isNew bool) error {
+func (f *agentFlags) apply(cmd *cobra.Command, svc *app.ProjectService, spec *app.AgentSpec, isNew bool) error {
 	fl := cmd.Flags()
-	if fl.Changed("provider") || isNew {
+	providerChanged := isNew || (fl.Changed("provider") && f.provider != spec.Provider)
+	if providerChanged {
 		spec.Provider = f.provider
+	}
+	info := svc.AgentProviderInfo(spec.Provider)
+	if providerChanged {
+		// Permission modes, tools, and agents are the provider's own.
+		spec.PermissionMode = info.DefaultPermissionMode()
+		if info.DefaultAgent == "" {
+			spec.ProviderAgent = ""
+		}
 	}
 	if fl.Changed("headless") {
 		if f.headless {
@@ -412,8 +422,11 @@ func (f *agentFlags) apply(cmd *cobra.Command, spec *app.AgentSpec, isNew bool) 
 			spec.MaxBudgetUSD = 0
 		}
 	}
-	if fl.Changed("permission-mode") || isNew {
+	if fl.Changed("permission-mode") {
 		spec.PermissionMode = f.permission
+	}
+	if fl.Changed("provider-agent") {
+		spec.ProviderAgent = f.providerAgent
 	}
 	if fl.Changed("tools") {
 		spec.AllowedTools = splitList(f.tools)
@@ -423,7 +436,7 @@ func (f *agentFlags) apply(cmd *cobra.Command, spec *app.AgentSpec, isNew bool) 
 			return usageError{errors.New("--budget must not be negative")}
 		}
 		spec.MaxBudgetUSD = f.budget
-	} else if isNew && spec.Mode == domain.ModeHeadless {
+	} else if isNew && spec.Mode == domain.ModeHeadless && info.Budget {
 		spec.MaxBudgetUSD = defaultHeadlessBudget
 	}
 	if fl.Changed("model") {
@@ -499,17 +512,20 @@ func (a *program) newAgentAddCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add <project> <workspace> <name>",
 		Short: "Add an agent to a workspace",
-		Long: `Add an agent to a workspace. New agents ask before every action (manual), and
-no tools are allowed in advance. Settings that let the agent do more without
-asking (acceptEdits, auto, unrestricted Bash) are confirmed: on a terminal you
-are asked, and scripts must pass --yes. bypassPermissions is never allowed.`,
+		Long: `Add an agent to a workspace. New agents ask before every action that needs
+permission (Claude Code's manual, opencode's ask), and no tools are allowed in
+advance. Settings that let the agent do more without asking (acceptEdits,
+auto, unrestricted Bash or bash) are confirmed: on a terminal you are asked,
+and scripts must pass --yes. Modes that skip all permission checks are never
+allowed.`,
 		Example: `  devdock agent add shop dev reviewer --permission-mode plan
-  devdock agent add shop dev fixer --headless --tools Read,Grep,Edit --budget 0.50`,
+  devdock agent add shop dev fixer --headless --tools Read,Grep,Edit --budget 0.50
+  devdock agent add shop dev oc --provider opencode --model opencode/deepseek-v4.1-flash-free --provider-agent plan`,
 		Args: usageArgs(cobra.ExactArgs(3)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.withProjects(cmd, func(svc *app.ProjectService, _ *config.Config) error {
 				spec := app.AgentSpec{Name: args[2], Mode: domain.ModeInteractive}
-				if err := f.apply(cmd, &spec, true); err != nil {
+				if err := f.apply(cmd, svc, &spec, true); err != nil {
 					return err
 				}
 				if err := confirmRisks(cmd, svc, app.AgentSpec{}, spec, false, f.yes); err != nil {
@@ -545,7 +561,7 @@ agent do more without asking than before are confirmed, as for agent add.`,
 				}
 				spec := before
 				spec.AllowedTools = slices.Clone(before.AllowedTools)
-				if err := f.apply(cmd, &spec, false); err != nil {
+				if err := f.apply(cmd, svc, &spec, false); err != nil {
 					return err
 				}
 				if err := confirmRisks(cmd, svc, before, spec, true, f.yes); err != nil {

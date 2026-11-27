@@ -29,9 +29,25 @@ const VerifiedVersion = "2.1.311"
 // permission.
 const DefaultPermissionMode = "manual"
 
-// permissionModes lists the --permission-mode values DevDock allows.
-// bypassPermissions is deliberately absent: it disables all permission checks.
-var permissionModes = []string{"manual", "plan", "acceptEdits", "dontAsk", "auto"}
+// modes lists the --permission-mode values DevDock allows, in order of how
+// much they allow. bypassPermissions is deliberately absent: it disables all
+// permission checks.
+var modes = []app.PermissionMode{
+	{Name: "manual", Hint: "asks before every action"},
+	{Name: "plan", Hint: "plans without changing anything"},
+	{Name: "dontAsk", Hint: "refuses what is not allowed in advance"},
+	{Name: "acceptEdits", Hint: "edits files without asking"},
+	{Name: "auto", Hint: "decides on its own what runs without asking"},
+}
+
+// permissionModes are the names of modes.
+var permissionModes = func() []string {
+	names := make([]string, len(modes))
+	for i, m := range modes {
+		names[i] = m.Name
+	}
+	return names
+}()
 
 // hookEvents are the hook events DevDock registers.
 var hookEvents = []string{
@@ -45,6 +61,17 @@ type Provider struct{}
 var _ app.AgentProvider = Provider{}
 
 func (Provider) Executable() string { return "claude" }
+
+// Info describes Claude Code's options. Permission modes are listed in
+// order of how much they allow; bypassPermissions is never offered.
+func (Provider) Info() app.ProviderInfo {
+	return app.ProviderInfo{
+		PermissionModes: modes,
+		ToolsExample:    "Read, Grep, Edit, Bash(git status:*)",
+		ModelExample:    "haiku, sonnet, opus",
+		Budget:          true,
+	}
+}
 
 // VerifiedVersion reports the Claude Code version the event mapping was
 // checked against.
@@ -95,6 +122,9 @@ func Validate(def domain.AgentDefinition) error {
 	if def.MaxBudgetUSD < 0 {
 		errs = append(errs, errors.New("max_budget_usd must not be negative"))
 	}
+	if def.ProviderAgent != "" {
+		errs = append(errs, errors.New("provider_agent is not supported by claude"))
+	}
 	if strings.HasPrefix(def.Model, "-") {
 		errs = append(errs, fmt.Errorf("invalid model %q", def.Model))
 	}
@@ -109,10 +139,11 @@ func Validate(def domain.AgentDefinition) error {
 // Launch builds the arguments for an interactive session. It never passes
 // flags that bypass permissions, and never uses Claude Code's own background
 // session or tmux features: DevDock owns the session's lifecycle.
-func (p Provider) Launch(def domain.AgentDefinition, sessionID string, hook []string, prompt string) (app.AgentLaunch, error) {
+func (p Provider) Launch(def domain.AgentDefinition, req app.LaunchRequest) (app.AgentLaunch, error) {
 	if err := Validate(def); err != nil {
 		return app.AgentLaunch{}, err
 	}
+	hook, sessionID, prompt := req.Hook, req.SessionID, req.Prompt
 	if len(hook) == 0 {
 		return app.AgentLaunch{}, errors.New("no hook command")
 	}
@@ -153,7 +184,7 @@ func (p Provider) Launch(def domain.AgentDefinition, sessionID string, hook []st
 		// Claude Code 2.1.311.
 		args = append(args, "--", prompt)
 	}
-	return app.AgentLaunch{Args: args}, nil
+	return app.AgentLaunch{Args: args, SessionID: sessionID}, nil
 }
 
 // hookSettings returns a settings object that runs hook for every event in

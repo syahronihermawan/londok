@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
 )
 
@@ -143,7 +144,7 @@ func TestValidate(t *testing.T) {
 func TestLaunch(t *testing.T) {
 	hook := []string{"/opt/dev dock/devdock", "internal", "agent-hook", "--events", "/state/it's.events.jsonl"}
 	def := domain.AgentDefinition{Model: "haiku", AllowedTools: []string{"Read", "Bash(git *)"}}
-	launch, err := Provider{}.Launch(def, "sess-1", hook, "")
+	launch, err := Provider{}.Launch(def, app.LaunchRequest{SessionID: "sess-1", Hook: hook})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,6 +158,9 @@ func TestLaunch(t *testing.T) {
 	}
 	if value("--session-id") != "sess-1" || value("--permission-mode") != "manual" || value("--model") != "haiku" {
 		t.Errorf("args = %q", args)
+	}
+	if launch.SessionID != "sess-1" {
+		t.Errorf("session ID = %q, want the one DevDock chose", launch.SessionID)
 	}
 	if got := args[len(args)-3:]; !slices.Equal(got, []string{"--allowed-tools", "Read", "Bash(git *)"}) {
 		t.Errorf("allowed tools must come last: %q", got)
@@ -206,18 +210,21 @@ func TestLaunch(t *testing.T) {
 }
 
 func TestLaunchRejectsInvalid(t *testing.T) {
-	if _, err := (Provider{}).Launch(domain.AgentDefinition{PermissionMode: "bypassPermissions"}, "s", []string{"x"}, ""); err == nil {
+	if _, err := (Provider{}).Launch(domain.AgentDefinition{PermissionMode: "bypassPermissions"}, app.LaunchRequest{SessionID: "s", Hook: []string{"x"}}); err == nil {
 		t.Error("Launch accepted bypassPermissions")
 	}
-	if _, err := (Provider{}).Launch(domain.AgentDefinition{}, "s", nil, ""); err == nil {
+	if _, err := (Provider{}).Launch(domain.AgentDefinition{}, app.LaunchRequest{SessionID: "s"}); err == nil {
 		t.Error("Launch accepted an empty hook")
+	}
+	if _, err := (Provider{}).Launch(domain.AgentDefinition{ProviderAgent: "plan"}, app.LaunchRequest{SessionID: "s", Hook: []string{"x"}}); err == nil {
+		t.Error("Launch accepted a provider_agent")
 	}
 }
 
 func TestLaunchPrompt(t *testing.T) {
 	def := domain.AgentDefinition{AllowedTools: []string{"Read"}}
 	prompt := "- starts with a dash\nsecond line"
-	launch, err := Provider{}.Launch(def, "s", []string{"hook"}, prompt)
+	launch, err := Provider{}.Launch(def, app.LaunchRequest{SessionID: "s", Hook: []string{"hook"}, Prompt: prompt})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +233,7 @@ func TestLaunchPrompt(t *testing.T) {
 	if got := launch.Args[len(launch.Args)-4:]; !slices.Equal(got, []string{"--allowed-tools", "Read", "--", prompt}) {
 		t.Errorf("args end = %q", got)
 	}
-	launch, _ = Provider{}.Launch(domain.AgentDefinition{}, "s", []string{"hook"}, "")
+	launch, _ = Provider{}.Launch(domain.AgentDefinition{}, app.LaunchRequest{SessionID: "s", Hook: []string{"hook"}})
 	if slices.Contains(launch.Args, "--") {
 		t.Error("empty prompt should add no arguments")
 	}
@@ -234,7 +241,7 @@ func TestLaunchPrompt(t *testing.T) {
 
 func TestLaunchHeadless(t *testing.T) {
 	def := domain.AgentDefinition{Mode: domain.ModeHeadless, MaxBudgetUSD: 0.5, AllowedTools: []string{"Edit"}}
-	launch, err := Provider{}.Launch(def, "s", []string{"hook"}, "do it")
+	launch, err := Provider{}.Launch(def, app.LaunchRequest{SessionID: "s", Hook: []string{"hook"}, Prompt: "do it"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,10 +251,10 @@ func TestLaunchHeadless(t *testing.T) {
 			t.Errorf("args missing %q: %s", want, args)
 		}
 	}
-	if _, err := (Provider{}).Launch(def, "s", []string{"hook"}, ""); err == nil {
+	if _, err := (Provider{}).Launch(def, app.LaunchRequest{SessionID: "s", Hook: []string{"hook"}}); err == nil {
 		t.Error("headless launch without a prompt accepted")
 	}
-	interactive, _ := Provider{}.Launch(domain.AgentDefinition{}, "s", []string{"hook"}, "")
+	interactive, _ := Provider{}.Launch(domain.AgentDefinition{}, app.LaunchRequest{SessionID: "s", Hook: []string{"hook"}})
 	if slices.Contains(interactive.Args, "--print") || slices.Contains(interactive.Args, "--permission-prompts") {
 		t.Errorf("interactive args contain print-mode flags: %q", interactive.Args)
 	}

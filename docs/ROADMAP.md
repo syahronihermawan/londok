@@ -287,23 +287,27 @@ Scope:
 
 Not in M18: free splits, closing or swapping cells, dragging borders, more than four cells, tabs. They become a milestone of their own only if the presets prove too tight in use.
 
-### M19 — Review and Polish
+### M19 — Second Agent Provider
 
-**Status:** planned; next. **When:** after M18.
+**Status:** implemented (2026-11-28). Decisions in ADR-028. **When:** brought ahead of review and polish on 2026-11-27: opencode is installed and used alongside Claude Code.
+
+Scope:
+- opencode as a provider behind `app.AgentProvider`, interactive and headless, with any model opencode reaches and one of its own agents (`provider_agent`), verified against the real CLI as ADR-010 and ADR-014 did;
+- agent state from a plugin DevDock loads for its own sessions, and permissions that ask, set by DevDock, without changing the user's opencode configuration;
+- the provider contract, configuration defaults, and the agent forms made provider-neutral.
+
+Not in M19: a provider-neutral state signal for agents without hooks (herdr's detection manifests): opencode's plugin gives a reliable one. It stays under Open items for a provider that has none.
+
+### M20 — Review and Polish
+
+**Status:** planned; next. **When:** after M19 (moved behind the second provider on 2026-11-27).
 
 Scope, from the ideas noted under Open items:
 - delete a task created by mistake (no agent session, no worktree, no dependents; confirmed), and hide closed tasks in the Tasks view by default;
 - a multi-line prompt composer for `p` (`Ctrl+J` for a new line, `$EDITOR` for a long prompt);
 - a read-only diff of a task's worktree in the Tasks view;
-- suggest an editor (`nvim`) and a Git tool (`lazygit`) as interactive processes when a workspace is created, if they are installed, so reviewing an agent's work happens in Workbench cells.
-
-### M20 — Second Agent Provider
-
-**Status:** on demand only. **When:** when a second agent CLI (for example Codex or opencode) is used regularly.
-
-Scope:
-- a provider behind `app.AgentProvider`, verified against the real CLI as ADR-010 and ADR-014 did;
-- optionally, a provider-neutral state signal for agents without hooks (for example herdr's detection manifests and integrations), evaluated in its ADR.
+- suggest an editor (`nvim`) and a Git tool (`lazygit`) as interactive processes when a workspace is created, if they are installed, so reviewing an agent's work happens in Workbench cells;
+- agent state for a conversation continued from an earlier run: Claude Code keeps a conversation's hook settings, so one started by an earlier run of an agent (a long-lived background session, resumed after `devdock daemon restart`) keeps recording its events into that run's file, and the agent shows `idle` while it works (seen 2026-11-27). Hooks could record into a file per agent instead of per run, followed as ADR-010's amendment does (the session that last received a prompt), with the file's size bounded.
 
 ## Open items
 
@@ -316,7 +320,7 @@ Scope:
   - opening the editor (`$VISUAL`/`$EDITOR`, or `ui.editor`) on the project or a task's worktree, and handing the terminal to `lazygit` there, for reviewing an agent's work;
   - a read-only diff of a task's worktree in the Tasks view;
   - copy mode and mouse selection in the pane (herdr's `prefix+[`), if Shift+drag proves not enough;
-  - a provider-neutral state signal for agents without hooks (herdr's detection manifests and agent integrations), with M20;
+  - a provider-neutral state signal for agents without hooks (herdr's detection manifests and agent integrations), for a provider that has none (not needed for opencode; ADR-028);
   - answering programs' queries for the terminal's colors (OSC 10/11) with the user's real ones, known to the TUI, so programs choose the right dark or light variant (ADR-023's amendment).
 
 ## Out of scope until separately approved

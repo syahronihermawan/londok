@@ -253,7 +253,7 @@ func (s *WorkspaceService) StartWorkspace(ctx context.Context, project, workspac
 		case opts.SkipInteractive:
 			result.SkippedInteractive = append(result.SkippedInteractive, def.Name)
 		default:
-			p, err := s.prepareAgent(project, workspace, def, StartOptions{TerminalSize: opts.TerminalSize})
+			p, err := s.prepareAgent(ctx, project, workspace, def, StartOptions{TerminalSize: opts.TerminalSize})
 			if err != nil {
 				problems = append(problems, ProcessProblem{def.Name, err})
 				continue
@@ -600,7 +600,7 @@ func (s *WorkspaceService) startWorkspaceOrdered(ctx context.Context, project st
 		if !def.AutoStart || opts.SkipInteractive {
 			continue
 		}
-		p, err := s.prepareAgent(project, ws.Name, def, StartOptions{TerminalSize: opts.TerminalSize})
+		p, err := s.prepareAgent(ctx, project, ws.Name, def, StartOptions{TerminalSize: opts.TerminalSize})
 		if err == nil {
 			var id domain.AgentID
 			if id, err = s.launchAgent(ctx, p); err == nil {

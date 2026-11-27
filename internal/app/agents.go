@@ -26,6 +26,15 @@ func (s *ProjectService) AgentProviders() []string {
 	return names
 }
 
+// AgentProviderInfo describes a provider's options; an unknown provider has
+// none.
+func (s *ProjectService) AgentProviderInfo(provider string) ProviderInfo {
+	if p, ok := s.providers[provider]; ok {
+		return p.Info()
+	}
+	return ProviderInfo{}
+}
+
 // AgentRisks explains what an agent definition lets the agent do without
 // asking. The provider decides; an unknown provider has no warnings.
 func (s *ProjectService) AgentRisks(a AgentSpec) []domain.AgentRisk {

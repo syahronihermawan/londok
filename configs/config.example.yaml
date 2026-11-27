@@ -56,7 +56,7 @@ projects:
 
         # Coding agents run interactively in a PTY, like interactive processes.
         # DevDock tracks their state (idle, working, waiting for input) from
-        # the agent's own events. Only Claude Code is supported.
+        # the agent's own events. Providers: claude (Claude Code) and opencode.
         agents:
           - name: claude
             provider: claude
@@ -65,6 +65,18 @@ projects:
             # model: sonnet
             # allowed_tools: ["Read", "Grep"]
             auto_start: false       # agents default to false
+
+          # opencode runs one of its own agents (provider_agent: build, the
+          # default, plan, or one you made) with any model it can reach.
+          # DevDock makes it ask before edits, commands, web access, and
+          # subagents; allowed_tools takes opencode's names. opencode cannot
+          # cap a headless session's spend.
+          # - name: oc
+          #   provider: opencode
+          #   model: opencode/deepseek-v4.1-flash-free # required: see opencode models
+          #   provider_agent: plan
+          #   permission_mode: ask
+          #   # allowed_tools: ["edit", "bash(git status*)"]
 
           # A headless agent works on one task without a terminal: nothing
           # can be approved during the run, so only allowed_tools (and the

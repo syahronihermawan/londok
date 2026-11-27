@@ -208,6 +208,12 @@ func (s *Supervisor) Start(ctx context.Context, spec app.LaunchSpec) (domain.Pro
 		env = mergeEnv(env, ptyEnv)
 	}
 	cmd.Env = mergeEnv(env, spec.Env)
+	if spec.Dir != "" {
+		// PWD is inherited from DevDock, which runs in another directory
+		// (the daemon in "/"). Some programs, such as opencode, trust it over
+		// their real working directory, so it must name spec.Dir.
+		cmd.Env = mergeEnv(cmd.Env, map[string]string{"PWD": spec.Dir})
+	}
 	var startErr error
 	if p.term != nil {
 		p.term.master, startErr = startPTY(cmd, p.term.size)

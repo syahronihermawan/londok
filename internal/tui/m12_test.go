@@ -22,7 +22,7 @@ func TestAddAgentForm(t *testing.T) {
 	}
 	openForm(t, m, press(m, char('a')))
 	view := ansi.Strip(m.render())
-	for _, want := range []string{"Add agent to app/dev", "interactive", "manual", "asks before every action", "bypassPermissions is never offered", "Auto start"} {
+	for _, want := range []string{"Add agent to app/dev", "interactive", "manual", "asks before every action", "Tools are allowed without asking", "Auto start"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("form missing %q:\n%s", want, view)
 		}
@@ -357,5 +357,46 @@ func TestNoFrameBeforeSize(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	if v := m.View(); !strings.Contains(v.Content, "Workspaces") {
 		t.Error("nothing drawn once the size is known")
+	}
+}
+
+func TestAgentFormProviderOptions(t *testing.T) {
+	m, pm := projectModel(t)
+	press(m, char('n'))
+	openForm(t, m, press(m, char('a')))
+	typeInto(m, "oc")
+	f := m.cform.(*agentForm)
+	f.providers = []string{"claude", "opencode"}
+	f.focus = afPermission
+	press(m, keyFor("right")) // plan, a Claude mode
+	f.focus = afProvider
+	press(m, keyFor("right"))
+	view := ansi.Strip(m.render())
+	for _, want := range []string{"opencode", "Agent", "build (the default)", "ask", "asks before edits", "required: provider/model", "none: edit, bash(git status*)"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("opencode form missing %q:\n%s", want, view)
+		}
+	}
+	f.focus = afMode
+	press(m, keyFor("right")) // headless: opencode has no budget
+	if view := ansi.Strip(m.render()); strings.Contains(view, "Budget (USD)") || f.budget.Value() != "" {
+		t.Errorf("budget offered for opencode:\n%s", view)
+	}
+	f.agent.SetValue("plan")
+	f.model.SetValue("opencode/free")
+	saveForm(t, m)
+	if len(pm.calls) != 1 || !strings.Contains(pm.calls[0], "oc headless ask") || !strings.Contains(pm.calls[0], `agent="plan"`) {
+		t.Errorf("calls = %q (form error %q)", pm.calls, f.err)
+	}
+	// Back to Claude: its own modes, and no agent field.
+	m, _ = projectModel(t)
+	press(m, char('n'))
+	openForm(t, m, press(m, char('a')))
+	f = m.cform.(*agentForm)
+	f.providers = []string{"claude", "opencode"}
+	f.focus = afProvider
+	press(m, keyFor("right"), keyFor("right"))
+	if view := ansi.Strip(m.render()); strings.Contains(view, "Agent ") || !strings.Contains(view, "manual") {
+		t.Errorf("claude form:\n%s", view)
 	}
 }

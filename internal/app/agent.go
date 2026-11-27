@@ -39,8 +39,12 @@ type agentRun struct {
 	eventsPath string
 	// session is the provider session whose events are applied. It starts
 	// as the one DevDock launched and follows the conversation if the
-	// provider continues it under another ID.
+	// provider continues it under another ID. It is empty until the first
+	// event of a provider that assigns its own session IDs.
 	session string
+	// launchID is the ID DevDock chose for the session; it names the event
+	// file, and the session record if the provider never told its own.
+	launchID string
 }
 
 // agentRegistry holds agent sessions.
@@ -75,7 +79,7 @@ func (s *WorkspaceService) StartAgent(ctx context.Context, project, workspace, a
 	if opts.WorkDir != "" {
 		def.WorkingDir = opts.WorkDir
 	}
-	p, err := s.prepareAgent(project, workspace, def, opts)
+	p, err := s.prepareAgent(ctx, project, workspace, def, opts)
 	if err != nil {
 		return "", &PreflightError{Workspace: project + "/" + workspace, Problems: []ProcessProblem{{def.Name, err}}}
 	}
@@ -83,7 +87,7 @@ func (s *WorkspaceService) StartAgent(ctx context.Context, project, workspace, a
 }
 
 // prepareAgent checks an agent can be launched and creates its event file.
-func (s *WorkspaceService) prepareAgent(project, workspace string, def domain.AgentDefinition, opts StartOptions) (*preparedAgent, error) {
+func (s *WorkspaceService) prepareAgent(ctx context.Context, project, workspace string, def domain.AgentDefinition, opts StartOptions) (*preparedAgent, error) {
 	switch def.Mode {
 	case domain.ModeInteractive:
 	case domain.ModeHeadless:
@@ -110,6 +114,12 @@ func (s *WorkspaceService) prepareAgent(project, workspace string, def domain.Ag
 	if err != nil {
 		return nil, fmt.Errorf("executable: %w", err)
 	}
+	var prepared any
+	if p, ok := provider.(AgentPreparer); ok {
+		if prepared, err = p.Prepare(ctx, def, exe); err != nil {
+			return nil, err
+		}
+	}
 
 	sessionID := newUUID()
 	dir := filepath.Join(s.agentDir, project, workspace, def.Name)
@@ -129,7 +139,10 @@ func (s *WorkspaceService) prepareAgent(project, workspace string, def domain.Ag
 		os.Remove(eventsPath)
 		return nil, fmt.Errorf("invalid prompt (at most %d bytes, no NUL)", MaxPrompt)
 	}
-	launch, err := provider.Launch(def, sessionID, hook, opts.Prompt)
+	launch, err := provider.Launch(def, LaunchRequest{SessionID: sessionID, Hook: hook, EventsPath: eventsPath, Dir: dir, Prompt: opts.Prompt, Prepared: prepared})
+	if err == nil {
+		err = writeLaunchFiles(dir, launch.Files)
+	}
 	if err != nil {
 		os.Remove(eventsPath)
 		return nil, err
@@ -149,19 +162,44 @@ func (s *WorkspaceService) prepareAgent(project, workspace string, def domain.Ag
 		run: &agentRun{
 			provider:   provider,
 			eventsPath: eventsPath,
-			session:    sessionID,
+			session:    launch.SessionID,
+			launchID:   sessionID,
 			status: domain.AgentStatus{
 				Project:           project,
 				Workspace:         workspace,
 				Agent:             def.Name,
 				Provider:          def.Provider,
-				ProviderSessionID: sessionID,
+				ProviderSessionID: launch.SessionID,
 				Mode:              def.Mode,
 				TaskID:            opts.TaskID,
 				State:             domain.AgentStarting,
 			},
 		},
 	}, nil
+}
+
+// writeLaunchFiles writes the files a provider asked for into dir. Each is
+// replaced whole, so a session starting meanwhile never reads half of one.
+func writeLaunchFiles(dir string, files map[string][]byte) error {
+	for name, data := range files {
+		if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+			return fmt.Errorf("invalid launch file name %q", name)
+		}
+		tmp, err := os.CreateTemp(dir, ".tmp-"+name+"-*")
+		if err != nil {
+			return fmt.Errorf("write %s: %w", name, err)
+		}
+		_, werr := tmp.Write(data)
+		if err := errors.Join(werr, tmp.Close()); err != nil {
+			os.Remove(tmp.Name())
+			return fmt.Errorf("write %s: %w", name, err)
+		}
+		if err := os.Rename(tmp.Name(), filepath.Join(dir, name)); err != nil {
+			os.Remove(tmp.Name())
+			return fmt.Errorf("write %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // agentProcessName names the process of an agent session. A session started
@@ -289,6 +327,13 @@ func (s *WorkspaceService) applyEvents(run *agentRun, lines [][]byte) {
 		if err != nil {
 			continue // malformed records carry no reliable state
 		}
+		if run.session == "" && ev.SessionID != "" && !ev.Subagent {
+			// The provider assigns session IDs: the first main session's
+			// event tells this one.
+			run.session = ev.SessionID
+			s.updateAgent(run, func(st *domain.AgentStatus) { st.ProviderSessionID = ev.SessionID })
+			s.recordSession(s.agentStatus(run))
+		}
 		if ev.SessionID != "" && ev.SessionID != run.session {
 			// A provider may continue the conversation under a new session
 			// ID (after clearing or resuming it, or moving it to the
@@ -378,17 +423,27 @@ func (s *WorkspaceService) finishAgent(run *agentRun, proc domain.ProcessStatus,
 			st.State, st.Detail = domain.AgentFailed, DescribeExit(proc)
 		}
 	})
+	s.updateAgent(run, func(st *domain.AgentStatus) {
+		if st.ProviderSessionID == "" {
+			// The provider never told its own ID; record the session anyway.
+			st.ProviderSessionID = run.launchID
+		}
+	})
+	s.recordSession(s.agentStatus(run))
+}
+
+// agentStatus returns a copy of a session's status.
+func (s *WorkspaceService) agentStatus(run *agentRun) domain.AgentStatus {
 	s.agents.mu.Lock()
-	final := run.status
-	s.agents.mu.Unlock()
-	s.recordSession(final)
+	defer s.agents.mu.Unlock()
+	return run.status
 }
 
 // recordSession saves an agent session record, if a store is configured.
 // Recording is best effort: the in-memory status stays authoritative.
 func (s *WorkspaceService) recordSession(st domain.AgentStatus) {
-	if s.sessions == nil {
-		return
+	if s.sessions == nil || st.ProviderSessionID == "" {
+		return // a session is recorded once its ID is known
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -112,7 +112,7 @@ type AgentProvider interface {
 }
 ```
 
-These are illustrative contracts, not a mandate to copy them verbatim. Refine signatures based on real lifecycle and streaming requirements. In particular, a long-running output stream may need a separate subscription interface and explicit close/cancellation semantics.
+These are illustrative contracts, not a mandate to copy them verbatim. As implemented, `app.AgentProvider` builds a launch (`Launch`, with an optional `Prepare` step), parses recorded events, and describes its options (`Info`) and risks; Claude Code (`internal/agent/claude`) and opencode (`internal/agent/opencode`) implement it (ADR-010, ADR-014, ADR-028). Refine signatures based on real lifecycle and streaming requirements. In particular, a long-running output stream may need a separate subscription interface and explicit close/cancellation semantics.
 
 Do not put `*exec.Cmd`, PTY file descriptors, or provider-specific SDK types in the domain model.
 

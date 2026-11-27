@@ -18,6 +18,9 @@ type AgentDefinition struct {
 	Model          string
 	PermissionMode string
 	AllowedTools   []string
+	// ProviderAgent names one of the provider's own agents to run as, for
+	// providers that have them; empty means the provider's default.
+	ProviderAgent string
 	// MaxBudgetUSD caps the spend of a headless session; zero means none.
 	MaxBudgetUSD float64
 	AutoStart    bool
@@ -63,10 +66,13 @@ func (s AgentState) Terminal() bool {
 type AgentEventKind string
 
 const (
-	AgentEventSessionStarted     AgentEventKind = "session_started"
-	AgentEventPromptSubmitted    AgentEventKind = "prompt_submitted"
-	AgentEventToolStarted        AgentEventKind = "tool_started"
-	AgentEventToolFinished       AgentEventKind = "tool_finished"
+	AgentEventSessionStarted  AgentEventKind = "session_started"
+	AgentEventPromptSubmitted AgentEventKind = "prompt_submitted"
+	AgentEventToolStarted     AgentEventKind = "tool_started"
+	AgentEventToolFinished    AgentEventKind = "tool_finished"
+	// AgentEventWorking reports that the agent is processing, without a
+	// more specific event such as a tool starting.
+	AgentEventWorking            AgentEventKind = "working"
 	AgentEventPermissionRequired AgentEventKind = "permission_required"
 	AgentEventTurnFinished       AgentEventKind = "turn_finished"
 	// AgentEventIdle reports that the agent has been waiting for a prompt.
@@ -102,7 +108,7 @@ func NextAgentState(cur AgentState, ev AgentEvent) AgentState {
 	switch ev.Kind {
 	case AgentEventSessionStarted, AgentEventTurnFinished, AgentEventIdle:
 		return AgentIdle
-	case AgentEventPromptSubmitted, AgentEventToolStarted, AgentEventToolFinished:
+	case AgentEventPromptSubmitted, AgentEventToolStarted, AgentEventToolFinished, AgentEventWorking:
 		return AgentWorking
 	case AgentEventPermissionRequired:
 		return AgentWaitingForInput

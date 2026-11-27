@@ -18,6 +18,7 @@ import (
 const (
 	afName = iota
 	afProvider
+	afAgent
 	afMode
 	afPermission
 	afModel
@@ -27,18 +28,6 @@ const (
 	afAutoStart
 	afCount
 )
-
-// permissionModes are offered in order of how much they allow; the
-// provider rejects anything else, and bypassPermissions is never offered.
-var permissionModes = []string{"manual", "plan", "dontAsk", "acceptEdits", "auto"}
-
-var permissionHints = map[string]string{
-	"manual":      "asks before every action",
-	"plan":        "plans without changing anything",
-	"dontAsk":     "refuses what is not allowed in advance",
-	"acceptEdits": "edits files without asking",
-	"auto":        "decides on its own what runs without asking",
-}
 
 // defaultBudget is a new headless agent's spending cap, in US dollars.
 const defaultBudget = "1.00"
@@ -53,10 +42,12 @@ type agentForm struct {
 	// only new ones are confirmed.
 	before []string
 
-	name, model, tools, budget, dir textinput.Model
-	provider, permission            int
-	mode                            domain.Mode
-	autoStart                       bool
+	name, agent, model, tools, budget, dir textinput.Model
+	provider, permission                   int
+	// info describes the chosen provider's options.
+	info      app.ProviderInfo
+	mode      domain.Mode
+	autoStart bool
 
 	focus      int
 	confirming []string // warnings awaiting confirmation
@@ -71,7 +62,8 @@ func newAgentForm(m *model, project, ws, original string, spec app.AgentSpec, co
 		f.providers = []string{"claude"}
 	}
 	f.provider = max(slices.Index(f.providers, spec.Provider), 0)
-	f.permission = max(slices.Index(permissionModes, spec.PermissionMode), 0)
+	f.info = m.projectMgr.AgentProviderInfo(f.providers[f.provider])
+	f.permission = max(slices.IndexFunc(f.info.PermissionModes, func(p app.PermissionMode) bool { return p.Name == spec.PermissionMode }), 0)
 	if f.mode == "" {
 		f.mode = domain.ModeInteractive
 	}
@@ -85,8 +77,10 @@ func newAgentForm(m *model, project, ws, original string, spec app.AgentSpec, co
 	}
 	f.name = input(spec.Name, "claude")
 	f.name.CharLimit = 63
-	f.model = input(spec.Model, "the provider's default")
-	f.tools = input(strings.Join(spec.AllowedTools, ", "), "none: Read, Grep, Edit, Bash(git status:*), ...")
+	f.agent = input(spec.ProviderAgent, "")
+	f.model = input(spec.Model, "")
+	f.tools = input(strings.Join(spec.AllowedTools, ", "), "")
+	f.placeholders()
 	budget := ""
 	if spec.MaxBudgetUSD > 0 {
 		budget = strconv.FormatFloat(spec.MaxBudgetUSD, 'f', -1, 64)
@@ -98,6 +92,31 @@ func newAgentForm(m *model, project, ws, original string, spec app.AgentSpec, co
 	}
 	f.applyFocus()
 	return f
+}
+
+// placeholders show the chosen provider's defaults and syntax.
+func (f *agentForm) placeholders() {
+	f.agent.Placeholder = f.info.DefaultAgent + " (the default)"
+	switch {
+	case f.info.ModelRequired:
+		f.model.Placeholder = "required: " + f.info.ModelExample
+	case f.info.ModelExample != "":
+		f.model.Placeholder = "the provider's default, or " + f.info.ModelExample
+	default:
+		f.model.Placeholder = "the provider's default"
+	}
+	f.tools.Placeholder = "none"
+	if f.info.ToolsExample != "" {
+		f.tools.Placeholder = "none: " + f.info.ToolsExample + ", ..."
+	}
+}
+
+// permissionMode is the chosen permission mode.
+func (f *agentForm) permissionMode() app.PermissionMode {
+	if f.permission < len(f.info.PermissionModes) {
+		return f.info.PermissionModes[f.permission]
+	}
+	return app.PermissionMode{}
 }
 
 func confirmable(risks []domain.AgentRisk) []string {
@@ -114,14 +133,16 @@ func (f *agentForm) failed(err string) { f.err, f.saving = err, false }
 
 func (f *agentForm) headless() bool { return f.mode == domain.ModeHeadless }
 
-// skip hides fields that do not apply: a budget for interactive agents,
-// auto start for headless ones.
+// skip hides fields that do not apply: a budget for interactive agents and
+// providers that cannot cap one, auto start for headless agents, and an
+// agent for providers without their own.
 func (f *agentForm) skip(field int) bool {
-	return (field == afBudget && !f.headless()) || (field == afAutoStart && f.headless())
+	return (field == afBudget && (!f.headless() || !f.info.Budget)) || (field == afAutoStart && f.headless()) ||
+		(field == afAgent && f.info.DefaultAgent == "")
 }
 
 func (f *agentForm) inputs() map[int]*textinput.Model {
-	return map[int]*textinput.Model{afName: &f.name, afModel: &f.model, afTools: &f.tools, afBudget: &f.budget, afDir: &f.dir}
+	return map[int]*textinput.Model{afName: &f.name, afAgent: &f.agent, afModel: &f.model, afTools: &f.tools, afBudget: &f.budget, afDir: &f.dir}
 }
 
 func (f *agentForm) applyFocus() {
@@ -144,22 +165,28 @@ func (f *agentForm) move(delta int) {
 	f.applyFocus()
 }
 
-func (f *agentForm) choose(delta int) {
+func (f *agentForm) choose(m *model, delta int) {
 	switch f.focus {
 	case afProvider:
 		f.provider = (f.provider + delta + len(f.providers)) % len(f.providers)
+		// Permission modes and tools are the provider's own.
+		f.info = m.projectMgr.AgentProviderInfo(f.providers[f.provider])
+		f.permission = 0
+		f.placeholders()
 	case afMode:
 		if f.headless() {
 			f.mode = domain.ModeInteractive
 		} else {
 			f.mode = domain.ModeHeadless
 			f.autoStart = false
-			if f.budget.Value() == "" {
+			if f.info.Budget && f.budget.Value() == "" {
 				f.budget.SetValue(defaultBudget)
 			}
 		}
 	case afPermission:
-		f.permission = (f.permission + delta + len(permissionModes)) % len(permissionModes)
+		if n := len(f.info.PermissionModes); n > 0 {
+			f.permission = (f.permission + delta + n) % n
+		}
 	case afAutoStart:
 		f.autoStart = !f.autoStart
 	}
@@ -192,12 +219,12 @@ func (f *agentForm) update(m *model, msg tea.Msg) tea.Cmd {
 			return nil
 		case "left", "right":
 			if selector {
-				f.choose(map[string]int{"left": -1, "right": 1}[key.String()])
+				f.choose(m, map[string]int{"left": -1, "right": 1}[key.String()])
 				return nil
 			}
 		case "space":
 			if selector {
-				f.choose(1)
+				f.choose(m, 1)
 				return nil
 			}
 		}
@@ -224,11 +251,14 @@ func (f *agentForm) spec() (app.AgentSpec, error) {
 		Mode:           f.mode,
 		WorkingDir:     strings.TrimSpace(f.dir.Value()),
 		Model:          strings.TrimSpace(f.model.Value()),
-		PermissionMode: permissionModes[f.permission],
+		PermissionMode: f.permissionMode().Name,
 		AllowedTools:   tools,
 		AutoStart:      f.autoStart && !f.headless(),
 	}
-	if f.headless() {
+	if f.info.DefaultAgent != "" {
+		spec.ProviderAgent = strings.TrimSpace(f.agent.Value())
+	}
+	if f.headless() && f.info.Budget {
 		if b := strings.TrimSpace(strings.TrimPrefix(f.budget.Value(), "$")); b != "" {
 			v, err := strconv.ParseFloat(b, 64)
 			if err != nil || v < 0 {
@@ -309,23 +339,32 @@ func (f *agentForm) render(m *model, w, h int) string {
 	if f.headless() {
 		modeHint = "one task, no terminal: nothing can be approved during a run"
 	}
-	perm := permissionModes[f.permission]
+	perm := f.permissionMode()
+	var permNames []string
+	for _, p := range f.info.PermissionModes {
+		permNames = append(permNames, p.Name)
+	}
 	lines := []string{
 		fieldLabel("Name", f.focus == afName) + f.name.View(),
 		choice(afProvider, f.providers[f.provider], choiceWidth(f.providers...), ""),
-		choice(afMode, string(f.mode), choiceWidth(string(domain.ModeInteractive), string(domain.ModeHeadless)), modeHint),
-		choice(afPermission, perm, choiceWidth(permissionModes...), permissionHints[perm]),
-		fieldLabel("Model", f.focus == afModel) + f.model.View(),
-		fieldLabel("Tools", f.focus == afTools) + f.tools.View(),
 	}
-	if f.headless() {
+	if !f.skip(afAgent) {
+		lines = append(lines, fieldLabel("Agent", f.focus == afAgent)+f.agent.View())
+	}
+	lines = append(lines,
+		choice(afMode, string(f.mode), choiceWidth(string(domain.ModeInteractive), string(domain.ModeHeadless)), modeHint),
+		choice(afPermission, perm.Name, choiceWidth(permNames...), perm.Hint),
+		fieldLabel("Model", f.focus == afModel)+f.model.View(),
+		fieldLabel("Tools", f.focus == afTools)+f.tools.View(),
+	)
+	if !f.skip(afBudget) {
 		lines = append(lines, fieldLabel("Budget (USD)", f.focus == afBudget)+f.budget.View())
 	}
 	lines = append(lines, fieldLabel("Working dir", f.focus == afDir)+f.dir.View())
 	if !f.headless() {
 		lines = append(lines, choice(afAutoStart, yesNo(f.autoStart), 3, "start with the workspace"))
 	}
-	lines = append(lines, "", faint.Render("Tools are allowed without asking. bypassPermissions is never offered."))
+	lines = append(lines, "", faint.Render("Tools are allowed without asking."))
 	if spec, err := f.spec(); err == nil {
 		for _, r := range m.projectMgr.AgentRisks(spec) {
 			c := colorYellow
@@ -343,7 +382,7 @@ func (f *agentForm) render(m *model, w, h int) string {
 	return formBox(title, lines, w, h)
 }
 
-var agentFieldLabels = [afCount]string{"Name", "Provider", "Mode", "Permissions", "Model", "Tools", "Budget (USD)", "Working dir", "Auto start"}
+var agentFieldLabels = [afCount]string{"Name", "Provider", "Agent", "Mode", "Permissions", "Model", "Tools", "Budget (USD)", "Working dir", "Auto start"}
 
 // openAgentForm prepares the form off the UI goroutine, since reading an
 // agent reads the config file.
@@ -352,7 +391,7 @@ func (m *model) openAgentForm(project, ws, original string) tea.Cmd {
 	return func() tea.Msg {
 		if original == "" {
 			return agentFormMsg{project: project, workspace: ws,
-				spec: app.AgentSpec{Provider: "claude", Mode: domain.ModeInteractive, PermissionMode: "manual"}}
+				spec: app.AgentSpec{Provider: "claude", Mode: domain.ModeInteractive}}
 		}
 		spec, comments, err := mgr.Agent(project, ws, original)
 		return agentFormMsg{project: project, workspace: ws, original: original, spec: spec, comments: comments, err: err}

@@ -132,7 +132,7 @@ Agent state candidates:
 
 Provider session identity is distinct from the OS PID.
 
-As implemented (M4): an agent session's ID equals the ID of the process running it (`project/workspace/agent#run`); `ProviderSessionID` is a UUID DevDock generates and passes to the provider. `completed` is used by headless sessions that ran to their end, which says nothing about whether the task succeeded; interactive sessions end as `stopped` or `failed`. Headless sessions also record the tools whose use was denied. Transitions are defined by `domain.NextAgentState`; see ADR-010 for how provider events map onto them.
+As implemented (M4): an agent session's ID equals the ID of the process running it (`project/workspace/agent#run`); `ProviderSessionID` is a UUID DevDock generates and passes to the provider, or, for providers that assign their own (opencode, ADR-028), the ID the session's first event reports; the session record is written once it is known. `completed` is used by headless sessions that ran to their end, which says nothing about whether the task succeeded; interactive sessions end as `stopped` or `failed`. Headless sessions also record the tools whose use was denied. Transitions are defined by `domain.NextAgentState`; see ADR-010 for how provider events map onto them.
 
 ## 7. Task
 

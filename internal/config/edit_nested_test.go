@@ -360,3 +360,34 @@ func TestProcessReadinessAndRestart(t *testing.T) {
 		t.Errorf("remove a dependency: %v", err)
 	}
 }
+
+func TestOpencodeAgent(t *testing.T) {
+	f := testFile(t, editBase)
+	spec := app.AgentSpec{Name: "oc", Provider: "opencode", Mode: domain.ModeInteractive, Model: "opencode/deepseek-v4.1-flash-free",
+		ProviderAgent: "plan", AllowedTools: []string{"bash(git status*)"}}
+	if err := f.SaveAgent("api", "dev", "", spec); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t); !strings.Contains(got, `          - name: oc
+            provider: opencode
+            provider_agent: plan
+            permission_mode: ask
+            model: opencode/deepseek-v4.1-flash-free
+            allowed_tools: ["bash(git status*)"]
+`) {
+		t.Errorf("got:\n%s", got)
+	}
+	read, _, err := f.Agent("api", "dev", "oc")
+	if err != nil || read.ProviderAgent != "plan" || read.PermissionMode != "ask" {
+		t.Errorf("read = %+v, %v", read, err)
+	}
+	cfg, err := Load(f.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := cfg.Project("api")
+	ws, _ := p.Workspace("dev")
+	if a := ws.Agents[0]; a.ProviderAgent != "plan" || a.PermissionMode != "ask" || a.Provider != "opencode" {
+		t.Errorf("agent = %+v", a)
+	}
+}

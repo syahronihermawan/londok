@@ -74,10 +74,10 @@ func TestFormsKeepTheirSize(t *testing.T) {
 	a := m.cform.(*agentForm)
 	a.focus = afPermission
 	aw, _ := formSize(t, m)
-	for range len(permissionModes) {
+	for range len(a.info.PermissionModes) {
 		press(m, right)
 		if w, _ := formSize(t, m); w != aw {
-			t.Errorf("agent form, permission %s: width %d, was %d", permissionModes[a.permission], w, aw)
+			t.Errorf("agent form, permission %s: width %d, was %d", a.permissionMode().Name, w, aw)
 		}
 	}
 	a.focus = afMode

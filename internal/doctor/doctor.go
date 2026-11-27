@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,6 +62,8 @@ type Checker struct {
 	// RepoRoot finds the Git repository containing a directory; nil skips
 	// the Git checks.
 	RepoRoot func(dir string) (string, error)
+	// ProviderAgents lists a provider's own agents; nil skips the check.
+	ProviderAgents func(l app.ProviderAgentLister, executable, dir string) ([]string, error)
 }
 
 // New returns a Checker for the current machine.
@@ -72,6 +75,11 @@ func New() Checker {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			return git.Git{}.RepoRoot(ctx, dir)
+		},
+		ProviderAgents: func(l app.ProviderAgentLister, executable, dir string) ([]string, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return l.ProviderAgents(ctx, executable, dir)
 		},
 	}
 }
@@ -172,10 +180,14 @@ func (c Checker) project(p domain.Project) []Result {
 			prefix := "agent " + p.Name + "/" + w.Name + "/" + def.Name
 			results = append(results, dirResult(prefix+": working_dir", def.WorkingDir))
 			results = append(results, c.agent(prefix, def)...)
-			if def.Mode == domain.ModeHeadless && def.MaxBudgetUSD == 0 {
-				results = append(results, Result{Check: prefix + ": budget", Status: Warn,
-					Detail: "headless agent has no max_budget_usd; a run's spend is not capped"})
+			if def.Mode != domain.ModeHeadless || def.MaxBudgetUSD > 0 {
+				continue
 			}
+			detail := "headless agent has no max_budget_usd; a run's spend is not capped"
+			if p, ok := c.Providers[def.Provider]; ok && !p.Info().Budget {
+				detail = def.Provider + " cannot cap a headless run's spend"
+			}
+			results = append(results, Result{Check: prefix + ": budget", Status: Warn, Detail: detail})
 		}
 	}
 	return results
@@ -192,7 +204,8 @@ func (c Checker) agent(prefix string, def domain.AgentDefinition) []Result {
 	if exe.Status != OK || c.Version == nil {
 		return []Result{exe}
 	}
-	version, err := c.Version(exe.Detail)
+	path := exe.Detail
+	version, err := c.Version(path)
 	if err != nil {
 		exe.Status, exe.Detail = Warn, fmt.Sprintf("%s: cannot read version: %v", exe.Detail, err)
 		return []Result{exe}
@@ -202,7 +215,28 @@ func (c Checker) agent(prefix string, def domain.AgentDefinition) []Result {
 		exe.Status = Warn
 		exe.Detail += fmt.Sprintf("; agent state tracking was verified with %s, so some states may show as unknown", v.VerifiedVersion())
 	}
-	return []Result{exe}
+	return append([]Result{exe}, c.providerAgent(prefix, def, provider, path)...)
+}
+
+// providerAgent checks that the provider has the agent a definition chose.
+func (c Checker) providerAgent(prefix string, def domain.AgentDefinition, provider app.AgentProvider, exe string) []Result {
+	lister, ok := provider.(app.ProviderAgentLister)
+	name := def.ProviderAgent
+	if name == "" {
+		name = provider.Info().DefaultAgent
+	}
+	if !ok || name == "" || c.ProviderAgents == nil {
+		return nil
+	}
+	check := prefix + ": provider_agent"
+	names, err := c.ProviderAgents(lister, exe, def.WorkingDir)
+	switch {
+	case err != nil:
+		return []Result{{Check: check, Status: Warn, Detail: fmt.Sprintf("cannot list %s agents: %v", def.Provider, err)}}
+	case !slices.Contains(names, name):
+		return []Result{{Check: check, Status: Fail, Detail: fmt.Sprintf("%q is not one of the %s agents in %s (%s)", name, def.Provider, def.WorkingDir, strings.Join(names, ", "))}}
+	}
+	return []Result{{Check: check, Status: OK, Detail: name}}
 }
 
 // dirResult checks that path exists and is a directory, always showing the

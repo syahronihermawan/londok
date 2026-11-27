@@ -125,6 +125,7 @@ func runHelper(mode string, args []string) {
 		wd, _ := os.Getwd()
 		fmt.Println("var=" + os.Getenv("DD_TEST_VAR"))
 		fmt.Println("dir=" + wd)
+		fmt.Println("pwd=" + os.Getenv("PWD"))
 	default:
 		fmt.Fprintln(os.Stderr, "unknown helper mode", mode)
 		os.Exit(2)

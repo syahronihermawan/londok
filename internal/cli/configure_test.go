@@ -217,3 +217,27 @@ func TestAgentCommands(t *testing.T) {
 		t.Errorf("after remove:\n%s", c.file())
 	}
 }
+
+func TestOpencodeAgentCommands(t *testing.T) {
+	c := newConfigureCLI(t)
+	c.fails(ExitFailure, "model is required for opencode", "agent", "add", "shop", "dev", "oc", "--provider", "opencode")
+	out := c.ok("agent", "add", "shop", "dev", "oc", "--provider", "opencode", "--model", "opencode/free", "--provider-agent", "plan", "--headless")
+	if !strings.Contains(out, "Added agent oc to shop/dev (headless, permission mode ask).") {
+		t.Errorf("add:\n%s", out)
+	}
+	file := c.file()
+	if !strings.Contains(file, "provider_agent: plan") || !strings.Contains(file, "permission_mode: ask") || strings.Contains(file, "max_budget_usd") {
+		t.Errorf("config:\n%s", file)
+	}
+	_, _, errOut := c.run("agent", "edit", "shop", "dev", "oc", "--tools", "edit,bash(git status*)", "--yes")
+	if !strings.Contains(errOut, "warning: edit: file edits are made without asking you") || !strings.Contains(c.file(), `allowed_tools: ["edit", "bash(git status*)"]`) {
+		t.Errorf("tools: %q\n%s", errOut, c.file())
+	}
+	c.fails(ExitFailure, "max_budget_usd is not supported by opencode", "agent", "edit", "shop", "dev", "oc", "--budget", "1")
+	// Changing the provider takes the new one's permission mode and drops
+	// the agent, which Claude Code does not have.
+	c.ok("agent", "edit", "shop", "dev", "oc", "--provider", "claude", "--tools", "")
+	if file := c.file(); strings.Contains(file, "provider_agent") || !strings.Contains(file, "permission_mode: manual") {
+		t.Errorf("after switching to claude:\n%s", file)
+	}
+}

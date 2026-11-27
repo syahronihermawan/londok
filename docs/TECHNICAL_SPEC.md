@@ -7,7 +7,7 @@
 - Architecture: modular monolith.
 - Process execution: native OS processes managed by Go.
 - Interactive execution: PTY-backed terminal sessions.
-- Initial agent provider: Claude Code.
+- Agent providers: Claude Code (ADR-010, ADR-014) and opencode (ADR-028).
 - Source control integration: Git CLI.
 - Configuration: YAML is the proposed human-editable format.
 - Persistence: configuration files first; evaluate SQLite when durable runtime state is needed.
@@ -144,13 +144,14 @@ Fields:
 | `processes[].ready` | no | none | exactly one of `port` (TCP on localhost), `http` (2xx), or `log` (text in the output), and `timeout` (default `30s`, at most `10m`) |
 | `processes[].restart` | no | `never` | `on-failure` or `always`; managed processes only; up to 5 restarts in 10 minutes |
 | `agents[].name` | yes | — | name rule; unique among the workspace's processes and agents |
-| `agents[].provider` | yes | — | `claude` |
+| `agents[].provider` | yes | — | `claude` or `opencode` |
 | `agents[].mode` | no | `interactive` | `interactive` (PTY session shown in the main pane, typed into or attached) or `headless` (one prompt, no terminal, pre-approved tools only; ADR-014) |
 | `agents[].working_dir` | no | project root | as for processes |
-| `agents[].model` | no | provider default | passed to the provider |
-| `agents[].permission_mode` | no | `manual` | `manual`, `plan`, `acceptEdits`, `dontAsk`, `auto`; `bypassPermissions` is rejected |
-| `agents[].allowed_tools` | no | none | provider tool rules, e.g. `Read`, `Bash(git *)` |
-| `agents[].max_budget_usd` | no | none | headless only; caps a session's spend |
+| `agents[].model` | no (yes for opencode) | provider default | passed to the provider; opencode takes `provider/model` |
+| `agents[].permission_mode` | no | the provider's most cautious | claude: `manual` (default), `plan`, `acceptEdits`, `dontAsk`, `auto`; `bypassPermissions` is rejected. opencode: `ask` |
+| `agents[].allowed_tools` | no | none | provider tool rules: claude `Read`, `Bash(git *)`; opencode `edit`, `bash(git status*)`, `webfetch`, `websearch`, `task(explore)` |
+| `agents[].provider_agent` | no | `build` | opencode only: one of its agents (`opencode agent list`); checked before every launch |
+| `agents[].max_budget_usd` | no | none | claude headless only; caps a session's spend |
 | `agents[].auto_start` | no | `false` | not allowed for headless agents |
 
 Validation:
@@ -194,7 +195,7 @@ Implemented in M3 as described in ADR-009: session-leader PTY processes, a polla
 
 ## 7. Agent provider integration
 
-Implemented for interactive Claude Code sessions in M4 and for headless runs afterwards; the verified capabilities, event mapping, and limitations are recorded in ADR-010 and ADR-014. The original pre-implementation checklist follows.
+Implemented for interactive Claude Code sessions in M4 and for headless runs afterwards; the verified capabilities, event mapping, and limitations are recorded in ADR-010 and ADR-014. opencode followed in M19 (ADR-028): its state comes from a plugin DevDock loads for its own sessions, and DevDock sets its permissions to ask. The original pre-implementation checklist follows.
 
 Start with Claude Code. Before implementation:
 - verify current Claude Code CLI invocation modes and supported structured output;

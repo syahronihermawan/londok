@@ -17,7 +17,6 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/helloEmsah/devdock/internal/agent/claude"
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
 )
@@ -306,7 +305,7 @@ func (f File) SaveAgent(project, workspace, original string, a app.AgentSpec) er
 			want[i].AllowedTools = nil
 		}
 		if want[i].PermissionMode == "" {
-			want[i].PermissionMode = claude.DefaultPermissionMode
+			want[i].PermissionMode = defaultPermissionMode(a.Provider)
 		}
 		if !sameList(aw.Agents, want) || !sameList(aw.Processes, bw.Processes) || !f.sameDir(after.RootPath, a.WorkingDir, got.WorkingDir) {
 			return fmt.Errorf("agent %s does not read back as expected", a.Name)
@@ -367,10 +366,11 @@ func (f File) Agent(project, workspace, agent string) (app.AgentSpec, bool, erro
 	}
 	perm := raw.PermissionMode
 	if perm == "" {
-		perm = claude.DefaultPermissionMode
+		perm = defaultPermissionMode(raw.Provider)
 	}
 	spec := app.AgentSpec{Name: raw.Name, Provider: raw.Provider, Mode: mode, WorkingDir: raw.WorkingDir, Model: raw.Model,
-		PermissionMode: perm, AllowedTools: raw.AllowedTools, MaxBudgetUSD: raw.MaxBudgetUSD, AutoStart: raw.AutoStart != nil && *raw.AutoStart}
+		PermissionMode: perm, AllowedTools: raw.AllowedTools, ProviderAgent: raw.ProviderAgent, MaxBudgetUSD: raw.MaxBudgetUSD,
+		AutoStart: raw.AutoStart != nil && *raw.AutoStart}
 	comments, err := l.hasInnerComments(i)
 	return spec, comments, err
 }
@@ -935,7 +935,7 @@ func renderProcess(p app.ProcessSpec, dash, inner int) ([]string, error) {
 // renderAgent writes an agent entry. The permission mode is always written,
 // so the file says what the agent may do.
 func renderAgent(a app.AgentSpec, dash, inner int) ([]string, error) {
-	if err := singleLine(append([]string{a.Name, a.Provider, a.WorkingDir, a.Model, a.PermissionMode, string(a.Mode)}, a.AllowedTools...)...); err != nil {
+	if err := singleLine(append([]string{a.Name, a.Provider, a.WorkingDir, a.Model, a.PermissionMode, a.ProviderAgent, string(a.Mode)}, a.AllowedTools...)...); err != nil {
 		return nil, err
 	}
 	key := strings.Repeat(" ", inner)
@@ -946,7 +946,14 @@ func renderAgent(a app.AgentSpec, dash, inner int) ([]string, error) {
 	if a.Mode == domain.ModeHeadless {
 		lines = append(lines, key+"mode: headless")
 	}
-	lines = append(lines, key+"permission_mode: "+scalar(a.PermissionMode))
+	if a.ProviderAgent != "" {
+		lines = append(lines, key+"provider_agent: "+scalar(a.ProviderAgent))
+	}
+	perm := a.PermissionMode
+	if perm == "" {
+		perm = defaultPermissionMode(a.Provider)
+	}
+	lines = append(lines, key+"permission_mode: "+scalar(perm))
 	if a.Model != "" {
 		lines = append(lines, key+"model: "+scalar(a.Model))
 	}
