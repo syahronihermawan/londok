@@ -26,6 +26,8 @@ type Git interface {
 	Changes(ctx context.Context, worktree string) ([]domain.FileChange, error)
 	CommitsAhead(ctx context.Context, repo, base, branch string) (int, error)
 	DiffStat(ctx context.Context, repo, base, branch string) (string, error)
+	Diff(ctx context.Context, repo, base, branch string, limit int) (string, bool, error)
+	WorktreeDiff(ctx context.Context, worktree string, limit int) (string, bool, error)
 	DeleteMergedBranch(ctx context.Context, repo, branch string) error
 	IsAncestor(ctx context.Context, repo, a, b string) (bool, error)
 }
@@ -235,6 +237,62 @@ func (s *TaskService) Review(ctx context.Context, id domain.TaskID) (WorktreeRev
 		r.MergeCommands = append(r.MergeCommands, fmt.Sprintf("git -C %s merge --no-ff %s", shellWord(w.Repo), shellWord(w.Branch)))
 	}
 	return r, nil
+}
+
+// maxDiff bounds the diff of a task shown at once.
+const maxDiff = 512 << 10
+
+// WorktreeDiff is a task's changes, for reading: what its branch committed
+// since it left the base, and, while its worktree is there, what is not
+// committed yet.
+type WorktreeDiff struct {
+	Worktree    domain.Worktree
+	Committed   string
+	Uncommitted string
+	// Untracked are new files not added yet; diffs do not show them.
+	Untracked []string
+	// Missing is set when the worktree's directory no longer exists.
+	Missing bool
+	// Truncated is set when the diff was longer than shown.
+	Truncated bool
+}
+
+// Diff returns a task's changes. It changes nothing.
+func (s *TaskService) Diff(ctx context.Context, id domain.TaskID) (WorktreeDiff, error) {
+	if err := s.requireGit(); err != nil {
+		return WorktreeDiff{}, err
+	}
+	w, err := s.store.Worktree(ctx, id)
+	if err != nil {
+		return WorktreeDiff{}, err
+	}
+	d := WorktreeDiff{Worktree: w}
+	var cut bool
+	if d.Committed, cut, err = s.git.Diff(ctx, w.Repo, w.BaseCommit, w.Branch, maxDiff); err != nil {
+		return WorktreeDiff{}, err
+	}
+	d.Truncated = cut
+	if w.State != domain.WorktreeActive {
+		return d, nil
+	}
+	if _, err := os.Stat(w.Path); os.IsNotExist(err) {
+		d.Missing = true
+		return d, nil
+	}
+	if d.Uncommitted, cut, err = s.git.WorktreeDiff(ctx, w.Path, max(maxDiff-len(d.Committed), 0)); err != nil {
+		return WorktreeDiff{}, err
+	}
+	d.Truncated = d.Truncated || cut
+	changes, err := s.git.Changes(ctx, w.Path)
+	if err != nil {
+		return WorktreeDiff{}, err
+	}
+	for _, c := range changes {
+		if c.Code == "??" {
+			d.Untracked = append(d.Untracked, c.Path)
+		}
+	}
+	return d, nil
 }
 
 // shellWord quotes s for display in a copyable shell command.

@@ -349,3 +349,49 @@ func TestLayouts(t *testing.T) {
 		t.Errorf("after deleting a project's: %v", got)
 	}
 }
+
+func TestDeleteTask(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "devdock.db"))
+	a, _ := s.CreateTask(ctx, newTask("a"))
+	b, _ := s.CreateTask(ctx, newTask("b"))
+	c, _ := s.CreateTask(ctx, newTask("c"))
+	if err := s.SetDependency(ctx, a.ID, b.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveAgentSession(ctx, domain.AgentSessionRecord{ProviderSessionID: "s", AgentID: "x", Provider: "claude", TaskID: c.ID, StartedAt: at(1), State: domain.AgentIdle}); err != nil {
+		t.Fatal(err)
+	}
+	// b has a dependent and c an agent session: neither goes.
+	for _, task := range []domain.Task{b, c} {
+		if err := s.DeleteTask(ctx, task.ID, task.Version); !errors.Is(err, app.ErrConflict) {
+			t.Errorf("delete %s = %v, want a conflict", task.ID, err)
+		}
+	}
+	if err := s.DeleteTask(ctx, a.ID, a.Version+1); !errors.Is(err, app.ErrConflict) {
+		t.Errorf("delete with a stale version = %v", err)
+	}
+	if err := s.DeleteTask(ctx, a.ID, a.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Task(ctx, a.ID); !errors.Is(err, app.ErrNotFound) {
+		t.Errorf("deleted task still read: %v", err)
+	}
+	// Its history and dependencies went with it; b can go now.
+	if events, _ := s.TaskEvents(ctx, a.ID); len(events) != 0 {
+		t.Errorf("events left: %v", events)
+	}
+	if deps, _ := s.Dependencies(ctx); len(deps) != 0 {
+		t.Errorf("dependencies left: %v", deps)
+	}
+	if err := s.DeleteTask(ctx, b.ID, b.Version); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteTask(ctx, a.ID, a.Version); !errors.Is(err, app.ErrNotFound) {
+		t.Errorf("deleting twice = %v", err)
+	}
+	// IDs are never reused.
+	d, _ := s.CreateTask(ctx, newTask("d"))
+	if d.ID <= c.ID {
+		t.Errorf("new task got %s after deleting", d.ID)
+	}
+}

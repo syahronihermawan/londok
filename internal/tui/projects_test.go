@@ -24,6 +24,7 @@ type fakeProjects struct {
 	closed int
 
 	calls       []string
+	tools       []string // installed workspace tools
 	restart     bool
 	spec        app.ProcessSpec
 	comments    bool
@@ -78,7 +79,11 @@ func (f *fakeProjects) AddWorkspace(_ context.Context, project string, w app.New
 	if f.err != nil {
 		return f.err
 	}
-	f.record(fmt.Sprintf("add workspace %s/%s agent=%v shell=%s", project, w.Name, !w.NoAgent, w.Shell))
+	call := fmt.Sprintf("add workspace %s/%s agent=%v shell=%s", project, w.Name, !w.NoAgent, w.Shell)
+	if len(w.Tools) > 0 {
+		call += " tools=" + strings.Join(w.Tools, ",")
+	}
+	f.record(call)
 	f.list = slices.Clone(f.list)
 	for i, p := range f.list {
 		if p.Name == project {
@@ -196,6 +201,8 @@ func (f *fakeProjects) AgentRisks(a app.AgentSpec) []domain.AgentRisk {
 }
 
 func (f *fakeProjects) AgentProviders() []string { return []string{"claude"} }
+
+func (f *fakeProjects) InstalledTools() []string { return f.tools }
 
 func (f *fakeProjects) AgentProviderInfo(provider string) app.ProviderInfo {
 	if p, ok := agent.Providers()[provider]; ok {

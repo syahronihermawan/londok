@@ -217,3 +217,23 @@ func TestTUITaskForm(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskDelete(t *testing.T) {
+	c := taskCLI{t, writeTaskConfig(t)}
+	c.ok("add", "app", "Typo")
+	c.ok("add", "app", "Later")
+	c.ok("depend", "T2", "--on", "T1")
+	if code, _, errOut := c.run("delete", "T1", "--yes"); code != ExitFailure || !strings.Contains(errOut, "T1 cannot be deleted: T2 depend on it; cancel it instead") {
+		t.Errorf("delete with a dependent: %d %q", code, errOut)
+	}
+	if code, _, errOut := c.run("delete", "T2"); code != ExitFailure || !strings.Contains(errOut, "pass --yes to confirm") {
+		t.Errorf("delete without --yes in a script: %d %q", code, errOut)
+	}
+	if out := c.ok("delete", "T2", "--yes"); !strings.Contains(out, "Deleted T2.") {
+		t.Errorf("delete: %q", out)
+	}
+	c.ok("delete", "T1", "--yes")
+	if out := c.ok("list", "--all"); !strings.Contains(out, "No tasks.") {
+		t.Errorf("after delete:\n%s", out)
+	}
+}

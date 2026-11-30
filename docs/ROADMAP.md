@@ -300,14 +300,16 @@ Not in M19: a provider-neutral state signal for agents without hooks (herdr's de
 
 ### M20 — Review and Polish
 
-**Status:** planned; next. **When:** after M19 (moved behind the second provider on 2026-11-27).
+**Status:** implemented (2026-11-28). Decisions in ADR-029. **When:** after M19 (moved behind the second provider on 2026-11-27).
 
-Scope, from the ideas noted under Open items:
+Scope, from the ideas noted under Open items, and from using tasks with opencode and Claude Code on 2026-11-28 (the last two):
 - delete a task created by mistake (no agent session, no worktree, no dependents; confirmed), and hide closed tasks in the Tasks view by default;
 - a multi-line prompt composer for `p` (`Ctrl+J` for a new line, `$EDITOR` for a long prompt);
 - a read-only diff of a task's worktree in the Tasks view;
 - suggest an editor (`nvim`) and a Git tool (`lazygit`) as interactive processes when a workspace is created, if they are installed, so reviewing an agent's work happens in Workbench cells;
-- agent state for a conversation continued from an earlier run: Claude Code keeps a conversation's hook settings, so one started by an earlier run of an agent (a long-lived background session, resumed after `devdock daemon restart`) keeps recording its events into that run's file, and the agent shows `idle` while it works (seen 2026-11-27). Hooks could record into a file per agent instead of per run, followed as ADR-010's amendment does (the session that last received a prompt), with the file's size bounded.
+- agent state for a conversation continued from an earlier run: Claude Code keeps a conversation's hook settings, so one started by an earlier run of an agent (a long-lived background session, resumed after `devdock daemon restart`) keeps recording its events into that run's file, and the agent shows `idle` while it works (seen 2026-11-27). Hooks could record into a file per agent instead of per run, followed as ADR-010's amendment does (the session that last received a prompt), with the file's size bounded;
+- show what a permission request is about (the command or file) and that a provider is retrying, with its reason (a free model's usage limit showed only as `working`);
+- explain criteria and verify criteria in the task form (criteria were written as questions for the agent).
 
 ## Open items
 
@@ -322,6 +324,7 @@ Scope, from the ideas noted under Open items:
   - copy mode and mouse selection in the pane (herdr's `prefix+[`), if Shift+drag proves not enough;
   - a provider-neutral state signal for agents without hooks (herdr's detection manifests and agent integrations), for a provider that has none (not needed for opencode; ADR-028);
   - answering programs' queries for the terminal's colors (OSC 10/11) with the user's real ones, known to the TUI, so programs choose the right dark or light variant (ADR-023's amendment).
+- Detecting an agent the user starts by hand in a shell process (`claude`, `opencode`, an alias such as `claude-personal`), noted on 2026-11-30, not planned. Two ways, both with costs: reading the shell's foreground process (`tcgetpgrp`, `/proc`) shows only that a program named `claude` runs, not its state, and is Linux-only; full state needs hooks installed in the user's global provider settings (one per account directory) that record only when DevDock's environment variables are set, plus a new kind of agent that has no definition. Running a second account through an agent's `env` (`CLAUDE_CONFIG_DIR`) covers the case that prompted it.
 
 ## Out of scope until separately approved
 

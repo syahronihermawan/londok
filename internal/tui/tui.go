@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
@@ -254,7 +255,7 @@ type model struct {
 	// prompting is set while a one-line prompt for promptID is typed
 	// (prompt.go).
 	prompting  bool
-	prompt     textinput.Model
+	prompt     textarea.Model
 	promptID   domain.ProcessID
 	promptName string
 
@@ -299,12 +300,17 @@ type model struct {
 	workDir    string
 	shell      string
 
-	view       int
-	tasks      Tasks
-	taskErr    string
-	taskList   []domain.Task
-	taskCursor int
-	confirm    *confirm
+	view     int
+	tasks    Tasks
+	taskErr  string
+	taskList []domain.Task
+	// allTasks are the loaded tasks; taskList shows them, without closed
+	// ones unless showClosed (closedHidden counts those left out).
+	allTasks     []domain.Task
+	showClosed   bool
+	closedHidden int
+	taskCursor   int
+	confirm      *confirm
 	// reviews caches each task's worktree summary; a nil entry means the
 	// task has no worktree.
 	reviews   map[domain.TaskID]*app.WorktreeReview
@@ -334,7 +340,10 @@ func newModel(ctx context.Context, svc Service, projects []domain.Project, sub a
 	m.rows = buildRows(projects, m.collapsed)
 	m.search = textinput.New()
 	m.search.Prompt = "/"
-	m.prompt = textinput.New()
+	m.prompt = textarea.New()
+	m.prompt.ShowLineNumbers = false
+	m.prompt.CharLimit = 0 // the service bounds a message
+	m.prompt.MaxHeight = 0
 	m.refreshStatuses()
 	m.refreshAgents()
 	m.loadLogs()
@@ -613,6 +622,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return attachDoneMsg{name: msg.name, result: cmd.result, err: err}
 		})
 
+	case editorDoneMsg:
+		m.editorDone(msg)
+
 	case attachDoneMsg:
 		m.attachedNow = false
 		switch {
@@ -676,14 +688,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			applyTheme(msg.IsDark())
 		}
 
+	case diffMsg:
+		m.showDiff(msg)
+
 	case tasksLoadedMsg:
 		if msg.err != nil {
 			m.setMessage(msg.err.Error(), true)
 			return m, nil
 		}
-		first := len(m.taskList) == 0
-		m.taskList = msg.tasks
-		m.taskCursor = clamp(m.taskCursor, 0, len(m.taskList)-1)
+		first := len(m.allTasks) == 0
+		m.allTasks = msg.tasks
+		m.filterTasks()
 		if first {
 			return m, m.loadReview()
 		}

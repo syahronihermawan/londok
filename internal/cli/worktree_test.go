@@ -84,6 +84,15 @@ projects:
 			t.Errorf("review missing %q:\n%s", want, out)
 		}
 	}
+	// --diff shows the committed change; a new file is listed, not diffed.
+	os.WriteFile(filepath.Join(wt, "todo.txt"), []byte("x\n"), 0o644)
+	out = c.ok("review", "T1", "--diff")
+	for _, want := range []string{"=== Committed on devdock/T1-add-cart", "-v1", "+v2", "=== Not committed yet", "nothing", "new file, not added: todo.txt"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("review --diff missing %q:\n%s", want, out)
+		}
+	}
+	os.Remove(filepath.Join(wt, "todo.txt"))
 	// Nothing was merged into main.
 	if data, _ := os.ReadFile(filepath.Join(repo, "app.txt")); string(data) != "v1\n" {
 		t.Error("main changed")

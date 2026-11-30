@@ -534,6 +534,28 @@ func (s *Store) SetDependency(ctx context.Context, task, on domain.TaskID, add b
 	return tx.Commit()
 }
 
+// DeleteTask removes a task, its criteria, history, worktree records, and
+// its own dependencies (by cascade), unless it changed or something refers
+// to it; the checks run in the same statement as the delete.
+func (s *Store) DeleteTask(ctx context.Context, id domain.TaskID, version int) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM tasks WHERE id = ? AND version = ?
+		AND NOT EXISTS (SELECT 1 FROM agent_sessions WHERE task_id = ?)
+		AND NOT EXISTS (SELECT 1 FROM worktrees WHERE task_id = ?)
+		AND NOT EXISTS (SELECT 1 FROM task_dependencies WHERE depends_on = ?)`, id, version, id, id, id)
+	if err != nil {
+		return fmt.Errorf("delete task: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		if _, err := s.Task(ctx, id); err != nil {
+			return err
+		}
+		return fmt.Errorf("%s: %w", id, app.ErrConflict)
+	}
+	return nil
+}
+
 // Layouts returns every workspace's layout document.
 func (s *Store) Layouts(ctx context.Context) ([]app.Layout, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT project, workspace, document FROM ui_layouts`)

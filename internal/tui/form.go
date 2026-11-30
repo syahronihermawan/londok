@@ -407,6 +407,9 @@ func (m *model) renderForm(w, h int) string {
 		label(fieldAssignee)+choice(fieldAssignee, f.assignees[f.assignee]),
 		label(fieldDeps)+f.deps.View(),
 	)
+	if hint := taskFieldHints[f.focus]; hint != "" {
+		lines = append(lines, "", faint.Width(min(max(w-8, 20), 76)).Render(hint))
+	}
 	if f.err != "" {
 		lines = append(lines, "", lipgloss.NewStyle().Foreground(colorRed).Render(f.err))
 	}
@@ -423,6 +426,18 @@ func (m *model) renderForm(w, h int) string {
 		MaxHeight(h).
 		Render(bold.Render(title) + "\n\n" + strings.Join(lines, "\n"))
 	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, box)
+}
+
+// taskFieldHints explain the field in focus: what an agent receives, and
+// what a criterion is.
+var taskFieldHints = map[int]string{
+	fieldTitle:       "The agent receives the title and the description as its prompt.",
+	fieldDescription: "Say the goal, the limits (what not to change or run), and what you expect back.",
+	fieldCriteria: "Criteria are conditions for done that you check after reviewing the work (1-9 in the Tasks view), " +
+		"not questions for the agent. " + criterionRunPrefix + "<process> <text> has DevDock run a workspace process instead, " +
+		"passed when it exits 0, for example: " + criterionRunPrefix + "test Tests pass",
+	fieldAssignee: "A headless agent runs without a terminal: give it the tools it needs in advance.",
+	fieldDeps:     "Tasks that must be completed before this one can start, as T1, T2.",
 }
 
 func criterionText(c domain.Criterion) string {

@@ -32,8 +32,15 @@ func (f *fakeSupervisor) Start(_ context.Context, spec LaunchSpec) (domain.Proce
 	if err := f.startErr[spec.Process]; err != nil {
 		return "", err
 	}
-	id := domain.NewProcessID(spec.Project, spec.Workspace, spec.Process, 1)
-	st := domain.ProcessStatus{ID: id, Project: spec.Project, Workspace: spec.Workspace, Process: spec.Process, State: domain.StateRunning}
+	// Runs are numbered per process, as the supervisor does.
+	run := 1
+	for _, st := range f.statuses {
+		if st.Project == spec.Project && st.Workspace == spec.Workspace && st.Process == spec.Process {
+			run++
+		}
+	}
+	id := domain.NewProcessID(spec.Project, spec.Workspace, spec.Process, run)
+	st := domain.ProcessStatus{ID: id, Project: spec.Project, Workspace: spec.Workspace, Process: spec.Process, Run: run, State: domain.StateRunning}
 	if f.failAfterStart[spec.Process] {
 		code := 1
 		st.State, st.ExitCode = domain.StateFailed, &code

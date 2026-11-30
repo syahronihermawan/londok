@@ -287,7 +287,7 @@ projects:
 
 	// p sends one line without typing mode.
 	s.send("p")
-	s.waitFor("shell>", "enter send · esc cancel")
+	s.waitFor("shell> ", "enter send · ctrl+j new line")
 	s.send("hi\r")
 	s.waitFor("sent to shell", "got: hi")
 

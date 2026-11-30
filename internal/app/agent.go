@@ -21,14 +21,21 @@ import (
 const (
 	// DefaultEventPoll is how often agent event files are read.
 	DefaultEventPoll = 200 * time.Millisecond
-	// eventsSuffix names the per-session event files.
+	// eventsSuffix names the event files, one per agent process name.
 	eventsSuffix = ".events.jsonl"
-	// keepAgentRuns bounds finished agent runs kept in memory and event
-	// files kept on disk per agent.
+	// keepAgentRuns bounds finished agent runs kept in memory per agent.
 	keepAgentRuns = 5
+	// keepEventFiles bounds the event files kept per agent definition: its
+	// own and those of its task instances.
+	keepEventFiles = 20
 	// maxEventLine bounds one recorded event.
 	maxEventLine = 1 << 20
 )
+
+// maxEventFile bounds an event file: one larger is emptied when a run
+// starts, since a run reads only what is recorded after it starts. It is a
+// variable for tests.
+var maxEventFile int64 = 8 << 20
 
 // agentRun is one agent session. status is guarded by agents.mu; session is
 // used only by the watcher; the other fields are set before the watcher
@@ -37,6 +44,8 @@ type agentRun struct {
 	status     domain.AgentStatus
 	provider   AgentProvider
 	eventsPath string
+	// offset is where this run's events start in eventsPath.
+	offset int64
 	// session is the provider session whose events are applied. It starts
 	// as the one DevDock launched and follows the conversation if the
 	// provider continues it under another ID. It is empty until the first
@@ -121,37 +130,39 @@ func (s *WorkspaceService) prepareAgent(ctx context.Context, project, workspace 
 		}
 	}
 
+	if len(opts.Prompt) > MaxPrompt || strings.ContainsRune(opts.Prompt, 0) {
+		return nil, fmt.Errorf("invalid prompt (at most %d bytes, no NUL)", MaxPrompt)
+	}
 	sessionID := newUUID()
 	dir := filepath.Join(s.agentDir, project, workspace, def.Name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create agent event directory: %w", err)
 	}
-	pruneEventFiles(dir, keepAgentRuns-1)
-	eventsPath := filepath.Join(dir, sessionID+eventsSuffix)
-	f, err := os.OpenFile(eventsPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	// One event file per process name, kept across runs: a provider may
+	// keep recording a conversation into the file it was started with, and
+	// a later run that continues the conversation reads it there (Claude
+	// Code keeps a conversation's hook settings when it is resumed).
+	process := agentProcessName(def.Name, opts.TaskID)
+	eventsPath := filepath.Join(dir, process+eventsSuffix)
+	pruneEventFiles(dir, keepEventFiles-1, eventsPath)
+	offset, err := openEventFile(eventsPath)
 	if err != nil {
-		return nil, fmt.Errorf("create agent event file: %w", err)
+		return nil, fmt.Errorf("agent event file: %w", err)
 	}
-	f.Close()
 
 	hook := append(slices.Clone(s.hookCommand), "--events", eventsPath)
-	if len(opts.Prompt) > MaxPrompt || strings.ContainsRune(opts.Prompt, 0) {
-		os.Remove(eventsPath)
-		return nil, fmt.Errorf("invalid prompt (at most %d bytes, no NUL)", MaxPrompt)
-	}
 	launch, err := provider.Launch(def, LaunchRequest{SessionID: sessionID, Hook: hook, EventsPath: eventsPath, Dir: dir, Prompt: opts.Prompt, Prepared: prepared})
 	if err == nil {
 		err = writeLaunchFiles(dir, launch.Files)
 	}
 	if err != nil {
-		os.Remove(eventsPath)
 		return nil, err
 	}
 	return &preparedAgent{
 		spec: LaunchSpec{
 			Project:      project,
 			Workspace:    workspace,
-			Process:      agentProcessName(def.Name, opts.TaskID),
+			Process:      process,
 			Mode:         processMode(def.Mode),
 			Executable:   exe,
 			Args:         launch.Args,
@@ -162,6 +173,7 @@ func (s *WorkspaceService) prepareAgent(ctx context.Context, project, workspace 
 		run: &agentRun{
 			provider:   provider,
 			eventsPath: eventsPath,
+			offset:     offset,
 			session:    launch.SessionID,
 			launchID:   sessionID,
 			status: domain.AgentStatus{
@@ -222,8 +234,9 @@ func processMode(m domain.Mode) domain.Mode {
 	return domain.ModeInteractive
 }
 
-// discard removes the event file of an agent that was never launched.
-func (p *preparedAgent) discard() { os.Remove(p.run.eventsPath) }
+// discard forgets an agent that was never launched. Its event file stays:
+// it is shared with the agent's other runs.
+func (p *preparedAgent) discard() {}
 
 func (s *WorkspaceService) launchAgent(ctx context.Context, p *preparedAgent) (domain.AgentID, error) {
 	pid, err := s.sup.Start(ctx, p.spec)
@@ -258,6 +271,9 @@ func (s *WorkspaceService) launchAgent(ctx context.Context, p *preparedAgent) (d
 func (s *WorkspaceService) watchAgent(run *agentRun) {
 	defer s.agents.watchers.Done()
 	f, err := os.Open(run.eventsPath)
+	if err == nil {
+		_, err = f.Seek(run.offset, io.SeekStart)
+	}
 	if err != nil {
 		s.updateAgent(run, func(st *domain.AgentStatus) {
 			st.State, st.Detail = domain.AgentUnknown, "cannot read agent events: "+err.Error()
@@ -354,7 +370,7 @@ func (s *WorkspaceService) applyEvents(run *agentRun, lines [][]byte) {
 			if st.Mode == domain.ModeHeadless && ev.Kind == domain.AgentEventPermissionRequired {
 				// Nobody can answer in a headless session: the provider
 				// denied it. Keep track so the review shows it.
-				if tool := ev.Tool; tool != "" && !slices.Contains(st.Denied, tool) {
+				if tool := deniedName(ev); tool != "" && !slices.Contains(st.Denied, tool) {
 					st.Denied = append(st.Denied, tool)
 				}
 				st.Detail = deniedDetail(st.Denied)
@@ -380,16 +396,31 @@ func deniedDetail(tools []string) string {
 func eventDetail(ev domain.AgentEvent) string {
 	switch ev.Kind {
 	case domain.AgentEventPermissionRequired:
+		var d string
 		if ev.Tool != "" {
-			return ev.Tool + " needs permission"
+			d = ev.Tool + " needs permission"
+		} else {
+			d = "needs permission"
 		}
-		return "needs permission"
+		if ev.Target != "" {
+			d += ": " + ev.Target
+		}
+		return d
 	case domain.AgentEventToolStarted:
 		return ev.Tool
-	case domain.AgentEventSessionEnded:
+	case domain.AgentEventSessionEnded, domain.AgentEventWorking:
 		return ev.Detail
 	}
 	return ""
+}
+
+// deniedName names a denied action in a headless session's review: the
+// tool, and what it would have acted on.
+func deniedName(ev domain.AgentEvent) string {
+	if ev.Target == "" {
+		return ev.Tool
+	}
+	return ev.Tool + " (" + ev.Target + ")"
 }
 
 // finishAgent records the end of a session once its process has finished.
@@ -500,8 +531,31 @@ func (r *agentRegistry) pruneLocked(project, workspace, agent string) {
 	r.order = slices.DeleteFunc(r.order, func(id domain.AgentID) bool { return drop[id] })
 }
 
-// pruneEventFiles deletes the oldest event files in dir, keeping keep.
-func pruneEventFiles(dir string, keep int) {
+// openEventFile creates an event file if needed, emptying one larger than
+// maxEventFile, and returns where the next event will be recorded.
+func openEventFile(path string) (int64, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, fmt.Errorf("%s is not a regular file", path)
+	}
+	if info.Size() > maxEventFile {
+		return 0, f.Truncate(0)
+	}
+	return info.Size(), nil
+}
+
+// pruneEventFiles deletes the least recently written event files in dir,
+// keeping keep and never except. Files named by session, from DevDock
+// versions that wrote one per run, are pruned the same way.
+func pruneEventFiles(dir string, keep int, except string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -512,7 +566,7 @@ func pruneEventFiles(dir string, keep int) {
 	}
 	var files []file
 	for _, e := range entries {
-		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), eventsSuffix) {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), eventsSuffix) || filepath.Join(dir, e.Name()) == except {
 			continue
 		}
 		if info, err := e.Info(); err == nil {

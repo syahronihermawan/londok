@@ -35,6 +35,8 @@ type ProjectManager interface {
 	AgentRisks(a app.AgentSpec) []domain.AgentRisk
 	AgentProviders() []string
 	AgentProviderInfo(provider string) app.ProviderInfo
+	// InstalledTools lists the tools a new workspace offers.
+	InstalledTools() []string
 }
 
 // configChangedMsg reports a change to the configuration, and what to
@@ -173,7 +175,7 @@ func (m *model) addMenu() tea.Cmd {
 	if row, ok := m.selectedRow(); ok {
 		project := row.project.Name
 		items = append(items, menuItem{"w", "workspace in " + project, func() tea.Cmd {
-			m.cform = newWorkspaceForm(project, m.shell, m.width)
+			m.cform = newWorkspaceForm(project, m.shell, m.projectMgr.InstalledTools(), m.width)
 			return nil
 		}})
 		if row.workspace.Name != "" {
@@ -450,13 +452,19 @@ type workspaceForm struct {
 	name    textinput.Model
 	agent   bool
 	shell   string
-	focus   int // 0 name, 1 agent
-	err     string
-	saving  bool
+	// tools are the installed WorkspaceTools, each added if its use is set.
+	tools  []string
+	use    []bool
+	focus  int // 0 name, 1 agent, then the tools
+	err    string
+	saving bool
 }
 
-func newWorkspaceForm(project, shell string, width int) *workspaceForm {
-	f := &workspaceForm{project: project, agent: true, shell: shell}
+func newWorkspaceForm(project, shell string, tools []string, width int) *workspaceForm {
+	f := &workspaceForm{project: project, agent: true, shell: shell, tools: tools, use: make([]bool, len(tools))}
+	for i := range f.use {
+		f.use[i] = true
+	}
 	f.name = textinput.New()
 	f.name.Placeholder = "dev"
 	f.name.CharLimit = 63
@@ -467,29 +475,41 @@ func newWorkspaceForm(project, shell string, width int) *workspaceForm {
 
 func (f *workspaceForm) failed(err string) { f.err, f.saving = err, false }
 
+func (f *workspaceForm) fields() int { return 2 + len(f.tools) }
+
+func (f *workspaceForm) move(delta int) {
+	f.focus = (f.focus + delta + f.fields()) % f.fields()
+	if f.focus == 0 {
+		f.name.Focus()
+	} else {
+		f.name.Blur()
+	}
+}
+
 func (f *workspaceForm) update(m *model, msg tea.Msg) tea.Cmd {
 	if key, ok := msg.(tea.KeyPressMsg); ok {
 		switch key.String() {
 		case "ctrl+s":
 			return f.save(m)
-		case "tab", "down", "shift+tab", "up":
-			f.focus = 1 - f.focus
-			if f.focus == 0 {
-				f.name.Focus()
-			} else {
-				f.name.Blur()
-			}
+		case "tab", "down":
+			f.move(1)
+			return nil
+		case "shift+tab", "up":
+			f.move(-1)
 			return nil
 		case "enter":
-			if f.focus == 1 {
+			if f.focus == f.fields()-1 {
 				return f.save(m)
 			}
-			f.focus = 1
-			f.name.Blur()
+			f.move(1)
 			return nil
 		case "left", "right", "space":
-			if f.focus == 1 {
+			switch {
+			case f.focus == 1:
 				f.agent = !f.agent
+				return nil
+			case f.focus > 1:
+				f.use[f.focus-2] = !f.use[f.focus-2]
 				return nil
 			}
 		}
@@ -508,6 +528,11 @@ func (f *workspaceForm) save(m *model) tea.Cmd {
 	}
 	f.err, f.saving = "", true
 	w := app.NewWorkspace{Name: strings.TrimSpace(f.name.Value()), Shell: f.shell, NoAgent: !f.agent}
+	for i, t := range f.tools {
+		if f.use[i] {
+			w.Tools = append(w.Tools, t)
+		}
+	}
 	ctx, mgr, project := m.ctx, m.projectMgr, f.project
 	return func() tea.Msg {
 		if err := mgr.AddWorkspace(ctx, project, w); err != nil {
@@ -521,9 +546,16 @@ func (f *workspaceForm) render(_ *model, w, h int) string {
 	lines := []string{
 		fieldLabel("Name", f.focus == 0) + f.name.View(),
 		fieldLabel("Claude agent", f.focus == 1) + choiceText(yesNo(f.agent), f.focus == 1, 3),
-		"",
+	}
+	for i, t := range f.tools {
+		lines = append(lines, fieldLabel(t, f.focus == i+2)+choiceText(yesNo(f.use[i]), f.focus == i+2, 3))
+	}
+	lines = append(lines, "",
 		faint.Render("The workspace starts with a shell, and optionally a Claude Code"),
-		faint.Render("agent whose permission prompts you answer."),
+		faint.Render("agent whose permission prompts you answer."))
+	if len(f.tools) > 0 {
+		lines = append(lines, faint.Render("Installed tools are added as interactive processes, to review"),
+			faint.Render("an agent's work beside it in the Workbench."))
 	}
 	lines = append(lines, errorLines(f.err)...)
 	lines = append(lines, "", faint.Render("tab move · ←/→ choose · enter next/save · ctrl+s save · esc cancel"))

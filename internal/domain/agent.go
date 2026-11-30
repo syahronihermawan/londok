@@ -94,6 +94,9 @@ type AgentEvent struct {
 	Subagent bool
 	// Tool names the tool involved, if any.
 	Tool string
+	// Target is what the tool acts on, such as a command or a file, when
+	// the provider says; it is shown, never interpreted.
+	Target string
 	// Detail is short, provider-supplied context such as an end reason.
 	Detail string
 }

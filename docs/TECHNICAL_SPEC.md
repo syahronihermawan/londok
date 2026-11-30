@@ -45,7 +45,7 @@ devdock project inspect <project>
 devdock project add <name> <path> [--workspace <name>]
 devdock project update <project> [--name <name>] [--path <path>]
 devdock project remove <project>                 # never touches the project's files
-devdock workspace add <project> <name> [--no-agent]
+devdock workspace add <project> <name> [--no-agent] [--no-tools]   # nvim and lazygit are added if installed
 devdock workspace remove <project> <workspace>
 devdock process add <project> <workspace> [name] [flags] -- <command> [args...]   # or --script <name>
 devdock process edit <project> <workspace> <process> [flags] [-- <command> [args...]]
@@ -66,19 +66,20 @@ devdock task show|prompt <task>
 devdock task edit <task> [--title T] [--description D] [--criterion ...] [--verify ...]
 devdock task assign <task> <workspace/agent> | --none
 devdock task start|block|fail|cancel|reopen <task> [--note N]
+devdock task delete <task> [--yes]             # only a task nothing refers to (ADR-029)
 devdock task check|uncheck <task> <n>
 devdock task verify <task> [n]
 devdock task done <task> [--note N] [--force]
 devdock task export
 devdock task worktree add <task> [--base REF]
 devdock task worktree remove <task> [--force] [--delete-branch]
-devdock task review <task>
+devdock task review <task> [--diff]
 devdock task work <task>                       # headless agents, in the foreground
 devdock task depend|undepend <task> --on <task>[,<task>...]
 devdock task graph
 ```
 
-In the TUI, `?` shows every key of the current view and `m` the last message in full. The Workspaces view has panes `1`–`4` (projects, processes, agents, tasks) and a main pane with output or details (`i`), which zooms (`z`), filters (`/`), and wraps (`w`) (ADR-019); a running interactive process is shown as its screen until scrolled up or filtered (ADR-023), and `enter` types into it until `Ctrl-]` (ADR-024); `a` attaches with the whole terminal; `p` sends it one line, and a shell's screen scrolls back through its scrollback (ADR-025). The main pane is a Workbench of one to four cells (ADR-027): `L` changes the layout, `=` the main split's ratio, `]`/`[` the focused cell (which shows the selection), `b` hides the left panes, and `z` zooms the focused cell; layouts are kept per workspace. In it, `n` adds a project, workspace, process, or agent, `e` edits a process or agent, and `D` removes one of them (ADR-017, ADR-018, ADR-020); the mouse selects, opens (double click), and scrolls, and `pgup`/`pgdn`/`home`/`end` scroll the output. `t` switches to the Tasks view, where `n` and `e` open the task form (ADR-015); `w` there starts the assigned agent on the selected task after showing its prompt, `g` creates its worktree, and `x` removes a clean worktree. `o` opens the Run view: `R` starts or pauses a multi-agent run (after confirmation), `i` attaches to the agent waiting longest in the inbox.
+In the TUI, `?` shows every key of the current view and `m` the last message in full. The Workspaces view has panes `1`–`4` (projects, processes, agents, tasks) and a main pane with output or details (`i`), which zooms (`z`), filters (`/`), and wraps (`w`) (ADR-019); a running interactive process is shown as its screen until scrolled up or filtered (ADR-023), and `enter` types into it until `Ctrl-]` (ADR-024); `a` attaches with the whole terminal; `p` composes a message for it (`Ctrl+J` for a new line, `Ctrl+E` for `$EDITOR`; ADR-029), and a shell's screen scrolls back through its scrollback (ADR-025). The main pane is a Workbench of one to four cells (ADR-027): `L` changes the layout, `=` the main split's ratio, `]`/`[` the focused cell (which shows the selection), `b` hides the left panes, and `z` zooms the focused cell; layouts are kept per workspace. In it, `n` adds a project, workspace, process, or agent, `e` edits a process or agent, and `D` removes one of them (ADR-017, ADR-018, ADR-020); the mouse selects, opens (double click), and scrolls, and `pgup`/`pgdn`/`home`/`end` scroll the output. `t` switches to the Tasks view, where `n` and `e` open the task form (ADR-015); `w` there starts the assigned agent on the selected task after showing its prompt, `g` creates its worktree, and `x` removes a clean worktree. `o` opens the Run view: `R` starts or pauses a multi-agent run (after confirmation), `i` attaches to the agent waiting longest in the inbox. In the Tasks view, `enter` shows a task's diff, `a` shows or hides closed tasks, and `D` deletes a task created by mistake (ADR-029).
 
 Global flag: `--config <path>`. Exit codes: `0` success, `1` failure, `2` usage error.
 

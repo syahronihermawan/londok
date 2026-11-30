@@ -64,25 +64,35 @@ func splitList(s string) []string {
 }
 
 func (a *program) newWorkspaceAddCommand() *cobra.Command {
-	var noAgent bool
+	var noAgent, noTools bool
 	cmd := &cobra.Command{
 		Use:   "add <project> <name>",
 		Short: "Add a workspace to a project",
-		Long: `Add a workspace to a project. It starts with a shell and, unless --no-agent,
-a Claude Code agent whose permission prompts you answer. Add processes with
-devdock process add.`,
+		Long: `Add a workspace to a project. It starts with a shell, the editor nvim and the
+Git tool lazygit as interactive processes if they are installed (unless
+--no-tools), and, unless --no-agent, a Claude Code agent whose permission
+prompts you answer. Add processes with devdock process add.`,
 		Args: usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.withProjects(cmd, func(svc *app.ProjectService, _ *config.Config) error {
-				if err := svc.AddWorkspace(cmd.Context(), args[0], app.NewWorkspace{Name: args[1], Shell: a.shell(), NoAgent: noAgent}); err != nil {
+				w := app.NewWorkspace{Name: args[1], Shell: a.shell(), NoAgent: noAgent}
+				if !noTools {
+					w.Tools = svc.InstalledTools()
+				}
+				if err := svc.AddWorkspace(cmd.Context(), args[0], w); err != nil {
 					return err
 				}
-				a.done(cmd, "Added workspace %s/%s.", args[0], args[1])
+				with := ""
+				if len(w.Tools) > 0 {
+					with = " with " + strings.Join(w.Tools, " and ")
+				}
+				a.done(cmd, "Added workspace %s/%s%s.", args[0], args[1], with)
 				return nil
 			})
 		},
 	}
 	cmd.Flags().BoolVar(&noAgent, "no-agent", false, "start without a Claude Code agent")
+	cmd.Flags().BoolVar(&noTools, "no-tools", false, "do not add nvim and lazygit")
 	return cmd
 }
 

@@ -60,9 +60,13 @@ export const DevDock = async () => {
           if (p.info?.parentID) children.add(p.info.id);
           session(id, { event: event.type });
           break;
-        case "session.status":
-          session(id, { event: event.type, status: text(typeof p.status === "string" ? p.status : p.status?.type, 40) });
+        case "session.status": {
+          const status = typeof p.status === "string" ? p.status : p.status?.type;
+          // A retry says why, such as a model's rate limit.
+          const why = status === "retry" ? text(p.status?.message, 200) : undefined;
+          session(id, { event: event.type, status: text(status, 40), message: why });
           break;
+        }
         case "session.idle":
         case "question.asked":
         case "question.replied":
@@ -73,7 +77,11 @@ export const DevDock = async () => {
           session(id, { event: event.type, error: text(p.error?.name, 100) });
           break;
         case "permission.asked":
-          session(id, { event: event.type, permission: text(p.permission, 100) });
+          session(id, {
+            event: event.type,
+            permission: text(p.permission, 100),
+            target: Array.isArray(p.patterns) ? text(p.patterns.join(", "), 200) : undefined,
+          });
           break;
         case "permission.replied":
           session(id, { event: event.type, reply: text(p.reply, 40) });

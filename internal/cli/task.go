@@ -138,7 +138,18 @@ func (a *program) newTaskCommand() *cobra.Command {
 	add := &cobra.Command{
 		Use:   "add <project> <title>",
 		Short: "Create a task",
-		Args:  usageArgs(cobra.ExactArgs(2)),
+		Long: `Create a task. An agent working on it receives the title and the description
+as its prompt: say the goal, the limits (what not to change or run), and what
+you expect back.
+
+Criteria are conditions for done, checked after reviewing the work: a
+--criterion is one you check yourself (devdock task check), not a question for
+the agent; a --verify "process=text" is checked by running a workspace
+process, and passes when it exits 0.`,
+		Example: `  devdock task add shop "Fix the cart total" --workspace dev \
+    --description "Rounding is off for discounts. Change only cart/; do not run migrations." \
+    --criterion "Reviewed the diff" --verify "test=Tests pass"`,
+		Args: usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			desc, _, err := readDescription(description, descriptionFile, cmd.InOrStdin())
 			if err != nil {
@@ -394,7 +405,47 @@ them, so they are started from the TUI.`,
 			})
 		},
 	}
-	cmds = append(cmds, verify, prompt, export, a.newWorktreeCommand(), a.newReviewCommand(), a.newWorkCommand(),
+	var yes bool
+	del := &cobra.Command{
+		Use:   "delete <task> [--yes]",
+		Short: "Delete a task created by mistake",
+		Long: `Delete a task created by mistake, with its criteria and history. Only a task
+that nothing refers to can be deleted: no agent worked on it, it never had a
+worktree, no task depends on it, and it is not in progress. Cancel other tasks
+instead, which keeps their history. You are asked to confirm; scripts pass
+--yes.`,
+		Args: usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := parseTaskArg(args[0])
+			if err != nil {
+				return err
+			}
+			return a.withTasks(cmd, false, func(e *taskEnv) error {
+				t, err := e.svc.Task(cmd.Context(), id)
+				if err != nil {
+					return err
+				}
+				if !yes {
+					ok, err := confirmPrompt(cmd.ErrOrStderr(), fmt.Sprintf("Delete %s %q? It cannot be undone.", id, t.Title))
+					switch {
+					case errors.Is(err, errNotInteractive):
+						return errors.New("deleting a task cannot be undone; pass --yes to confirm")
+					case err != nil:
+						return err
+					case !ok:
+						return errors.New("not deleted")
+					}
+				}
+				if err := e.svc.Delete(cmd.Context(), id); err != nil {
+					return err
+				}
+				a.done(cmd, "Deleted %s.", id)
+				return nil
+			})
+		},
+	}
+	del.Flags().BoolVar(&yes, "yes", false, "delete without asking")
+	cmds = append(cmds, verify, prompt, export, del, a.newWorktreeCommand(), a.newReviewCommand(), a.newWorkCommand(),
 		a.newDependCommand("depend", "Make a task wait for others to be completed", true),
 		a.newDependCommand("undepend", "Remove dependencies", false),
 		a.newGraphCommand())
@@ -700,12 +751,15 @@ is kept; --delete-branch deletes it only if it is fully merged.`,
 }
 
 func (a *program) newReviewCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "review <task>",
+	var diff bool
+	cmd := &cobra.Command{
+		Use:   "review <task> [--diff]",
 		Short: "Summarize a task's worktree changes for review",
 		Long: `Summarize a task's worktree: uncommitted changes, commits on its branch, and
-the diff since it was created. DevDock never merges; it prints the commands to
-merge the branch yourself after reviewing it.`,
+the diff since it was created. With --diff, print the whole diff after it:
+what the branch committed, then what is not committed yet. DevDock never
+merges; it prints the commands to merge the branch yourself after reviewing
+it.`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseTaskArg(args[0])
@@ -718,10 +772,42 @@ merge the branch yourself after reviewing it.`,
 					return err
 				}
 				printReview(cmd.OutOrStdout(), r)
+				if !diff {
+					return nil
+				}
+				d, err := e.svc.Diff(cmd.Context(), id)
+				if err != nil {
+					return err
+				}
+				printDiff(cmd.OutOrStdout(), d)
 				return nil
 			})
 		},
 	}
+	cmd.Flags().BoolVar(&diff, "diff", false, "print the whole diff too")
+	return cmd
+}
+
+func printDiff(w io.Writer, d app.WorktreeDiff) {
+	fmt.Fprintf(w, "\n=== Committed on %s\n", d.Worktree.Branch)
+	fmt.Fprint(w, orNothing(d.Committed))
+	if d.Worktree.State == domain.WorktreeActive && !d.Missing {
+		fmt.Fprintf(w, "\n=== Not committed yet\n")
+		fmt.Fprint(w, orNothing(d.Uncommitted))
+		for _, f := range d.Untracked {
+			fmt.Fprintf(w, "new file, not added: %s\n", f)
+		}
+	}
+	if d.Truncated {
+		fmt.Fprintln(w, "\n(the diff is longer than shown; see it whole with git in the worktree)")
+	}
+}
+
+func orNothing(patch string) string {
+	if strings.TrimSpace(patch) == "" {
+		return "nothing\n"
+	}
+	return strings.TrimRight(patch, "\n") + "\n"
 }
 
 func printReview(w io.Writer, r app.WorktreeReview) {

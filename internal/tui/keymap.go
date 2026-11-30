@@ -53,7 +53,7 @@ var workspaceHelp = []helpSection{
 	{"Process", []binding{
 		bind("enter", "start; if interactive and running, type into it in the main pane", "enter"),
 		bind("a", "attach, with the whole terminal", "a"),
-		bind("p", "send one line to a running shell or agent (not while it asks for permission)", "p"),
+		bind("p", "send a message to a running shell or agent: ctrl+j new line, ctrl+e $EDITOR (not while it asks for permission)", "p"),
 		bind("d", "stop process", "d"),
 	}},
 	{"Output", []binding{
@@ -91,6 +91,7 @@ var workspaceHelp = []helpSection{
 var taskHelp = []helpSection{
 	{"Navigation", []binding{
 		bind("↑/↓ j/k", "move", "up", "down", "j", "k"),
+		bind("a", "show or hide closed tasks", "a"),
 		bind("r", "refresh the worktree summary", "r"),
 	}},
 	{"Task", []binding{
@@ -101,6 +102,7 @@ var taskHelp = []helpSection{
 		bind("f", "mark failed", "f"),
 		bind("d", "complete (done)", "d"),
 		bind("c", "cancel", "c"),
+		bind("D", "delete a task created by mistake", "D"),
 	}},
 	{"Criteria", []binding{
 		bind("1-9", "check or uncheck a criterion", "1"),
@@ -108,6 +110,7 @@ var taskHelp = []helpSection{
 	}},
 	{"Work", []binding{
 		bind("w", "work on the task with its agent", "w"),
+		bind("enter", "show the diff of the task's worktree", "enter"),
 		bind("g", "create the task's worktree", "g"),
 		bind("x", "remove the task's worktree", "x"),
 	}},
@@ -159,6 +162,8 @@ type popup struct {
 	title  string
 	lines  []string
 	scroll int
+	// wide popups use the screen's width, for content such as diffs.
+	wide bool
 }
 
 func (m *model) openHelp() {
@@ -204,6 +209,9 @@ func (m *model) popupWidth() int {
 	w := m.width
 	if w == 0 {
 		w = 100
+	}
+	if m.popup != nil && m.popup.wide {
+		return max(w-4, 20)
 	}
 	return clamp(w-4, 20, 80)
 }
@@ -273,6 +281,16 @@ func (m *model) renderPopup() string {
 func overlay(base, top string, w, h int) string {
 	x := max((w-lipgloss.Width(top))/2, 0)
 	y := max((h-lipgloss.Height(top))/2, 0)
+	c := lipgloss.NewCanvas(w, h)
+	c.Compose(lipgloss.NewCompositor(
+		lipgloss.NewLayer(base),
+		lipgloss.NewLayer(top).X(x).Y(y).Z(1),
+	))
+	return c.Render()
+}
+
+// overlayAt draws top over base, a w×h screen, with its corner at x, y.
+func overlayAt(base, top string, x, y, w, h int) string {
 	c := lipgloss.NewCanvas(w, h)
 	c.Compose(lipgloss.NewCompositor(
 		lipgloss.NewLayer(base),

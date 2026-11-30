@@ -95,6 +95,14 @@ func TestRecordedDeniedPermission(t *testing.T) {
 	if got := replay(events); !slices.Equal(got, wantStates) {
 		t.Errorf("states = %v\nwant %v", got, wantStates)
 	}
+	// The request says what the tool would act on.
+	if ev := events[3]; ev.Tool != "Write" || ev.Target != "/work/project/hello.txt" {
+		t.Errorf("permission request = %+v", ev)
+	}
+	ev, _ := Provider{}.ParseEvent([]byte(`{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"git push\n  origin"}}`))
+	if ev.Target != "git push origin" {
+		t.Errorf("Bash target = %q", ev.Target)
+	}
 }
 
 func TestParseEventEdgeCases(t *testing.T) {

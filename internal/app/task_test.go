@@ -145,6 +145,21 @@ func (m *memStore) Dependencies(context.Context) (domain.Dependencies, error) {
 	return out, nil
 }
 
+func (m *memStore) DeleteTask(_ context.Context, id domain.TaskID, version int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tasks[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if t.Version != version {
+		return ErrConflict
+	}
+	delete(m.tasks, id)
+	delete(m.deps, id)
+	return nil
+}
+
 func (m *memStore) SetDependency(_ context.Context, task, on domain.TaskID, add bool, events ...domain.TaskEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -452,5 +467,41 @@ func TestEditTask(t *testing.T) {
 	}
 	if !f.svc.ProjectKnown("app") || f.svc.ProjectKnown("gone") {
 		t.Error("ProjectKnown")
+	}
+}
+
+func TestDeleteTask(t *testing.T) {
+	f := newTaskFixture(t)
+	a := f.add(t, NewTask{Workspace: "dev", Title: "mistake"})
+	b := f.add(t, NewTask{Workspace: "dev", Title: "later"})
+	if err := f.svc.Depend(bg, b.ID, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	var inUse *TaskInUseError
+	if err := f.svc.Delete(bg, a.ID); !errors.As(err, &inUse) || !strings.Contains(err.Error(), "T2 depend on it; cancel it instead") {
+		t.Errorf("delete with a dependent = %v", err)
+	}
+	if err := f.svc.Delete(bg, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Delete(bg, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Task(bg, a.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("deleted task: %v", err)
+	}
+
+	// A task an agent worked on, or with a worktree, keeps its history.
+	c := f.add(t, NewTask{Workspace: "dev", Title: "worked"})
+	f.store.SaveAgentSession(bg, domain.AgentSessionRecord{ProviderSessionID: "s1", TaskID: c.ID})
+	f.store.worktrees[c.ID] = domain.Worktree{TaskID: c.ID}
+	if _, err := f.svc.SetState(bg, c.ID, domain.TaskInProgress, ""); err != nil {
+		t.Fatal(err)
+	}
+	err := f.svc.Delete(bg, c.ID)
+	for _, want := range []string{"it is in progress", "agents worked on it (1 sessions)", "it has a worktree record"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in %v", want, err)
+		}
 	}
 }

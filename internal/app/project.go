@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -73,6 +74,8 @@ type ProjectOptions struct {
 	// Layouts, if set, has the TUI's layouts follow removed and renamed
 	// workspaces and projects.
 	Layouts LayoutStore
+	// LookPath finds executables; nil means exec.LookPath.
+	LookPath func(string) (string, error)
 }
 
 // Layout is the TUI's layout document for a workspace (ADR-027); only the
@@ -108,6 +111,7 @@ type ProjectService struct {
 	suggest   func(dir string) []ProcessSuggestion
 	providers map[string]AgentProvider
 	layouts   LayoutStore
+	lookPath  func(string) (string, error)
 }
 
 // NewProjectService returns a service for the given registered projects.
@@ -115,7 +119,10 @@ type ProjectService struct {
 func NewProjectService(projects []domain.Project, config ProjectConfig, store TaskStore, opts ProjectOptions) *ProjectService {
 	s := &ProjectService{projects: projectList{list: projects}, config: config, store: store,
 		homeDir: opts.HomeDir, getwd: opts.Getwd, ws: opts.Workspaces, tasks: opts.Tasks, suggest: opts.Suggest, providers: opts.Providers,
-		layouts: opts.Layouts}
+		layouts: opts.Layouts, lookPath: opts.LookPath}
+	if s.lookPath == nil {
+		s.lookPath = exec.LookPath
+	}
 	if s.homeDir == nil {
 		s.homeDir = os.UserHomeDir
 	}

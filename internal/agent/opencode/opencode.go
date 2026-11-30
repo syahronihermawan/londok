@@ -470,7 +470,12 @@ type record struct {
 	Permission string `json:"permission"`
 	Reply      string `json:"reply"`
 	Error      string `json:"error"`
+	Message    string `json:"message"`
+	Target     string `json:"target"`
 }
+
+// oneLine joins a text's lines and spaces, for showing it in a status.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // ParseEvent maps one plugin record to a normalized event.
 func (Provider) ParseEvent(line []byte) (domain.AgentEvent, error) {
@@ -496,17 +501,24 @@ func (Provider) ParseEvent(line []byte) (domain.AgentEvent, error) {
 		switch r.Status {
 		case "idle":
 			ev.Kind = domain.AgentEventIdle
-		case "busy", "retry":
+		case "busy":
 			ev.Kind = domain.AgentEventWorking
+		case "retry":
+			// opencode tries the model again, for example after a rate
+			// limit: say so, since it may go on for a long time.
+			ev.Kind, ev.Detail = domain.AgentEventWorking, "retrying"
+			if r.Message != "" {
+				ev.Detail += ": " + oneLine(r.Message)
+			}
 		}
 	case "session.idle":
 		ev.Kind = domain.AgentEventIdle
 	case "permission.asked":
-		ev.Kind, ev.Tool = domain.AgentEventPermissionRequired, r.Permission
+		ev.Kind, ev.Tool, ev.Target = domain.AgentEventPermissionRequired, r.Permission, oneLine(r.Target)
 	case "question.asked":
 		ev.Kind, ev.Tool = domain.AgentEventPermissionRequired, "question"
 	case "permission.replied", "question.replied", "question.rejected":
-		ev.Kind, ev.Detail = domain.AgentEventWorking, r.Reply
+		ev.Kind = domain.AgentEventWorking
 	case "session.error":
 		ev.Detail = r.Error
 	}

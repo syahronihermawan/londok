@@ -318,7 +318,7 @@ projects:
 	waitWithin(t, s, 30*time.Second, "Ask anything")
 	time.Sleep(2 * time.Second)
 	s.send("p")
-	s.waitFor("enter send · esc cancel")
+	s.waitFor("enter send · ctrl+j new line")
 	s.send("Run the shell command: echo devdock\r")
 	s.waitFor("sent to oc")
 	waitWithin(t, s, 90*time.Second, "waiting for input · bash needs permission")

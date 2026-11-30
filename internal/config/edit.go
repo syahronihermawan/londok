@@ -835,10 +835,10 @@ func renderProject(p app.NewProject, dash, inner int) ([]string, error) {
 	return lines, nil
 }
 
-// renderWorkspace writes a starter workspace: a shell, and a Claude Code
-// agent unless NoAgent is set.
+// renderWorkspace writes a starter workspace: a shell, the tools asked for,
+// and a Claude Code agent unless NoAgent is set.
 func renderWorkspace(w app.NewWorkspace, dash, inner int) ([]string, error) {
-	if err := singleLine(w.Name, w.Shell); err != nil {
+	if err := singleLine(append([]string{w.Name, w.Shell}, w.Tools...)...); err != nil {
 		return nil, err
 	}
 	key := strings.Repeat(" ", inner)
@@ -850,6 +850,14 @@ func renderWorkspace(w app.NewWorkspace, dash, inner int) ([]string, error) {
 		in(2) + "mode: interactive",
 		in(2) + "executable: " + scalar(w.Shell),
 		in(2) + "auto_start: false",
+	}
+	for _, t := range w.Tools {
+		lines = append(lines,
+			in(1)+"- name: "+scalar(t),
+			in(2)+"mode: interactive",
+			in(2)+"executable: "+scalar(t),
+			in(2)+"auto_start: false",
+		)
 	}
 	if !w.NoAgent {
 		lines = append(lines,

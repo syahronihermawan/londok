@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -199,5 +200,22 @@ func TestLayoutsFollowTheConfiguration(t *testing.T) {
 	}
 	if got := strings.Join(layouts.calls, "; "); got != "delete app/dev; rename app shop; delete shop/" {
 		t.Errorf("layout calls = %q", got)
+	}
+}
+
+func TestWorkspaceTools(t *testing.T) {
+	svc, _, _ := processFixture(t)
+	svc.lookPath = func(name string) (string, error) {
+		if name == "lazygit" {
+			return "/usr/bin/lazygit", nil
+		}
+		return "", errors.New("not found")
+	}
+	if got := svc.InstalledTools(); !slices.Equal(got, []string{"lazygit"}) {
+		t.Errorf("installed = %q", got)
+	}
+	err := svc.AddWorkspace(bg, "app", NewWorkspace{Name: "review", Tools: []string{"htop"}})
+	if err == nil || !strings.Contains(err.Error(), `unknown tool "htop"`) {
+		t.Errorf("unknown tool: %v", err)
 	}
 }

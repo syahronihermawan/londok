@@ -58,6 +58,25 @@ func TestAddWorkspaceForm(t *testing.T) {
 	}
 }
 
+// Installed tools are offered, checked; unchecking one leaves it out.
+func TestAddWorkspaceFormTools(t *testing.T) {
+	m, pm := projectModel(t)
+	pm.tools = []string{"nvim", "lazygit"}
+	press(m, char('n'), char('w'))
+	view := ansi.Strip(m.render())
+	for _, want := range []string{"nvim", "lazygit", "Installed tools are added as interactive processes"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("form missing %q:\n%s", want, view)
+		}
+	}
+	typeInto(m, "review")
+	press(m, keyTab, keyTab, keyTab, keyFor("right")) // lazygit: no
+	saveForm(t, m)
+	if got := strings.Join(pm.calls, ";"); got != "add workspace app/review agent=true shell=zsh tools=nvim" {
+		t.Errorf("calls = %q", got)
+	}
+}
+
 func TestAddProcessFromSuggestion(t *testing.T) {
 	m, pm := projectModel(t)
 	pm.suggestions = []app.ProcessSuggestion{

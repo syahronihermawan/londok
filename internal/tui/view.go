@@ -44,6 +44,9 @@ func (m *model) render() string {
 		return fmt.Sprintf("Terminal too small: need at least %dx%d.", minWidth, minHeight)
 	}
 	base := m.renderView(w, h)
+	if m.prompting && m.view == viewWorkspaces && m.quit == quitNone && m.popup == nil && m.menu == nil {
+		base = m.renderComposer(base, w, h)
+	}
 	if m.popup != nil && m.quit == quitNone {
 		return overlay(base, m.renderPopup(), w, h)
 	}

@@ -173,3 +173,37 @@ func TestErrorMessage(t *testing.T) {
 		t.Errorf("error = %q", got)
 	}
 }
+
+func TestDiff(t *testing.T) {
+	repo := newRepo(t)
+	g := Git{}
+	wt := filepath.Join(filepath.Dir(repo), "repo.worktrees", "T1-x")
+	os.MkdirAll(filepath.Dir(wt), 0o755)
+	if err := g.AddWorktree(ctx, repo, wt, "devdock/T1-x", "main", true); err != nil {
+		t.Fatal(err)
+	}
+	// A textconv driver from the repository's attributes must not run.
+	marker := filepath.Join(t.TempDir(), "ran")
+	sh(t, wt, "config", "diff.evil.textconv", "touch "+marker+"; cat")
+	os.WriteFile(filepath.Join(wt, ".gitattributes"), []byte("* diff=evil\n"), 0o644)
+	os.WriteFile(filepath.Join(wt, "README"), []byte("committed\n"), 0o644)
+	sh(t, wt, "add", ".")
+	sh(t, wt, "commit", "-q", "-m", "work")
+	os.WriteFile(filepath.Join(wt, "README"), []byte("committed\nnot yet\n"), 0o644)
+
+	patch, cut, err := g.Diff(ctx, repo, "main", "devdock/T1-x", 1<<20)
+	if err != nil || cut || !strings.Contains(patch, "+committed") || strings.Contains(patch, "not yet") {
+		t.Errorf("Diff = %q, %v, %v", patch, cut, err)
+	}
+	patch, cut, err = g.WorktreeDiff(ctx, wt, 1<<20)
+	if err != nil || cut || !strings.Contains(patch, "+not yet") || strings.Contains(patch, "+committed") {
+		t.Errorf("WorktreeDiff = %q, %v, %v", patch, cut, err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Error("showing a diff ran the repository's textconv driver")
+	}
+	patch, cut, err = g.Diff(ctx, repo, "main", "devdock/T1-x", 10)
+	if err != nil || !cut || len(patch) != 10 {
+		t.Errorf("limited Diff = %q, %v, %v", patch, cut, err)
+	}
+}

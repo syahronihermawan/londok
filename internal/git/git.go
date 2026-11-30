@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -196,6 +197,57 @@ func (g Git) CommitsAhead(ctx context.Context, repo, base, branch string) (int, 
 // DiffStat summarizes the committed changes on branch since it left base.
 func (g Git) DiffStat(ctx context.Context, repo, base, branch string) (string, error) {
 	return g.line(ctx, repo, "diff", "--stat", base+"..."+branch)
+}
+
+// diffFlags keep a diff plain and make sure showing one runs nothing
+// configured in the repository, such as an external diff or a textconv
+// filter.
+var diffFlags = []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--patch"}
+
+// Diff returns the patch of the committed changes on branch since it left
+// base, at most limit bytes; truncated reports that there was more.
+func (g Git) Diff(ctx context.Context, repo, base, branch string, limit int) (patch string, truncated bool, err error) {
+	return g.limited(ctx, repo, limit, append(slices.Clone(diffFlags), base+"..."+branch, "--")...)
+}
+
+// WorktreeDiff returns the patch of a worktree's uncommitted changes to
+// tracked files, staged or not, at most limit bytes.
+func (g Git) WorktreeDiff(ctx context.Context, worktree string, limit int) (patch string, truncated bool, err error) {
+	return g.limited(ctx, worktree, limit, append(slices.Clone(diffFlags), "HEAD", "--")...)
+}
+
+// limited runs git keeping at most limit bytes of its output.
+func (g Git) limited(ctx context.Context, dir string, limit int, args ...string) (string, bool, error) {
+	exe := g.Executable
+	if exe == "" {
+		exe = "git"
+	}
+	cmd := exec.CommandContext(ctx, exe, append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat")
+	out := &capped{limit: limit}
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = out, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", false, &Error{Args: args, Stderr: strings.TrimSpace(stderr.String()), Err: err}
+	}
+	return out.buf.String(), out.truncated, nil
+}
+
+// capped keeps the first limit bytes written to it and discards the rest,
+// so a large diff costs no more memory than its limit.
+type capped struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.limit - c.buf.Len(); room < len(p) {
+		c.buf.Write(p[:max(room, 0)])
+		c.truncated = true
+		return len(p), nil
+	}
+	return c.buf.Write(p)
 }
 
 // DeleteMergedBranch deletes a branch only if it is fully merged; git refuses

@@ -563,7 +563,7 @@ func (m *model) footer(w int) string {
 		return m.search.View() + "\n" + faint.Render(ansi.Truncate("enter filter · esc cancel", w, "…"))
 	}
 	if m.prompting {
-		return m.prompt.View() + "\n" + faint.Render(ansi.Truncate("enter send · esc cancel", w, "…"))
+		return m.composerFooter(w)
 	}
 	msg := m.message
 	style := lipgloss.NewStyle().Foreground(colorGreen)

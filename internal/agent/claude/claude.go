@@ -215,13 +215,31 @@ func shellQuote(s string) string {
 // hookPayload holds the fields DevDock reads from a hook event. Other fields
 // are ignored, so additions in later Claude Code versions are harmless.
 type hookPayload struct {
-	Event            string `json:"hook_event_name"`
-	SessionID        string `json:"session_id"`
-	AgentID          string `json:"agent_id"`
-	ToolName         string `json:"tool_name"`
+	Event     string `json:"hook_event_name"`
+	SessionID string `json:"session_id"`
+	AgentID   string `json:"agent_id"`
+	ToolName  string `json:"tool_name"`
+	ToolInput struct {
+		Command  string `json:"command"`
+		FilePath string `json:"file_path"`
+	} `json:"tool_input"`
 	NotificationType string `json:"notification_type"`
 	Reason           string `json:"reason"`
 	Source           string `json:"source"`
+}
+
+// target is what a tool acts on: Bash's command or a file tool's path, on
+// one line and bounded.
+func target(command, path string) string {
+	t := command
+	if t == "" {
+		t = path
+	}
+	t = strings.Join(strings.Fields(t), " ")
+	if len(t) > 120 {
+		t = t[:117] + "..."
+	}
+	return t
 }
 
 // ParseEvent maps one hook payload to a normalized event.
@@ -245,6 +263,7 @@ func (Provider) ParseEvent(line []byte) (domain.AgentEvent, error) {
 		ev.Kind = domain.AgentEventToolFinished
 	case "PermissionRequest":
 		ev.Kind = domain.AgentEventPermissionRequired
+		ev.Target = target(p.ToolInput.Command, p.ToolInput.FilePath)
 	case "Stop":
 		ev.Kind = domain.AgentEventTurnFinished
 	case "SessionEnd":

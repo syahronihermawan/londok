@@ -241,3 +241,24 @@ func TestOpencodeAgentCommands(t *testing.T) {
 		t.Errorf("after switching to claude:\n%s", file)
 	}
 }
+
+func TestWorkspaceAddTools(t *testing.T) {
+	c := newConfigureCLI(t)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "nvim"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	if out := c.ok("workspace", "add", "shop", "review", "--no-agent"); !strings.Contains(out, "Added workspace shop/review with nvim.") {
+		t.Errorf("add:\n%s", out)
+	}
+	file := c.file()
+	if !strings.Contains(file, "      - name: review\n        processes:\n          - name: shell") ||
+		!strings.Contains(file, "          - name: nvim\n            mode: interactive\n            executable: nvim\n            auto_start: false\n") ||
+		strings.Contains(file, "lazygit") {
+		t.Errorf("config:\n%s", file)
+	}
+	if out := c.ok("workspace", "add", "shop", "bare", "--no-agent", "--no-tools"); !strings.Contains(out, "Added workspace shop/bare.") {
+		t.Errorf("add --no-tools:\n%s", out)
+	}
+}

@@ -81,7 +81,8 @@ func (p *fakeProvider) ParseEvent(line []byte) (domain.AgentEvent, error) {
 	}
 	ev := domain.AgentEvent{Kind: domain.AgentEventKind(f[0]), SessionID: f[1]}
 	if len(f) > 2 {
-		ev.Tool = f[2]
+		// "tool" or "tool:target"
+		ev.Tool, ev.Target, _ = strings.Cut(f[2], ":")
 	}
 	ev.Subagent = len(f) > 3
 	return ev, nil
@@ -335,9 +336,11 @@ func TestStartAgentErrors(t *testing.T) {
 			if sup.callLog() != "" {
 				t.Errorf("supervisor called: %q", sup.callLog())
 			}
+			// The agent's event file is shared by its runs, so it stays,
+			// with nothing recorded.
 			if p := tt.prov.eventsPath(); p != "" {
-				if _, err := os.Stat(p); !os.IsNotExist(err) {
-					t.Errorf("event file left behind: %s", p)
+				if data, _ := os.ReadFile(p); len(data) != 0 {
+					t.Errorf("event file %s holds %q", p, data)
 				}
 			}
 		})
@@ -435,13 +438,14 @@ func TestPruneEventFiles(t *testing.T) {
 		os.WriteFile(p, nil, 0o600)
 		os.Chtimes(p, base.Add(time.Duration(i)*time.Minute), base.Add(time.Duration(i)*time.Minute))
 	}
-	pruneEventFiles(dir, 1)
+	// The oldest, a, is kept as the file of the run starting now.
+	pruneEventFiles(dir, 1, filepath.Join(dir, "a.events.jsonl"))
 	entries, _ := os.ReadDir(dir)
 	var names []string
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if !slices.Equal(names, []string{"c.events.jsonl", "keep.txt"}) {
+	if !slices.Equal(names, []string{"a.events.jsonl", "c.events.jsonl", "keep.txt"}) {
 		t.Errorf("files = %v", names)
 	}
 }
@@ -560,9 +564,7 @@ func TestAgentLaunchFileNames(t *testing.T) {
 		if _, err := svc.StartAgent(context.Background(), "app", "dev", "oc", StartOptions{}); err == nil {
 			t.Errorf("launch file %q accepted", name)
 		}
-		if _, err := os.Stat(prov.eventsPath()); !os.IsNotExist(err) {
-			t.Errorf("event file kept after a failed launch: %v", err)
-		}
+
 	}
 }
 
@@ -584,5 +586,89 @@ func TestAgentPrepare(t *testing.T) {
 	}
 	if prov.prepared != "/usr/bin/fakeagent plan" {
 		t.Errorf("Launch got %v from Prepare", prov.prepared)
+	}
+}
+
+// A conversation started by an earlier run keeps recording into the agent's
+// event file; a later run that continues it sees its events there. What was
+// recorded before the run started is not read.
+func TestAgentContinuedConversation(t *testing.T) {
+	prov := &fakeProvider{}
+	sup := &fakeSupervisor{}
+	svc := newAgentService(t, sup, prov, agentDef("claude", t.TempDir()))
+	first, err := svc.StartAgent(bg, "app", "dev", "claude", StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, path := prov.session(), prov.eventsPath()
+	if filepath.Base(path) != "claude.events.jsonl" {
+		t.Errorf("event file = %s, want one named after the agent", path)
+	}
+	emit(t, path, "session_started "+old)
+	waitAgent(t, svc, first, inState(domain.AgentIdle))
+	sup.setState(domain.ProcessID(first), domain.StateExited, 0)
+	waitAgent(t, svc, first, inState(domain.AgentStopped))
+	emit(t, path, "tool_started "+old+" Bash") // before the next run: never read
+
+	second, err := svc.StartAgent(bg, "app", "dev", "claude", StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prov.eventsPath() != path {
+		t.Fatalf("second run records into %s, not %s", prov.eventsPath(), path)
+	}
+	if st := waitAgent(t, svc, second, func(domain.AgentStatus) bool { return true }); st.State != domain.AgentStarting {
+		t.Errorf("an event from before the run was applied: %+v", st)
+	}
+	emit(t, path, "session_started "+prov.session())
+	waitAgent(t, svc, second, inState(domain.AgentIdle))
+	// The user resumes the earlier conversation in this run.
+	emit(t, path, "prompt_submitted "+old)
+	emit(t, path, "permission_required "+old+" Write")
+	waitAgent(t, svc, second, inState(domain.AgentWaitingForInput))
+}
+
+// An event file larger than the bound is emptied when a run starts.
+func TestAgentEventFileBounded(t *testing.T) {
+	old := maxEventFile
+	maxEventFile = 64
+	t.Cleanup(func() { maxEventFile = old })
+	dir := t.TempDir()
+	prov := &fakeProvider{}
+	svc := newAgentService(t, &fakeSupervisor{}, prov, agentDef("claude", dir))
+	path := filepath.Join(svc.agentDir, "app", "dev", "claude", "claude.events.jsonl")
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	os.WriteFile(path, []byte(strings.Repeat("idle x\n", 20)), 0o600)
+	id, err := svc.StartAgent(bg, "app", "dev", "claude", StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(path); info.Size() != 0 {
+		t.Errorf("event file is %d bytes after the run started", info.Size())
+	}
+	emit(t, path, "session_started "+prov.session())
+	waitAgent(t, svc, id, inState(domain.AgentIdle))
+}
+
+// A denial names what was denied; a request asking interactively shows it.
+func TestAgentDeniedTarget(t *testing.T) {
+	prov := &fakeProvider{}
+	svc := newAgentService(t, &fakeSupervisor{}, prov, headlessDef("bot", t.TempDir()))
+	id, err := svc.StartAgent(bg, "app", "dev", "bot", StartOptions{Prompt: "do it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := prov.session()
+	emit(t, prov.eventsPath(), "permission_required "+sid+" Bash:go-vet")
+	emit(t, prov.eventsPath(), "permission_required "+sid+" WebFetch")
+	st := waitAgent(t, svc, id, func(st domain.AgentStatus) bool { return len(st.Denied) == 2 })
+	if st.Detail != "denied: Bash (go-vet), WebFetch" {
+		t.Errorf("detail = %q", st.Detail)
+	}
+	if got := eventDetail(domain.AgentEvent{Kind: domain.AgentEventPermissionRequired, Tool: "Bash", Target: "git push"}); got != "Bash needs permission: git push" {
+		t.Errorf("interactive detail = %q", got)
+	}
+	if got := eventDetail(domain.AgentEvent{Kind: domain.AgentEventWorking, Detail: "retrying: rate limit"}); got != "retrying: rate limit" {
+		t.Errorf("retry detail = %q", got)
 	}
 }
