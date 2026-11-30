@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
@@ -192,7 +193,8 @@ var testProjects = []domain.Project{
 		Workspaces: []domain.Workspace{{
 			Name:      "dev",
 			Processes: []domain.ProcessDefinition{{Name: "watch", Mode: domain.ModeManaged}},
-			Agents:    []domain.AgentDefinition{{Name: "claude", Provider: "claude", Mode: domain.ModeInteractive, PermissionMode: "manual"}},
+			Agents: []domain.AgentDefinition{{Name: "claude", Provider: "claude", Mode: domain.ModeInteractive, PermissionMode: "manual",
+				Env: map[string]string{"CLAUDE_CONFIG_DIR": "/home/me/.claude-personal"}}},
 		}},
 	},
 }
@@ -493,6 +495,12 @@ func TestAgentRows(t *testing.T) {
 	if !strings.Contains(m.render(), "claude  not started") {
 		t.Errorf("agent row missing:\n%s", m.render())
 	}
+	// Info names the agent's env, not its values.
+	press(m, char('i'))
+	if view := ansi.Strip(m.render()); !strings.Contains(view, "CLAUDE_CONFIG_DIR (values hidden)") || strings.Contains(view, ".claude-personal") {
+		t.Errorf("agent info env:\n%s", view)
+	}
+	press(m, char('i'))
 	run(t, m, press(m, keyEnter))
 	if got := svc.called(); got != "start-agent lib/dev/claude 80x36" {
 		t.Errorf("calls = %q", got)

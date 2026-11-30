@@ -296,10 +296,10 @@ func TestMouse(t *testing.T) {
 	if m.focus != paneProcesses || m.procCursor != 1 {
 		t.Errorf("click on shell: focus %d cursor %d", m.focus, m.procCursor)
 	}
-	// The focused pane gets the height left over, so the panes may move
-	// when the focus does.
-	g = m.geometry()
-	procTop = 1 + g.heights[paneWorkspaces]
+	// The panes stay put when the focus moves: the same spot is shell.
+	if g2 := m.geometry(); g2.heights != g.heights {
+		t.Errorf("pane heights moved with the focus: %v, were %v", g2.heights, g)
+	}
 	_, cmd := m.Update(click(4, procTop+1+1))
 	if cmd == nil {
 		t.Fatal("double click did nothing")

@@ -218,6 +218,12 @@ func TestZoomFilterAndInfo(t *testing.T) {
 			t.Errorf("info missing %q:\n%s", want, view)
 		}
 	}
+	// Zoomed, the tabs are not shown: the status line says it is Info.
+	press(m, char('z'))
+	if lines := strings.Split(ansi.Strip(m.render()), "\n"); !strings.Contains(lines[len(lines)-1], "· Info (i: output)") {
+		t.Errorf("zoomed info, status line: %q", lines[len(lines)-1])
+	}
+	press(m, char('z'))
 	m.sampler = fakeSampler{}
 	m.recordUsage(usageMsg{usage: map[domain.ProcessID]domain.ResourceUsage{web.ID: {CPUPercent: 42, MemoryBytes: 150 << 20}}})
 	view = ansi.Strip(m.render())

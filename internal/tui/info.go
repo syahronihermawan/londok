@@ -128,6 +128,14 @@ func (m *model) refreshGit() tea.Cmd {
 	}
 }
 
+// envSummary names an env's variables; their values are not shown.
+func envSummary(env map[string]string) string {
+	if len(env) == 0 {
+		return "none"
+	}
+	return strings.Join(slices.Sorted(maps.Keys(env)), ", ") + faint.Render(" (values hidden)")
+}
+
 // infoLines describes the selected process or agent: its definition, its
 // latest run, and its resource use.
 func (m *model) infoLines(width int) []string {
@@ -146,6 +154,7 @@ func (m *model) infoLines(width int) []string {
 			label("Model", orNone(def.Model, "provider default")),
 			label("Tools", orNone(strings.Join(def.AllowedTools, ", "), "none allowed in advance")),
 			label("Working dir", def.WorkingDir),
+			label("Env", envSummary(def.Env)),
 		)
 		if def.MaxBudgetUSD > 0 {
 			lines = append(lines, label("Budget", fmt.Sprintf("$%g per session", def.MaxBudgetUSD)))
@@ -165,10 +174,6 @@ func (m *model) infoLines(width int) []string {
 		}
 	} else {
 		def, _ := processDef(row.workspace, e.Name)
-		env := "none"
-		if len(def.Env) > 0 {
-			env = strings.Join(slices.Sorted(maps.Keys(def.Env)), ", ") + faint.Render(" (values hidden)")
-		}
 		color := "on"
 		if def.NoColor {
 			color = "off"
@@ -177,7 +182,7 @@ func (m *model) infoLines(width int) []string {
 			label("Command", app.JoinCommand(append([]string{def.Executable}, def.Args...))),
 			label("Mode", fmt.Sprintf("%s · auto start %s · color %s", def.Mode, yesNo(def.AutoStart), color)),
 			label("Working dir", def.WorkingDir),
-			label("Env", env),
+			label("Env", envSummary(def.Env)),
 		)
 		if len(def.DependsOn) > 0 {
 			lines = append(lines, label("Depends on", strings.Join(def.DependsOn, ", ")))

@@ -72,16 +72,14 @@ func (m *model) paneHeights(bodyH int) [paneCount]int {
 		hs[p] += extra
 		left -= extra
 	}
-	// Share what is left evenly; the focused pane gets the remainder.
+	// Share what is left evenly; the processes pane gets the remainder. It
+	// does not follow the focus, so the panes stay put when it moves and a
+	// second click lands where the first did.
 	if left > 0 {
 		for _, p := range visible {
 			hs[p] += left / len(visible)
 		}
-		target := m.focus
-		if hs[target] == 0 {
-			target = paneProcesses
-		}
-		hs[target] += left % len(visible)
+		hs[paneProcesses] += left % len(visible)
 	}
 	return hs
 }
@@ -629,8 +627,11 @@ func (m *model) footer(w int) string {
 // zoomFooter says what the zoomed cell shows, what waits for an answer,
 // and how to leave the zoom.
 func (m *model) zoomFooter(w int) string {
-	r := m.focusedRect()
-	left := " " + m.cellContent(m.bench().focus, r.w, r.h).title
+	r, i := m.focusedRect(), m.bench().focus
+	left := " " + m.cellContent(i, r.w, r.h).title
+	if m.bench().cells[i].showInfo {
+		left += " · Info (i: output)" // the tabs are in the border otherwise
+	}
 	right := faint.Render("z unzoom · ? help ")
 	if n := len(m.inbox()); n > 0 {
 		right = lipgloss.NewStyle().Foreground(colorMagenta).Bold(true).Render(fmt.Sprintf("⚑ %d waiting", n)) + "  " + right
