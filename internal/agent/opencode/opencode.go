@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -196,7 +197,7 @@ type prepared struct {
 // agent with default permissions for a name only DevDock's configuration
 // mentions, so an unknown name is refused before launch.
 func (p Provider) Prepare(ctx context.Context, def domain.AgentDefinition, executable string) (any, error) {
-	agents, err := listAgents(ctx, executable, def.WorkingDir)
+	agents, err := listAgents(ctx, executable, def)
 	if err != nil {
 		return nil, err
 	}
@@ -212,8 +213,8 @@ func (p Provider) Prepare(ctx context.Context, def domain.AgentDefinition, execu
 }
 
 // ProviderAgents lists the agents a definition may choose.
-func (Provider) ProviderAgents(ctx context.Context, executable, dir string) ([]string, error) {
-	agents, err := listAgents(ctx, executable, dir)
+func (Provider) ProviderAgents(ctx context.Context, executable string, def domain.AgentDefinition) ([]string, error) {
+	agents, err := listAgents(ctx, executable, def)
 	if err != nil {
 		return nil, err
 	}
@@ -250,17 +251,25 @@ type permissionRule struct {
 
 var agentHeader = regexp.MustCompile(`^(\S+) \((\w+)\)$`)
 
-// listAgents runs "opencode agent list" in dir, without DevDock's
-// configuration, and parses its output: a line "name (mode)" for each agent,
+// listAgents runs "opencode agent list" in the definition's working
+// directory with its env, without DevDock's configuration, and parses its output: a line "name (mode)" for each agent,
 // followed by its permissions as a JSON array.
-func listAgents(ctx context.Context, executable, dir string) ([]listedAgent, error) {
+func listAgents(ctx context.Context, executable string, def domain.AgentDefinition) ([]listedAgent, error) {
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, "agent", "list")
-	cmd.Dir = dir
+	cmd.Dir = def.WorkingDir
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, configEnv+"=") || strings.HasPrefix(kv, eventsEnv+"=")
 	})
+	// The agent's env, as its sessions get it, so a different configuration
+	// directory lists that configuration's agents. DevDock's own variables
+	// are left out: a launch refuses them.
+	for _, k := range slices.Sorted(maps.Keys(def.Env)) {
+		if k != configEnv && k != eventsEnv {
+			cmd.Env = append(cmd.Env, k+"="+def.Env[k])
+		}
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

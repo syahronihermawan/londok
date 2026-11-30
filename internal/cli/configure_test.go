@@ -218,6 +218,24 @@ func TestAgentCommands(t *testing.T) {
 	}
 }
 
+// An agent's env runs a second account of a provider.
+func TestAgentEnvCommands(t *testing.T) {
+	c := newConfigureCLI(t)
+	c.ok("agent", "add", "shop", "dev", "personal", "--env", "CLAUDE_CONFIG_DIR=/home/me/.claude-personal", "--env", "B=1")
+	if file := c.file(); !strings.Contains(file, "env:\n              B: \"1\"\n              CLAUDE_CONFIG_DIR: /home/me/.claude-personal\n") {
+		t.Errorf("add:\n%s", file)
+	}
+	c.ok("agent", "edit", "shop", "dev", "personal", "--unset-env", "B")
+	if file := c.file(); strings.Contains(file, "B: ") || !strings.Contains(file, "CLAUDE_CONFIG_DIR: /home/me/.claude-personal") {
+		t.Errorf("unset:\n%s", file)
+	}
+	c.ok("agent", "edit", "shop", "dev", "personal", "--model", "haiku")
+	if !strings.Contains(c.file(), "CLAUDE_CONFIG_DIR") {
+		t.Errorf("an edit without --env dropped it:\n%s", c.file())
+	}
+	c.fails(ExitUsage, "expected KEY=VALUE", "agent", "edit", "shop", "dev", "personal", "--env", "NOVALUE")
+}
+
 func TestOpencodeAgentCommands(t *testing.T) {
 	c := newConfigureCLI(t)
 	c.fails(ExitFailure, "model is required for opencode", "agent", "add", "shop", "dev", "oc", "--provider", "opencode")

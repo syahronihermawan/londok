@@ -304,6 +304,9 @@ func (f File) SaveAgent(project, workspace, original string, a app.AgentSpec) er
 		if len(a.AllowedTools) == 0 {
 			want[i].AllowedTools = nil
 		}
+		if len(a.Env) == 0 {
+			want[i].Env = nil
+		}
 		if want[i].PermissionMode == "" {
 			want[i].PermissionMode = defaultPermissionMode(a.Provider)
 		}
@@ -368,7 +371,7 @@ func (f File) Agent(project, workspace, agent string) (app.AgentSpec, bool, erro
 	if perm == "" {
 		perm = defaultPermissionMode(raw.Provider)
 	}
-	spec := app.AgentSpec{Name: raw.Name, Provider: raw.Provider, Mode: mode, WorkingDir: raw.WorkingDir, Model: raw.Model,
+	spec := app.AgentSpec{Name: raw.Name, Provider: raw.Provider, Mode: mode, WorkingDir: raw.WorkingDir, Env: raw.Env, Model: raw.Model,
 		PermissionMode: perm, AllowedTools: raw.AllowedTools, ProviderAgent: raw.ProviderAgent, MaxBudgetUSD: raw.MaxBudgetUSD,
 		AutoStart: raw.AutoStart != nil && *raw.AutoStart}
 	comments, err := l.hasInnerComments(i)
@@ -878,10 +881,7 @@ func renderWorkspace(w app.NewWorkspace, dash, inner int) ([]string, error) {
 func renderProcess(p app.ProcessSpec, dash, inner int) ([]string, error) {
 	values := append([]string{p.Name, p.Executable, p.WorkingDir, string(p.Mode), p.Ready.HTTP, p.Ready.Log}, p.Args...)
 	values = append(values, p.DependsOn...)
-	for k, v := range p.Env {
-		values = append(values, k, v)
-	}
-	if err := singleLine(values...); err != nil {
+	if err := singleLine(append(values, envValues(p.Env)...)...); err != nil {
 		return nil, err
 	}
 	key := strings.Repeat(" ", inner)
@@ -900,12 +900,7 @@ func renderProcess(p app.ProcessSpec, dash, inner int) ([]string, error) {
 	if p.WorkingDir != "" {
 		lines = append(lines, key+"working_dir: "+scalar(p.WorkingDir))
 	}
-	if len(p.Env) > 0 {
-		lines = append(lines, key+"env:")
-		for _, k := range slices.Sorted(maps.Keys(p.Env)) {
-			lines = append(lines, key+"  "+scalar(k)+": "+scalar(p.Env[k]))
-		}
-	}
+	lines = append(lines, renderEnv(key, p.Env)...)
 	lines = append(lines, key+"auto_start: "+strconv.FormatBool(p.AutoStart))
 	if p.NoColor {
 		lines = append(lines, key+"color: false")
@@ -943,7 +938,8 @@ func renderProcess(p app.ProcessSpec, dash, inner int) ([]string, error) {
 // renderAgent writes an agent entry. The permission mode is always written,
 // so the file says what the agent may do.
 func renderAgent(a app.AgentSpec, dash, inner int) ([]string, error) {
-	if err := singleLine(append([]string{a.Name, a.Provider, a.WorkingDir, a.Model, a.PermissionMode, a.ProviderAgent, string(a.Mode)}, a.AllowedTools...)...); err != nil {
+	values := append([]string{a.Name, a.Provider, a.WorkingDir, a.Model, a.PermissionMode, a.ProviderAgent, string(a.Mode)}, a.AllowedTools...)
+	if err := singleLine(append(values, envValues(a.Env)...)...); err != nil {
 		return nil, err
 	}
 	key := strings.Repeat(" ", inner)
@@ -978,6 +974,7 @@ func renderAgent(a app.AgentSpec, dash, inner int) ([]string, error) {
 	if a.WorkingDir != "" {
 		lines = append(lines, key+"working_dir: "+scalar(a.WorkingDir))
 	}
+	lines = append(lines, renderEnv(key, a.Env)...)
 	if a.AutoStart {
 		lines = append(lines, key+"auto_start: true")
 	}
@@ -985,6 +982,27 @@ func renderAgent(a app.AgentSpec, dash, inner int) ([]string, error) {
 		lines[i] += "\n"
 	}
 	return lines, nil
+}
+
+// renderEnv writes an env map, sorted by name, at indent key.
+func renderEnv(key string, env map[string]string) []string {
+	if len(env) == 0 {
+		return nil
+	}
+	lines := []string{key + "env:"}
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		lines = append(lines, key+"  "+scalar(k)+": "+scalar(env[k]))
+	}
+	return lines
+}
+
+// envValues lists an env map's names and values, for singleLine.
+func envValues(env map[string]string) []string {
+	var values []string
+	for k, v := range env {
+		values = append(values, k, v)
+	}
+	return values
 }
 
 // item starts a list item: its dash, then the first key at column inner.

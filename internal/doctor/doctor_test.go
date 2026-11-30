@@ -228,7 +228,7 @@ func TestProviderAgentChecks(t *testing.T) {
 	c.GOOS, c.LookPath = "linux", fakeLookPath(map[string]string{"opencode": "/usr/bin/opencode"})
 	c.Version = func(string) (string, error) { return "1.18.29", nil }
 	var listedWith string
-	c.ProviderAgents = func(_ app.ProviderAgentLister, exe, _ string) ([]string, error) {
+	c.ProviderAgents = func(_ app.ProviderAgentLister, exe string, _ domain.AgentDefinition) ([]string, error) {
 		listedWith = exe
 		return []string{"build", "plan"}, nil
 	}

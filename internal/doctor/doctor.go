@@ -63,7 +63,7 @@ type Checker struct {
 	// the Git checks.
 	RepoRoot func(dir string) (string, error)
 	// ProviderAgents lists a provider's own agents; nil skips the check.
-	ProviderAgents func(l app.ProviderAgentLister, executable, dir string) ([]string, error)
+	ProviderAgents func(l app.ProviderAgentLister, executable string, def domain.AgentDefinition) ([]string, error)
 }
 
 // New returns a Checker for the current machine.
@@ -76,10 +76,10 @@ func New() Checker {
 			defer cancel()
 			return git.Git{}.RepoRoot(ctx, dir)
 		},
-		ProviderAgents: func(l app.ProviderAgentLister, executable, dir string) ([]string, error) {
+		ProviderAgents: func(l app.ProviderAgentLister, executable string, def domain.AgentDefinition) ([]string, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			return l.ProviderAgents(ctx, executable, dir)
+			return l.ProviderAgents(ctx, executable, def)
 		},
 	}
 }
@@ -229,7 +229,7 @@ func (c Checker) providerAgent(prefix string, def domain.AgentDefinition, provid
 		return nil
 	}
 	check := prefix + ": provider_agent"
-	names, err := c.ProviderAgents(lister, exe, def.WorkingDir)
+	names, err := c.ProviderAgents(lister, exe, def)
 	switch {
 	case err != nil:
 		return []Result{{Check: check, Status: Warn, Detail: fmt.Sprintf("cannot list %s agents: %v", def.Provider, err)}}

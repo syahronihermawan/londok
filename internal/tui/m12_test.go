@@ -51,6 +51,40 @@ func TestAddAgentForm(t *testing.T) {
 	}
 }
 
+// The agent form edits the agent's env, one KEY=VALUE per line.
+func TestAgentFormEnv(t *testing.T) {
+	proc := running("lib", "dev", "claude", 1, domain.ModeInteractive)
+	m := newTestModel(t, &fakeService{statuses: []domain.ProcessStatus{proc}})
+	pm := &fakeProjects{list: testProjects, agent: app.AgentSpec{Name: "claude", Provider: "claude", Mode: domain.ModeInteractive,
+		PermissionMode: "manual", Env: map[string]string{"CLAUDE_CONFIG_DIR": "/home/me/.claude-personal"}}}
+	m.projectMgr = pm
+	press(m, keyDown, keyDown, char('3'))
+	openForm(t, m, press(m, char('e')))
+	if view := ansi.Strip(m.render()); !strings.Contains(view, "CLAUDE_CONFIG_DIR=/home/me/.claude-personal") {
+		t.Fatalf("env not shown:\n%s", view)
+	}
+	f := m.cform.(*agentForm)
+	for f.focus != afEnv {
+		press(m, keyTab)
+	}
+	f.env.CursorEnd()
+	press(m, keyFor("enter")) // a new line, not the next field
+	typeInto(m, "B=1")
+	if f.focus != afEnv || f.env.Value() != "CLAUDE_CONFIG_DIR=/home/me/.claude-personal\nB=1" {
+		t.Fatalf("focus %d, env %q", f.focus, f.env.Value())
+	}
+	f.env.SetValue("NOVALUE")
+	saveForm(t, m)
+	if len(pm.calls) != 0 || !strings.Contains(f.err, "env line 1: expected KEY=VALUE") {
+		t.Fatalf("calls %v, err %q", pm.calls, f.err)
+	}
+	f.env.SetValue("CLAUDE_CONFIG_DIR=/home/me/.claude-personal\nB=1")
+	saveForm(t, m)
+	if len(pm.calls) != 1 || !strings.HasSuffix(pm.calls[0], ` env:B="1" env:CLAUDE_CONFIG_DIR="/home/me/.claude-personal"`) {
+		t.Errorf("calls = %q", pm.calls)
+	}
+}
+
 func TestAgentFormConfirmsRisks(t *testing.T) {
 	m, pm := projectModel(t)
 	press(m, char('n'))

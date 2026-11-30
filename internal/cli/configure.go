@@ -156,22 +156,8 @@ func (f *processFlags) apply(cmd *cobra.Command, spec *app.ProcessSpec) error {
 	if fl.Changed("dir") {
 		spec.WorkingDir = f.dir
 	}
-	if fl.Changed("env") || fl.Changed("unset-env") {
-		env := maps.Clone(spec.Env)
-		if env == nil {
-			env = map[string]string{}
-		}
-		for _, kv := range f.env {
-			k, v, ok := strings.Cut(kv, "=")
-			if !ok || k == "" {
-				return usageError{fmt.Errorf("--env %q: expected KEY=VALUE", kv)}
-			}
-			env[k] = v
-		}
-		for _, k := range f.unsetEnv {
-			delete(env, k)
-		}
-		spec.Env = env
+	if err := applyEnv(cmd, &spec.Env, f.env, f.unsetEnv); err != nil {
+		return err
 	}
 	if fl.Changed("auto-start") {
 		spec.AutoStart = f.autoStart
@@ -381,9 +367,34 @@ devdock process add <project> <workspace> --script <name>.`,
 	}
 }
 
+// applyEnv applies --env and --unset-env to env, if either was given.
+func applyEnv(cmd *cobra.Command, env *map[string]string, set, unset []string) error {
+	fl := cmd.Flags()
+	if !fl.Changed("env") && !fl.Changed("unset-env") {
+		return nil
+	}
+	out := maps.Clone(*env)
+	if out == nil {
+		out = map[string]string{}
+	}
+	for _, kv := range set {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			return usageError{fmt.Errorf("--env %q: expected KEY=VALUE", kv)}
+		}
+		out[k] = v
+	}
+	for _, k := range unset {
+		delete(out, k)
+	}
+	*env = out
+	return nil
+}
+
 // agentFlags are the agent settings a command can change.
 type agentFlags struct {
 	provider, permission, tools, model, dir, name, providerAgent string
+	env, unsetEnv                                                []string
 	budget                                                       float64
 	headless, autoStart, yes                                     bool
 }
@@ -398,9 +409,11 @@ func (f *agentFlags) register(cmd *cobra.Command, edit bool) {
 	fl.Float64Var(&f.budget, "budget", 0, "claude headless only: the most a session may spend, in US dollars (new headless agents: 1.00)")
 	fl.StringVar(&f.model, "model", "", `model (claude default: the provider's; opencode: required, as "provider/model")`)
 	fl.StringVar(&f.dir, "dir", "", "working directory: relative to the project root, absolute, or ~/...")
+	fl.StringArrayVar(&f.env, "env", nil, "set an environment variable, as KEY=VALUE (repeatable), such as CLAUDE_CONFIG_DIR=/home/me/.claude-personal")
 	fl.BoolVar(&f.autoStart, "auto-start", false, "interactive only: start with the workspace")
 	fl.BoolVar(&f.yes, "yes", false, "confirm settings that let the agent do more without asking")
 	if edit {
+		fl.StringArrayVar(&f.unsetEnv, "unset-env", nil, "remove an environment variable (repeatable)")
 		fl.StringVar(&f.name, "name", "", "rename the agent")
 	}
 }
@@ -454,6 +467,9 @@ func (f *agentFlags) apply(cmd *cobra.Command, svc *app.ProjectService, spec *ap
 	}
 	if fl.Changed("dir") {
 		spec.WorkingDir = f.dir
+	}
+	if err := applyEnv(cmd, &spec.Env, f.env, f.unsetEnv); err != nil {
+		return err
 	}
 	if fl.Changed("auto-start") {
 		spec.AutoStart = f.autoStart

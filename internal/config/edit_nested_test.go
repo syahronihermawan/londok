@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -286,6 +287,52 @@ func TestAgents(t *testing.T) {
 	p, _ = cfg.Project("api")
 	if ws, _ := p.Workspace("dev"); len(ws.Agents) != 0 || len(ws.Processes) != 1 {
 		t.Errorf("after remove: %+v", ws)
+	}
+}
+
+// An agent's env is written sorted, read back, and removed when emptied.
+func TestAgentEnv(t *testing.T) {
+	f := testFile(t, editBase)
+	spec := app.AgentSpec{Name: "personal", Provider: "claude", Mode: domain.ModeInteractive,
+		Env: map[string]string{"CLAUDE_CONFIG_DIR": "/home/me/.claude-personal", "B": "two words"}}
+	if err := f.SaveAgent("api", "dev", "", spec); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t); !strings.Contains(got, `          - name: personal
+            provider: claude
+            permission_mode: manual
+            env:
+              B: two words
+              CLAUDE_CONFIG_DIR: /home/me/.claude-personal
+`) {
+		t.Errorf("got:\n%s", got)
+	}
+	read, _, err := f.Agent("api", "dev", "personal")
+	if err != nil || !maps.Equal(read.Env, spec.Env) {
+		t.Errorf("read = %+v %v", read, err)
+	}
+	cfg, _ := Load(f.Path)
+	p, _ := cfg.Project("api")
+	ws, _ := p.Workspace("dev")
+	if !maps.Equal(ws.Agents[0].Env, spec.Env) {
+		t.Errorf("loaded env = %v", ws.Agents[0].Env)
+	}
+
+	spec.Env = nil
+	if err := f.SaveAgent("api", "dev", "personal", spec); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.read(t); strings.Contains(got, "env:") {
+		t.Errorf("env kept:\n%s", got)
+	}
+
+	spec.Env = map[string]string{"A=B": "x"}
+	if err := f.SaveAgent("api", "dev", "personal", spec); err == nil || !strings.Contains(err.Error(), `invalid environment variable name "A=B"`) {
+		t.Errorf("bad name: %v", err)
+	}
+	spec.Env = map[string]string{"A": "x\ny"}
+	if err := f.SaveAgent("api", "dev", "personal", spec); err == nil || !strings.Contains(err.Error(), "line breaks") {
+		t.Errorf("line break: %v", err)
 	}
 }
 

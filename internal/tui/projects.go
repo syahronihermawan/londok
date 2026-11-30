@@ -649,16 +649,7 @@ func newProcessForm(project, ws, original string, spec app.ProcessSpec, comments
 	f.dir.Placeholder = "the project root"
 	f.dir.SetWidth(w)
 	f.dir.SetValue(spec.WorkingDir)
-	f.env = textarea.New()
-	f.env.Placeholder = "KEY=VALUE, one per line"
-	f.env.ShowLineNumbers = false
-	f.env.SetWidth(w)
-	f.env.SetHeight(3)
-	var env []string
-	for _, k := range slices.Sorted(maps.Keys(spec.Env)) {
-		env = append(env, k+"="+spec.Env[k])
-	}
-	f.env.SetValue(strings.Join(env, "\n"))
+	f.env = envInput(spec.Env, w)
 	f.deps = textinput.New()
 	f.deps.Placeholder = "none: names of processes to start first"
 	f.deps.SetWidth(w)
@@ -794,22 +785,46 @@ func (f *processForm) update(m *model, msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
+// envInput is a form's env field: KEY=VALUE lines, sorted by name.
+func envInput(env map[string]string, w int) textarea.Model {
+	in := textarea.New()
+	in.Placeholder = "KEY=VALUE, one per line"
+	in.ShowLineNumbers = false
+	in.SetWidth(w)
+	in.SetHeight(3)
+	var lines []string
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		lines = append(lines, k+"="+env[k])
+	}
+	in.SetValue(strings.Join(lines, "\n"))
+	return in
+}
+
+// parseEnv reads an env field's KEY=VALUE lines, skipping blank ones.
+func parseEnv(text string) (map[string]string, error) {
+	env := map[string]string{}
+	for i, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(k) == "" {
+			return nil, fmt.Errorf("env line %d: expected KEY=VALUE", i+1)
+		}
+		env[strings.TrimSpace(k)] = v
+	}
+	return env, nil
+}
+
 // spec reads the form into a process.
 func (f *processForm) spec() (app.ProcessSpec, error) {
 	words, err := app.SplitCommand(f.command.Value())
 	if err != nil {
 		return app.ProcessSpec{}, fmt.Errorf("command: %w", err)
 	}
-	env := map[string]string{}
-	for i, line := range strings.Split(f.env.Value(), "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		k, v, ok := strings.Cut(line, "=")
-		if !ok || strings.TrimSpace(k) == "" {
-			return app.ProcessSpec{}, fmt.Errorf("env line %d: expected KEY=VALUE", i+1)
-		}
-		env[strings.TrimSpace(k)] = v
+	env, err := parseEnv(f.env.Value())
+	if err != nil {
+		return app.ProcessSpec{}, err
 	}
 	ready, err := app.ParseReadyCheck(f.ready.Value())
 	if err != nil {

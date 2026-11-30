@@ -14,7 +14,11 @@ type AgentDefinition struct {
 	// ModeHeadless (one prompt, no terminal, permissions decided in advance).
 	Mode Mode
 	// WorkingDir is an absolute, cleaned path, like a process's.
-	WorkingDir     string
+	WorkingDir string
+	// Env holds overrides applied on top of the inherited environment, such
+	// as CLAUDE_CONFIG_DIR for a second account. Variables the provider sets
+	// itself cannot be overridden.
+	Env            map[string]string
 	Model          string
 	PermissionMode string
 	AllowedTools   []string

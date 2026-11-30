@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -156,6 +157,9 @@ func (f *fakeProjects) SaveAgent(_ context.Context, project, ws, original string
 		a.PermissionMode, a.AllowedTools, a.MaxBudgetUSD, a.Model, a.AutoStart)
 	if a.ProviderAgent != "" {
 		call += fmt.Sprintf(" agent=%q", a.ProviderAgent)
+	}
+	for _, k := range slices.Sorted(maps.Keys(a.Env)) {
+		call += fmt.Sprintf(" env:%s=%q", k, a.Env[k])
 	}
 	f.record(call)
 	def := a.Definition()

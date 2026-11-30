@@ -65,8 +65,9 @@ func (i ProviderInfo) DefaultPermissionMode() string {
 // agents, chosen by a definition's ProviderAgent.
 type ProviderAgentLister interface {
 	// ProviderAgents lists the agents a definition may choose, as the
-	// provider's executable reports them when run in dir.
-	ProviderAgents(ctx context.Context, executable, dir string) ([]string, error)
+	// provider's executable reports them when run in the definition's
+	// working directory with its env.
+	ProviderAgents(ctx context.Context, executable string, def domain.AgentDefinition) ([]string, error)
 }
 
 // AgentPreparer is implemented by providers that inspect their executable

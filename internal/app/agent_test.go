@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -586,6 +587,42 @@ func TestAgentPrepare(t *testing.T) {
 	}
 	if prov.prepared != "/usr/bin/fakeagent plan" {
 		t.Errorf("Launch got %v from Prepare", prov.prepared)
+	}
+}
+
+// envSupervisor records the environment a launch asked for.
+type envSupervisor struct {
+	*fakeSupervisor
+	env map[string]string
+}
+
+func (s *envSupervisor) Start(ctx context.Context, spec LaunchSpec) (domain.ProcessID, error) {
+	s.env = spec.Env
+	return s.fakeSupervisor.Start(ctx, spec)
+}
+
+// An agent's env is added to the provider's, which it cannot override.
+func TestAgentEnv(t *testing.T) {
+	def := agentDef("personal", t.TempDir())
+	def.Env = map[string]string{"CLAUDE_CONFIG_DIR": "/home/me/.claude-personal"}
+	sup := &envSupervisor{fakeSupervisor: &fakeSupervisor{}}
+	svc := newAgentService(t, sup, &fakeProvider{}, def)
+	if _, err := svc.StartAgent(bg, "app", "dev", "personal", StartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"A": "1", "CLAUDE_CONFIG_DIR": "/home/me/.claude-personal"}; !maps.Equal(sup.env, want) {
+		t.Errorf("env = %v, want %v", sup.env, want)
+	}
+
+	def.Env = map[string]string{"A": "2"} // the fake provider sets A
+	sup = &envSupervisor{fakeSupervisor: &fakeSupervisor{}}
+	svc = newAgentService(t, sup, &fakeProvider{}, def)
+	_, err := svc.StartAgent(bg, "app", "dev", "personal", StartOptions{})
+	if err == nil || !strings.Contains(err.Error(), "env A is set by DevDock for the fake provider") {
+		t.Errorf("err = %v", err)
+	}
+	if len(sup.calls) != 0 {
+		t.Errorf("started anyway: %v", sup.calls)
 	}
 }
 

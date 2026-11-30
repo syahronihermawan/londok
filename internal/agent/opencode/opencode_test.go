@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -349,5 +350,24 @@ func TestRecordedSubagent(t *testing.T) {
 	}
 	if !slices.Equal(denied, []string{"bash"}) {
 		t.Errorf("denied = %v; the subagent's denial is its own", denied)
+	}
+}
+
+// Listing agents uses the agent's env, so a second configuration directory
+// lists its own agents, without DevDock's variables.
+func TestProviderAgentsEnv(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "opencode")
+	script := "#!/bin/sh\n" +
+		"[ -n \"$OPENCODE_CONFIG_CONTENT$DEVDOCK_AGENT_EVENTS\" ] && exit 3\n" +
+		"printf '%s (primary)\\n[]\\n' \"$OPENCODE_CONFIG_DIR\"\n"
+	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	def := domain.AgentDefinition{WorkingDir: dir, Env: map[string]string{
+		"OPENCODE_CONFIG_DIR": "personal", configEnv: "{}", eventsEnv: "/x"}}
+	got, err := Provider{}.ProviderAgents(context.Background(), exe, def)
+	if err != nil || !slices.Equal(got, []string{"personal"}) {
+		t.Errorf("agents = %v, %v", got, err)
 	}
 }

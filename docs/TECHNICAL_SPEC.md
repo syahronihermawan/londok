@@ -148,6 +148,7 @@ Fields:
 | `agents[].provider` | yes | — | `claude` or `opencode` |
 | `agents[].mode` | no | `interactive` | `interactive` (PTY session shown in the main pane, typed into or attached) or `headless` (one prompt, no terminal, pre-approved tools only; ADR-014) |
 | `agents[].working_dir` | no | project root | as for processes |
+| `agents[].env` | no | none | as for processes: literal overrides, no interpolation, no secrets. Runs a second account of a provider (`CLAUDE_CONFIG_DIR`); also given to `opencode agent list`. A variable the provider sets (opencode's `OPENCODE_CONFIG_CONTENT`, `DEVDOCK_AGENT_EVENTS`) refuses the launch |
 | `agents[].model` | no (yes for opencode) | provider default | passed to the provider; opencode takes `provider/model` |
 | `agents[].permission_mode` | no | the provider's most cautious | claude: `manual` (default), `plan`, `acceptEdits`, `dontAsk`, `auto`; `bypassPermissions` is rejected. opencode: `ask` |
 | `agents[].allowed_tools` | no | none | provider tool rules: claude `Read`, `Bash(git *)`; opencode `edit`, `bash(git status*)`, `webfetch`, `websearch`, `task(explore)` |

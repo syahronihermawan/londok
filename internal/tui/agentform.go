@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -25,6 +26,7 @@ const (
 	afTools
 	afBudget
 	afDir
+	afEnv
 	afAutoStart
 	afCount
 )
@@ -43,6 +45,7 @@ type agentForm struct {
 	before []string
 
 	name, agent, model, tools, budget, dir textinput.Model
+	env                                    textarea.Model
 	provider, permission                   int
 	// info describes the chosen provider's options.
 	info      app.ProviderInfo
@@ -87,6 +90,7 @@ func newAgentForm(m *model, project, ws, original string, spec app.AgentSpec, co
 	}
 	f.budget = input(budget, "no cap")
 	f.dir = input(spec.WorkingDir, "the project root")
+	f.env = envInput(spec.Env, w)
 	if original != "" {
 		f.before = confirmable(m.projectMgr.AgentRisks(spec))
 	}
@@ -153,6 +157,11 @@ func (f *agentForm) applyFocus() {
 			in.Blur()
 		}
 	}
+	if f.focus == afEnv {
+		f.env.Focus()
+	} else {
+		f.env.Blur()
+	}
 }
 
 func (f *agentForm) move(delta int) {
@@ -211,7 +220,12 @@ func (f *agentForm) update(m *model, msg tea.Msg) tea.Cmd {
 		switch key.String() {
 		case "ctrl+s":
 			return f.save(m, false)
-		case "tab", "enter":
+		case "enter":
+			if f.focus != afEnv {
+				f.move(1)
+				return nil
+			}
+		case "tab":
 			f.move(1)
 			return nil
 		case "shift+tab":
@@ -229,16 +243,21 @@ func (f *agentForm) update(m *model, msg tea.Msg) tea.Cmd {
 			}
 		}
 	}
+	var cmd tea.Cmd
 	if in, ok := f.inputs()[f.focus]; ok {
-		var cmd tea.Cmd
 		*in, cmd = in.Update(msg)
-		return cmd
+	} else if f.focus == afEnv {
+		f.env, cmd = f.env.Update(msg)
 	}
-	return nil
+	return cmd
 }
 
 // spec reads the form into an agent.
 func (f *agentForm) spec() (app.AgentSpec, error) {
+	env, err := parseEnv(f.env.Value())
+	if err != nil {
+		return app.AgentSpec{}, err
+	}
 	var tools []string
 	for _, t := range strings.Split(f.tools.Value(), ",") {
 		if t = strings.TrimSpace(t); t != "" {
@@ -250,6 +269,7 @@ func (f *agentForm) spec() (app.AgentSpec, error) {
 		Provider:       f.providers[f.provider],
 		Mode:           f.mode,
 		WorkingDir:     strings.TrimSpace(f.dir.Value()),
+		Env:            env,
 		Model:          strings.TrimSpace(f.model.Value()),
 		PermissionMode: f.permissionMode().Name,
 		AllowedTools:   tools,
@@ -360,11 +380,13 @@ func (f *agentForm) render(m *model, w, h int) string {
 	if !f.skip(afBudget) {
 		lines = append(lines, fieldLabel("Budget (USD)", f.focus == afBudget)+f.budget.View())
 	}
-	lines = append(lines, fieldLabel("Working dir", f.focus == afDir)+f.dir.View())
+	lines = append(lines, fieldLabel("Working dir", f.focus == afDir)+f.dir.View(),
+		fieldLabel("Env", f.focus == afEnv), f.env.View())
 	if !f.headless() {
 		lines = append(lines, choice(afAutoStart, yesNo(f.autoStart), 3, "start with the workspace"))
 	}
-	lines = append(lines, "", faint.Render("Tools are allowed without asking."))
+	lines = append(lines, "", faint.Render("Tools are allowed without asking. Env values are written to the"),
+		faint.Render("config file as they are, such as CLAUDE_CONFIG_DIR for a second account."))
 	if spec, err := f.spec(); err == nil {
 		for _, r := range m.projectMgr.AgentRisks(spec) {
 			c := colorYellow
@@ -382,7 +404,7 @@ func (f *agentForm) render(m *model, w, h int) string {
 	return formBox(title, lines, w, h)
 }
 
-var agentFieldLabels = [afCount]string{"Name", "Provider", "Agent", "Mode", "Permissions", "Model", "Tools", "Budget (USD)", "Working dir", "Auto start"}
+var agentFieldLabels = [afCount]string{"Name", "Provider", "Agent", "Mode", "Permissions", "Model", "Tools", "Budget (USD)", "Working dir", "Env", "Auto start"}
 
 // openAgentForm prepares the form off the UI goroutine, since reading an
 // agent reads the config file.

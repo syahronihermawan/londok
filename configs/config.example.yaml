@@ -66,6 +66,14 @@ projects:
             # allowed_tools: ["Read", "Grep"]
             auto_start: false       # agents default to false
 
+          # A second Claude Code account: the same provider with its own
+          # configuration directory (log in once with that variable set).
+          # - name: claude-personal
+          #   provider: claude
+          #   permission_mode: manual
+          #   env:
+          #     CLAUDE_CONFIG_DIR: /home/me/.claude-personal # absolute: no ~ or $VAR
+
           # opencode runs one of its own agents (provider_agent: build, the
           # default, plan, or one you made) with any model it can reach.
           # DevDock makes it ask before edits, commands, web access, and

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -153,6 +154,9 @@ func (s *WorkspaceService) prepareAgent(ctx context.Context, project, workspace 
 	hook := append(slices.Clone(s.hookCommand), "--events", eventsPath)
 	launch, err := provider.Launch(def, LaunchRequest{SessionID: sessionID, Hook: hook, EventsPath: eventsPath, Dir: dir, Prompt: opts.Prompt, Prepared: prepared})
 	if err == nil {
+		launch.Env, err = agentEnv(def, launch.Env)
+	}
+	if err == nil {
 		err = writeLaunchFiles(dir, launch.Files)
 	}
 	if err != nil {
@@ -212,6 +216,23 @@ func writeLaunchFiles(dir string, files map[string][]byte) error {
 		}
 	}
 	return nil
+}
+
+// agentEnv adds the definition's env to the provider's. A variable the
+// provider sets is refused rather than overridden: the provider relies on
+// it, for example to record the agent's events.
+func agentEnv(def domain.AgentDefinition, provider map[string]string) (map[string]string, error) {
+	if len(def.Env) == 0 {
+		return provider, nil
+	}
+	env := maps.Clone(def.Env)
+	for _, k := range slices.Sorted(maps.Keys(provider)) {
+		if _, ok := env[k]; ok {
+			return nil, fmt.Errorf("env %s is set by DevDock for the %s provider and cannot be overridden", k, def.Provider)
+		}
+		env[k] = provider[k]
+	}
+	return env, nil
 }
 
 // agentProcessName names the process of an agent session. A session started

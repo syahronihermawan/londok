@@ -37,6 +37,7 @@ type AgentSpec struct {
 	Mode     domain.Mode
 	// WorkingDir is as written; empty means the project root.
 	WorkingDir     string
+	Env            map[string]string
 	Model          string
 	PermissionMode string
 	AllowedTools   []string
@@ -48,7 +49,7 @@ type AgentSpec struct {
 // Definition returns the agent definition the spec describes, with the
 // working directory as written.
 func (a AgentSpec) Definition() domain.AgentDefinition {
-	return domain.AgentDefinition{Name: a.Name, Provider: a.Provider, Mode: a.Mode, WorkingDir: a.WorkingDir, Model: a.Model,
+	return domain.AgentDefinition{Name: a.Name, Provider: a.Provider, Mode: a.Mode, WorkingDir: a.WorkingDir, Env: a.Env, Model: a.Model,
 		PermissionMode: a.PermissionMode, AllowedTools: a.AllowedTools, ProviderAgent: a.ProviderAgent, MaxBudgetUSD: a.MaxBudgetUSD,
 		AutoStart: a.AutoStart}
 }
