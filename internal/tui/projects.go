@@ -35,6 +35,8 @@ type ProjectManager interface {
 	AgentRisks(a app.AgentSpec) []domain.AgentRisk
 	AgentProviders() []string
 	AgentProviderInfo(provider string) app.ProviderInfo
+	// Conversations lists an agent's earlier conversations (ADR-030).
+	Conversations(ctx context.Context, project, workspace, agent string) ([]app.Conversation, error)
 	// InstalledTools lists the tools a new workspace offers.
 	InstalledTools() []string
 }

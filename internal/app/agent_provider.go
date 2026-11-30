@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"time"
 
 	"github.com/helloEmsah/devdock/internal/domain"
 )
@@ -70,6 +71,27 @@ type ProviderAgentLister interface {
 	ProviderAgents(ctx context.Context, executable string, def domain.AgentDefinition) ([]string, error)
 }
 
+// ConversationLister is implemented by providers that can continue an
+// earlier conversation (ADR-030). Launch then honors LaunchRequest.Resume.
+type ConversationLister interface {
+	// Conversations lists the conversations a definition can continue: the
+	// provider's own, in the definition's working directory and with its
+	// env, whoever started them. The newest come first.
+	Conversations(ctx context.Context, def domain.AgentDefinition) ([]Conversation, error)
+}
+
+// Conversation is an earlier conversation an agent can continue.
+type Conversation struct {
+	// ID is the provider's identifier, given back in LaunchRequest.Resume.
+	ID string
+	// Title is the conversation's name, or its first message; it may be
+	// empty.
+	Title     string
+	UpdatedAt time.Time
+	// Size is the provider's record of it, in bytes.
+	Size int64
+}
+
 // AgentPreparer is implemented by providers that inspect their executable
 // before a launch, for example to check the agent a definition chose.
 type AgentPreparer interface {
@@ -94,6 +116,12 @@ type LaunchRequest struct {
 	Prompt string
 	// Prepared is what the provider's Prepare returned, if it has one.
 	Prepared any
+	// Resume, if set, continues that conversation (a Conversation's ID)
+	// instead of starting one; only providers that are ConversationListers
+	// get it. With Fork, a copy of it is continued under SessionID, and the
+	// original is left alone.
+	Resume string
+	Fork   bool
 }
 
 // AgentLaunch describes how to start an agent session.

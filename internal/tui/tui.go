@@ -287,6 +287,7 @@ type model struct {
 	messageAt     time.Time
 	quit          int
 	popup         *popup
+	resume        *resumePicker // r: an agent's conversations
 	// unhandledKey is the last key no view used; tests check that every
 	// key in the help is handled.
 	unhandledKey string
@@ -633,6 +634,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return attachDoneMsg{name: msg.name, result: cmd.result, err: err}
 		})
 
+	case conversationsMsg:
+		m.conversationsLoaded(msg)
+
 	case editorDoneMsg:
 		m.editorDone(msg)
 
@@ -842,6 +846,9 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.popup != nil && m.quit == quitNone {
 		return m, m.handlePopupKey(key)
 	}
+	if m.resume != nil && m.quit == quitNone {
+		return m, m.handleResumeKey(key)
+	}
 	if m.menu != nil && m.quit == quitNone {
 		return m, m.handleMenuKey(key)
 	}
@@ -971,6 +978,8 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "b":
 		m.sidebarHidden = !m.sidebarHidden
 		m.refreshScreen()
+	case "r":
+		return m, m.openResume()
 	case "i":
 		m.cell().showInfo = !m.cell().showInfo
 	case "w":

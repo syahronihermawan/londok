@@ -22,7 +22,7 @@ type lastClick struct {
 }
 
 func (m *model) handleMouse(msg tea.Msg) tea.Cmd {
-	if m.quit != quitNone || m.cform != nil || m.form != nil || m.confirm != nil || m.menu != nil || m.searching || m.prompting {
+	if m.quit != quitNone || m.cform != nil || m.form != nil || m.confirm != nil || m.menu != nil || m.resume != nil || m.searching || m.prompting {
 		return nil
 	}
 	if m.popup != nil {

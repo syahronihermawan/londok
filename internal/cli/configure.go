@@ -530,7 +530,49 @@ func confirmRisks(cmd *cobra.Command, svc *app.ProjectService, before, spec app.
 }
 
 func (a *program) newAgentCommand() *cobra.Command {
-	return newGroupCommand("agent", "Add, edit, and remove agents", a.newAgentAddCommand(), a.newAgentEditCommand(), a.newAgentRemoveCommand())
+	return newGroupCommand("agent", "Add, edit, and remove agents", a.newAgentAddCommand(), a.newAgentEditCommand(), a.newAgentRemoveCommand(),
+		a.newAgentConversationsCommand())
+}
+
+// formatSize is a size in bytes, rounded for reading.
+func formatSize(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%d KB", n>>10)
+	}
+	return fmt.Sprintf("%d B", n)
+}
+
+func (a *program) newAgentConversationsCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "conversations <project> <workspace> <agent>",
+		Short: "List the earlier conversations an agent can resume",
+		Long: `List the agent provider's earlier conversations in the agent's working
+directory, newest first, whoever started them. Resume one from the TUI: r in
+the Agents pane (ADR-030).`,
+		Args: usageArgs(cobra.ExactArgs(3)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.withProjects(cmd, func(svc *app.ProjectService, _ *config.Config) error {
+				list, err := svc.Conversations(cmd.Context(), args[0], args[1], args[2])
+				if err != nil {
+					return err
+				}
+				out := cmd.OutOrStdout()
+				if len(list) == 0 {
+					fmt.Fprintf(out, "No earlier conversations for %s in %s/%s.\n", args[2], args[0], args[1])
+					return nil
+				}
+				tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+				fmt.Fprintln(tw, "ID\tUPDATED\tSIZE\tTITLE")
+				for _, c := range list {
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", c.ID, c.UpdatedAt.Local().Format("2006-01-02 15:04"), formatSize(c.Size), c.Title)
+				}
+				return tw.Flush()
+			})
+		},
+	}
 }
 
 func (a *program) newAgentAddCommand() *cobra.Command {

@@ -58,7 +58,10 @@ var hookEvents = []string{
 // Provider implements app.AgentProvider for Claude Code.
 type Provider struct{}
 
-var _ app.AgentProvider = Provider{}
+var (
+	_ app.AgentProvider      = Provider{}
+	_ app.ConversationLister = Provider{}
+)
 
 func (Provider) Executable() string { return "claude" }
 
@@ -169,7 +172,22 @@ func (p Provider) Launch(def domain.AgentDefinition, req app.LaunchRequest) (app
 			args = append(args, "--max-budget-usd", strconv.FormatFloat(def.MaxBudgetUSD, 'f', -1, 64))
 		}
 	}
-	args = append(args, "--session-id", sessionID, "--settings", settings, "--permission-mode", mode)
+	// A resumed conversation runs with these settings, so DevDock's hooks
+	// record it even if another program started it; a fork gets the ID
+	// DevDock chose. Verified with Claude Code 2.1.311 (ADR-030).
+	launched := sessionID
+	switch {
+	case req.Resume == "":
+		args = append(args, "--session-id", sessionID)
+	case !uuidRE.MatchString(req.Resume):
+		return app.AgentLaunch{}, fmt.Errorf("invalid conversation ID %q", req.Resume)
+	case req.Fork:
+		args = append(args, "--resume", req.Resume, "--fork-session", "--session-id", sessionID)
+	default:
+		args = append(args, "--resume", req.Resume)
+		launched = req.Resume
+	}
+	args = append(args, "--settings", settings, "--permission-mode", mode)
 	if def.Model != "" {
 		args = append(args, "--model", def.Model)
 	}
@@ -184,7 +202,7 @@ func (p Provider) Launch(def domain.AgentDefinition, req app.LaunchRequest) (app
 		// Claude Code 2.1.311.
 		args = append(args, "--", prompt)
 	}
-	return app.AgentLaunch{Args: args, SessionID: sessionID}, nil
+	return app.AgentLaunch{Args: args, SessionID: launched}, nil
 }
 
 // hookSettings returns a settings object that runs hook for every event in

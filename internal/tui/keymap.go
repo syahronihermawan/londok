@@ -69,6 +69,7 @@ var workspaceHelp = []helpSection{
 	{"Configuration", []binding{
 		bind("n", "add a project, workspace, process, or agent", "n"),
 		bind("e", "edit the selected process or agent", "e"),
+		bind("r", "resume an earlier conversation of the selected agent, or a copy of it (f)", "r"),
 		bind("D", "remove a process, agent, workspace, or project (no files are touched)", "D"),
 	}},
 	{"Workbench", []binding{

@@ -111,6 +111,9 @@ func (s *WorkspaceService) prepareAgent(ctx context.Context, project, workspace 
 	if !ok {
 		return nil, fmt.Errorf("provider %q is not available", def.Provider)
 	}
+	if err := checkResume(provider, def, opts); err != nil {
+		return nil, err
+	}
 	if s.agentDir == "" || len(s.hookCommand) == 0 {
 		return nil, errors.New("agent support is not configured")
 	}
@@ -139,10 +142,11 @@ func (s *WorkspaceService) prepareAgent(ctx context.Context, project, workspace 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create agent event directory: %w", err)
 	}
-	// One event file per process name, kept across runs: a provider may
-	// keep recording a conversation into the file it was started with, and
-	// a later run that continues the conversation reads it there (Claude
-	// Code keeps a conversation's hook settings when it is resumed).
+	// One event file per process name, kept across runs: a conversation may
+	// outlive the run that started it (such as a Claude Code background
+	// session) and keep recording into the file it was started with, where
+	// a later run reads it. A conversation resumed by a run records with
+	// that run's hooks (ADR-030).
 	process := agentProcessName(def.Name, opts.TaskID)
 	eventsPath := filepath.Join(dir, process+eventsSuffix)
 	pruneEventFiles(dir, keepEventFiles-1, eventsPath)
@@ -152,7 +156,8 @@ func (s *WorkspaceService) prepareAgent(ctx context.Context, project, workspace 
 	}
 
 	hook := append(slices.Clone(s.hookCommand), "--events", eventsPath)
-	launch, err := provider.Launch(def, LaunchRequest{SessionID: sessionID, Hook: hook, EventsPath: eventsPath, Dir: dir, Prompt: opts.Prompt, Prepared: prepared})
+	launch, err := provider.Launch(def, LaunchRequest{SessionID: sessionID, Hook: hook, EventsPath: eventsPath, Dir: dir, Prompt: opts.Prompt, Prepared: prepared,
+		Resume: opts.Resume, Fork: opts.Fork})
 	if err == nil {
 		launch.Env, err = agentEnv(def, launch.Env)
 	}
@@ -214,6 +219,23 @@ func writeLaunchFiles(dir string, files map[string][]byte) error {
 			os.Remove(tmp.Name())
 			return fmt.Errorf("write %s: %w", name, err)
 		}
+	}
+	return nil
+}
+
+// checkResume checks that a resumed session can be started: by a provider
+// that can continue conversations, for an interactive agent.
+func checkResume(provider AgentProvider, def domain.AgentDefinition, opts StartOptions) error {
+	switch {
+	case opts.Resume == "" && opts.Fork:
+		return errors.New("fork needs a conversation to resume")
+	case opts.Resume == "":
+		return nil
+	case def.Mode != domain.ModeInteractive || opts.TaskID != 0:
+		return errors.New("only an interactive agent outside a task can resume a conversation")
+	}
+	if _, ok := provider.(ConversationLister); !ok {
+		return fmt.Errorf("the %s provider cannot resume conversations", def.Provider)
 	}
 	return nil
 }

@@ -122,6 +122,10 @@ type StartOptions struct {
 	Prompt string
 	// TaskID links an agent session to the task it was started for.
 	TaskID domain.TaskID
+	// Resume continues an earlier conversation of an interactive agent,
+	// by its ID from ProjectService.Conversations; with Fork, a copy of it.
+	Resume string
+	Fork   bool
 	// WorkDir, if set, replaces the configured working directory, for
 	// example to run in a task's worktree.
 	WorkDir string

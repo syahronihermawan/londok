@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -234,6 +235,26 @@ func TestAgentEnvCommands(t *testing.T) {
 		t.Errorf("an edit without --env dropped it:\n%s", c.file())
 	}
 	c.fails(ExitUsage, "expected KEY=VALUE", "agent", "edit", "shop", "dev", "personal", "--env", "NOVALUE")
+}
+
+// agent conversations lists what the TUI can resume, from the provider's
+// records in the agent's configuration directory.
+func TestAgentConversationsCommand(t *testing.T) {
+	c := newConfigureCLI(t)
+	home := t.TempDir()
+	c.ok("agent", "add", "shop", "dev", "personal", "--env", "CLAUDE_CONFIG_DIR="+home)
+	if out := c.ok("agent", "conversations", "shop", "dev", "personal"); !strings.Contains(out, "No earlier conversations for personal in shop/dev.") {
+		t.Errorf("none:\n%s", out)
+	}
+	dir := filepath.Join(home, "projects", regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(c.dir, "-"))
+	os.MkdirAll(dir, 0o700)
+	id := "0f0e0d0c-0b0a-4908-8706-050403020100"
+	os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(`{"type":"user","message":{"role":"user","content":"fix the build"}}`+"\n"), 0o600)
+	if out := c.ok("agent", "conversations", "shop", "dev", "personal"); !strings.Contains(out, id) || !strings.Contains(out, "fix the build") {
+		t.Errorf("list:\n%s", out)
+	}
+	c.ok("agent", "add", "shop", "dev", "oc", "--provider", "opencode", "--model", "opencode/free")
+	c.fails(ExitFailure, "the opencode provider cannot resume conversations", "agent", "conversations", "shop", "dev", "oc")
 }
 
 func TestOpencodeAgentCommands(t *testing.T) {

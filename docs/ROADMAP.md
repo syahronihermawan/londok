@@ -311,6 +311,16 @@ Scope, from the ideas noted under Open items, and from using tasks with opencode
 - show what a permission request is about (the command or file) and that a provider is retrying, with its reason (a free model's usage limit showed only as `working`);
 - explain criteria and verify criteria in the task form (criteria were written as questions for the agent).
 
+### M21 — Resume Conversations
+
+**Status:** implemented (2026-11-30). Decisions in ADR-030. **When:** after M20, from using a second Claude Code account (2026-11-30).
+
+Scope:
+- list an agent's earlier conversations, whoever started them (`r` in the Agents pane, `devdock agent conversations`), and resume one or a copy of it in DevDock, so its state is followed;
+- correct ADR-029's account of conversations that keep recording into an earlier run's file.
+
+Not in scope: opencode (noted in ADR-030), stopping a Claude Code background session from DevDock, and resuming for headless agents or tasks.
+
 ## Open items
 
 - Candidates noted while building M11–M14, not yet planned: health checks while a process runs (restart a process that stops answering), configurable restart limits, starting a criterion's dependencies in `task verify`, and testing on macOS.

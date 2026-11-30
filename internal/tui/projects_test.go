@@ -31,6 +31,14 @@ type fakeProjects struct {
 	comments    bool
 	suggestions []app.ProcessSuggestion
 	agent       app.AgentSpec
+	// conversations are what Conversations returns, with convErr.
+	conversations []app.Conversation
+	convErr       error
+}
+
+func (f *fakeProjects) Conversations(_ context.Context, project, ws, agent string) ([]app.Conversation, error) {
+	f.record("conversations " + project + "/" + ws + "/" + agent)
+	return f.conversations, f.convErr
 }
 
 func (f *fakeProjects) Add(_ context.Context, p app.NewProject) (app.NewProject, []string, error) {

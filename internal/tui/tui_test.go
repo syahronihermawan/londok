@@ -158,7 +158,14 @@ func (f *fakeService) ResizeTerminal(id domain.ProcessID, size domain.TerminalSi
 }
 
 func (f *fakeService) StartAgent(_ context.Context, p, w, a string, opts app.StartOptions) (domain.AgentID, error) {
-	f.record("start-agent " + p + "/" + w + "/" + a + " " + sizeString(opts.TerminalSize))
+	call := "start-agent " + p + "/" + w + "/" + a + " " + sizeString(opts.TerminalSize)
+	if opts.Resume != "" {
+		call += " resume=" + opts.Resume
+	}
+	if opts.Fork {
+		call += " fork"
+	}
+	f.record(call)
 	return "", f.err
 }
 

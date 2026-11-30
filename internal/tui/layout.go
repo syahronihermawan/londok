@@ -651,6 +651,8 @@ func (m *model) workspaceHints() string {
 		return "s start · x stop · enter open · ←/→ fold · n add · D remove · 1-4 pane · z zoom · ? help · q quit"
 	case paneTasks:
 		return "enter open task · t tasks view · 1-4 pane · ? help · q quit"
+	case paneAgents:
+		return "enter start/type · r resume · a attach · p prompt · d stop · e edit · i info · z zoom · L layout · ] cell · b panes · 1-4 pane · ? help · q quit"
 	}
 	return "enter start/type · a attach · p prompt · d stop · e edit · i info · / filter · w wrap · z zoom · L layout · ] cell · b panes · 1-4 pane · ? help · q quit"
 }

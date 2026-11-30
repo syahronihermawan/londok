@@ -50,6 +50,9 @@ func (m *model) render() string {
 	if m.popup != nil && m.quit == quitNone {
 		return overlay(base, m.renderPopup(), w, h)
 	}
+	if m.resume != nil && m.quit == quitNone {
+		return overlay(base, m.renderResume(), w, h)
+	}
 	if m.menu != nil && m.quit == quitNone {
 		return overlay(base, m.renderMenu(), w, h)
 	}

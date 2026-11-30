@@ -33,6 +33,9 @@ type fakeProvider struct {
 	// agents are the provider's own agents, for preparer.
 	agents   []string
 	prepared any
+	// resume and fork are the last launch's.
+	resume string
+	fork   bool
 }
 
 func (p *fakeProvider) Executable() string { return "fakeagent" }
@@ -47,7 +50,7 @@ func (p *fakeProvider) Launch(def domain.AgentDefinition, req LaunchRequest) (Ag
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.sessionID, p.hook, p.prompt, p.dir = req.SessionID, req.Hook, req.Prompt, req.Dir
-	p.prepared = req.Prepared
+	p.prepared, p.resume, p.fork = req.Prepared, req.Resume, req.Fork
 	if p.launchErr != nil {
 		return AgentLaunch{}, p.launchErr
 	}
@@ -587,6 +590,36 @@ func TestAgentPrepare(t *testing.T) {
 	}
 	if prov.prepared != "/usr/bin/fakeagent plan" {
 		t.Errorf("Launch got %v from Prepare", prov.prepared)
+	}
+}
+
+// resumer is a fakeProvider that can continue conversations.
+type resumer struct{ *fakeProvider }
+
+func (resumer) Conversations(context.Context, domain.AgentDefinition) ([]Conversation, error) {
+	return []Conversation{{ID: "conv-1", Title: "earlier"}}, nil
+}
+
+// Resuming reaches the provider for an interactive agent, and is refused
+// where it cannot work.
+func TestAgentResume(t *testing.T) {
+	prov := &fakeProvider{}
+	svc := newAgentService(t, &fakeSupervisor{}, prov, agentDef("claude", t.TempDir()))
+	if _, err := svc.StartAgent(bg, "app", "dev", "claude", StartOptions{Resume: "conv-1"}); err == nil || !strings.Contains(err.Error(), "cannot resume") {
+		t.Errorf("a provider that cannot resume: %v", err)
+	}
+	svc.providers["fake"] = resumer{prov}
+	if _, err := svc.StartAgent(bg, "app", "dev", "claude", StartOptions{Fork: true}); err == nil || !strings.Contains(err.Error(), "fork needs a conversation") {
+		t.Errorf("fork alone: %v", err)
+	}
+	if _, err := svc.StartAgent(bg, "app", "dev", "claude", StartOptions{Resume: "conv-1", TaskID: 3, Prompt: "x"}); err == nil || !strings.Contains(err.Error(), "outside a task") {
+		t.Errorf("resume for a task: %v", err)
+	}
+	if _, err := svc.StartAgent(bg, "app", "dev", "claude", StartOptions{Resume: "conv-1", Fork: true}); err != nil {
+		t.Fatal(err)
+	}
+	if prov.resume != "conv-1" || !prov.fork {
+		t.Errorf("launch got resume %q fork %v", prov.resume, prov.fork)
 	}
 }
 

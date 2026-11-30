@@ -16,6 +16,25 @@ func (s *ProjectService) Agent(project, workspace, agent string) (AgentSpec, boo
 	return s.config.Agent(project, workspace, agent)
 }
 
+// Conversations lists the earlier conversations an agent can resume, newest
+// first (ADR-030). It reads the provider's own records, so it works without
+// the daemon.
+func (s *ProjectService) Conversations(ctx context.Context, project, workspace, agent string) ([]Conversation, error) {
+	_, ws, err := s.workspace(project, workspace)
+	if err != nil {
+		return nil, err
+	}
+	def, ok := ws.Agent(agent)
+	if !ok {
+		return nil, fmt.Errorf("agent %q in %s/%s: %w", agent, project, workspace, ErrNotFound)
+	}
+	lister, ok := s.providers[def.Provider].(ConversationLister)
+	if !ok {
+		return nil, fmt.Errorf("the %s provider cannot resume conversations", def.Provider)
+	}
+	return lister.Conversations(ctx, def)
+}
+
 // AgentProviders names the configured agent providers.
 func (s *ProjectService) AgentProviders() []string {
 	names := make([]string, 0, len(s.providers))
