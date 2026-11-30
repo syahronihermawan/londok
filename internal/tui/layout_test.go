@@ -103,7 +103,7 @@ func TestPaneHeights(t *testing.T) {
 	if m.focus == paneTasks || !strings.Contains(m.message, "taller") {
 		t.Errorf("focused a hidden pane: %d %q", m.focus, m.message)
 	}
-	m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 11})
 	if g := m.geometry(); g.heights[paneAgents] != 0 {
 		t.Errorf("very short screen: %v", g.heights)
 	}
@@ -266,5 +266,77 @@ func TestTheme(t *testing.T) {
 	m.Update(tea.BackgroundColorMsg{Color: lipgloss.Color("#000000")})
 	if colorAccent != darkPalette.accent {
 		t.Error("a dark background should select the dark palette")
+	}
+}
+
+// The status line shows a message for a while, then the keys again; m
+// still shows the message.
+func TestStatusLine(t *testing.T) {
+	web := running("app", "dev", "web", 1, domain.ModeManaged)
+	m := newTestModel(t, &fakeService{statuses: []domain.ProcessStatus{web}})
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	m.now = func() time.Time { return now }
+	press(m, keyTab)
+	last := func() string {
+		lines := strings.Split(ansi.Strip(m.render()), "\n")
+		if len(lines) != m.height {
+			t.Fatalf("%d lines on a %d-line screen", len(lines), m.height)
+		}
+		return lines[len(lines)-1]
+	}
+	if got := last(); !strings.Contains(got, "enter start/type") {
+		t.Errorf("keys: %q", got)
+	}
+	m.setMessage("saved web", false)
+	if got := last(); !strings.Contains(got, "saved web") || strings.Contains(got, "enter start/type") {
+		t.Errorf("message: %q", got)
+	}
+	now = now.Add(messageShown)
+	if got := last(); !strings.Contains(got, "enter start/type") || m.message != "saved web" {
+		t.Errorf("after %v: %q, message %q", messageShown, got, m.message)
+	}
+}
+
+// Zoomed, the cell takes the whole screen but the status line, without a
+// header or a border; the status line says what it shows and what waits.
+func TestZoomFillsTheScreen(t *testing.T) {
+	shell := running("app", "dev", "shell", 2, domain.ModeInteractive)
+	svc := &fakeService{
+		statuses: []domain.ProcessStatus{shell},
+		screens:  map[domain.ProcessID][]string{shell.ID: {"top row", "second row"}},
+		agents: []domain.AgentStatus{{ID: "lib/dev/claude#1", Project: "lib", Workspace: "dev", Agent: "claude",
+			State: domain.AgentWaitingForInput, Detail: "Bash needs permission"}},
+	}
+	m := newTestModel(t, svc) // 120x40
+	m.Update(agentTickMsg{})
+	press(m, keyTab, keyDown, char('z'))
+	m.Update(screenTickMsg{})
+	if want := string(shell.ID) + " 120x39"; svc.resized[len(svc.resized)-1] != want {
+		t.Errorf("resized = %q, want %q last", svc.resized, want)
+	}
+	lines := strings.Split(ansi.Strip(m.render()), "\n")
+	if len(lines) != 40 || !strings.HasPrefix(lines[0], "top row") || !strings.HasPrefix(lines[1], "second row") {
+		t.Fatalf("zoomed view:\n%s", strings.Join(lines, "\n"))
+	}
+	if view := strings.Join(lines, "\n"); strings.Contains(view, "Workspaces") || strings.ContainsAny(view, "╭╰│") {
+		t.Errorf("header or border shown:\n%s", view)
+	}
+	status := lines[39]
+	for _, want := range []string{"shell · run 2", "⚑ 1 waiting", "z unzoom"} {
+		if !strings.Contains(status, want) {
+			t.Errorf("status line missing %q: %q", want, status)
+		}
+	}
+
+	// The screen starts at the top left corner: no tabs to click there.
+	if x, y, ok := m.screenCell(5, 3); !ok || x != 5 || y != 3 {
+		t.Errorf("screenCell(5, 3) = %d, %d, %v", x, y, ok)
+	}
+	m.Update(click(30, 0))
+	if m.view != viewWorkspaces || m.typing != shell.ID {
+		t.Errorf("click on the top row: view %d, typing %q", m.view, m.typing)
+	}
+	if status := ansi.Strip(m.render()); !strings.Contains(status, "TYPING into shell") {
+		t.Errorf("typing not shown:\n%s", status)
 	}
 }

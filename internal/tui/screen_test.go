@@ -33,7 +33,7 @@ func TestScreenInMainPane(t *testing.T) {
 	if !strings.Contains(view, "enter: type · a: attach") {
 		t.Errorf("title should say how to attach:\n%s", view)
 	}
-	if want := string(shell.ID) + " 80x35"; !slices.Contains(svc.resized, want) {
+	if want := string(shell.ID) + " 80x36"; !slices.Contains(svc.resized, want) {
 		t.Errorf("resized = %q, want %q", svc.resized, want)
 	}
 
@@ -48,10 +48,11 @@ func TestScreenInMainPane(t *testing.T) {
 		t.Errorf("end should show the screen again:\n%s", view)
 	}
 
-	// Zooming changes the pane; the next refresh fits the terminal to it.
+	// Zooming gives the cell the whole screen but the status line, without a
+	// border; the next refresh fits the terminal to it.
 	press(m, char('z'))
 	m.Update(screenTickMsg{})
-	if want := string(shell.ID) + " 118x35"; svc.resized[len(svc.resized)-1] != want {
+	if want := string(shell.ID) + " 120x39"; svc.resized[len(svc.resized)-1] != want {
 		t.Errorf("after zoom resized = %q, want %q last", svc.resized, want)
 	}
 
@@ -120,7 +121,7 @@ func TestScreenScrollback(t *testing.T) {
 
 	press(m, tea.KeyPressMsg{Code: tea.KeyPgUp})
 	view := ansi.Strip(m.render())
-	if m.cell().screenScroll != m.logHeight()-1 || !strings.Contains(view, "scrolled 34 lines · end: follow") || strings.Contains(view, "log line") {
+	if m.cell().screenScroll != m.logHeight()-1 || !strings.Contains(view, "scrolled 35 lines · end: follow") || strings.Contains(view, "log line") {
 		t.Errorf("pgup: screenScroll=%d\n%s", m.cell().screenScroll, view)
 	}
 	press(m, tea.KeyPressMsg{Code: tea.KeyHome})

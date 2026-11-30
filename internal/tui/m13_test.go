@@ -71,7 +71,7 @@ func TestStartAsksForDependencies(t *testing.T) {
 		t.Fatalf("no question:\n%s", view)
 	}
 	run(t, m, press(m, char('y')))
-	if got := svc.called(); got != "start app/dev/web 80x35 with dependencies" {
+	if got := svc.called(); got != "start app/dev/web 80x36 with dependencies" {
 		t.Errorf("calls = %q", got)
 	}
 }

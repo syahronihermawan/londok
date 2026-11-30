@@ -56,10 +56,11 @@ func (m *model) screenProcessOf(i int) (domain.ProcessStatus, bool) {
 
 // screenSize is the size of the focused cell's inside: the terminal size of
 // a process shown there. Processes started from the TUI start with it.
-func (m *model) screenSize() domain.TerminalSize { return insideSize(m.focusedRect()) }
+func (m *model) screenSize() domain.TerminalSize { return m.insideSize(m.focusedRect()) }
 
-func insideSize(r rect) domain.TerminalSize {
-	size := domain.TerminalSize{Cols: r.w - 2, Rows: r.h - 2}
+func (m *model) insideSize(r rect) domain.TerminalSize {
+	in := m.inside(r)
+	size := domain.TerminalSize{Cols: in.w, Rows: in.h}
 	if !size.Valid() {
 		return domain.DefaultTerminalSize
 	}
@@ -93,7 +94,7 @@ func (m *model) refreshScreen() {
 		}
 		if st.State == domain.StateRunning && !resized[st.ID] {
 			resized[st.ID] = true
-			_ = m.svc.ResizeTerminal(st.ID, insideSize(rects[i]))
+			_ = m.svc.ResizeTerminal(st.ID, m.insideSize(rects[i]))
 		}
 		scr, err := m.svc.Screen(st.ID, c.screenScroll)
 		if err != nil {

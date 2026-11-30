@@ -190,6 +190,9 @@ func (m *model) cell() *cellView {
 // mainArea is the main pane's area on the screen.
 func (m *model) mainArea() rect {
 	g := m.geometry()
+	if m.zoom {
+		return rect{w: g.mainW, h: g.bodyH} // no header
+	}
 	return rect{x: g.leftW, y: 1, w: g.mainW, h: g.bodyH}
 }
 

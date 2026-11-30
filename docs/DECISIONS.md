@@ -462,6 +462,11 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - An older DevDock refuses the database once migration 4 ran; after upgrading, run `devdock daemon restart`.
 - Hiding the left panes and zooming are for the session, not saved.
 
+**Amendment (2026-11-30): less room for DevDock itself.** Compared with tmux and herdr, the Workspaces view kept five lines from what a cell shows (a header, the cell's border, and two status lines). Now:
+- One status line instead of two. It shows, in order: typing (`TYPING into nvim · Ctrl-] leave ...`), the filter being typed, the composer's keys, a message for 8 seconds after it was set (`m` shows the last one later), and otherwise the keys for the focused pane. The hint that cells are narrow is gone; the keys name `b` and `z`.
+- Zoom (`z`) shows the focused cell on the whole screen without the header or a border, above the status line, which says what the cell shows (its title, as in the border otherwise), how many agents wait for an answer, and how to leave the zoom. A program shown there gets the terminal's width and its height less one line, as under tmux. The view tabs are not clickable while zoomed: the top row is the program's.
+- The cell titles' details (run, PID, uptime, hints) and the left panes are unchanged; in a layout of several cells, borders still show which one is focused. The Tasks and Run views keep their status lines.
+
 ## ADR-028: opencode, the second agent provider (M19)
 
 **Status:** Accepted (2026-11-28). Verified against opencode 1.18.29 with a free model (`opencode/deepseek-v4.1-flash-free`), first directly (a spike in a temporary directory with opencode's data and state isolated) and then through DevDock.

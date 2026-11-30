@@ -157,18 +157,17 @@ func (m *model) renderComposer(base string, w, h int) string {
 	title := lipgloss.NewStyle().Foreground(colorAccent).Bold(true).Render(" " + m.promptName + "> ")
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colorAccent).Width(w).
 		Render(title + "\n" + m.prompt.View())
-	y := max(h-2-lipgloss.Height(box), 1)
+	y := max(h-1-lipgloss.Height(box), 0)
 	return overlayAt(base, box, 0, y, w, h)
 }
 
-// composerFooter replaces the status lines while composing.
+// composerFooter replaces the status line while composing.
 func (m *model) composerFooter(w int) string {
-	lines := m.prompt.LineCount()
-	status := "composing a message for " + m.promptName
-	if lines > 1 {
+	status := "composing for " + m.promptName
+	if lines := m.prompt.LineCount(); lines > 1 {
 		status += fmt.Sprintf(" (%d lines)", lines)
 	}
-	return statusLine(status, lipgloss.NewStyle().Foreground(colorAccent), w) + "\n" + faint.Render(ansi.Truncate(composerHints, w, "…"))
+	return ansi.Truncate(lipgloss.NewStyle().Foreground(colorAccent).Render(status)+faint.Render(" · "+composerHints), w, "…")
 }
 
 // sendLine sends text and Enter. The agent's state is checked again: it

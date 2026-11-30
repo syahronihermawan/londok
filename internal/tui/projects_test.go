@@ -347,7 +347,7 @@ func TestNoProjects(t *testing.T) {
 	m := newModel(context.Background(), svc, nil, svc.sub)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	view := ansi.Strip(m.render())
-	for _, want := range []string{"No projects yet.", "Press n to add one.", "Press n to add your first project."} {
+	for _, want := range []string{"No projects yet.", "Press n to add one.", "Press n to add your first project"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("missing %q:\n%s", want, view)
 		}

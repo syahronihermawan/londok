@@ -106,7 +106,7 @@ func TestTUIProjects(t *testing.T) {
 	shop := filepath.Join(dir, "shop")
 	os.MkdirAll(shop, 0o755)
 	s := startTUIIn(t, cfg, shop, 120, 36)
-	s.waitFor("No projects yet.", "Press n to add your first project.")
+	s.waitFor("No projects yet.", "Press n to add your first project")
 	s.send("n")
 	s.waitFor("Add project", shop)
 	s.send("\r\r\r") // name and path as suggested, workspace dev: save

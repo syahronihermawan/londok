@@ -284,6 +284,7 @@ type model struct {
 	width, height int
 	message       string
 	messageIsErr  bool
+	messageAt     time.Time
 	quit          int
 	popup         *popup
 	// unhandledKey is the last key no view used; tests check that every
@@ -509,7 +510,17 @@ func (m *model) terminalSize() domain.TerminalSize {
 }
 
 func (m *model) setMessage(text string, isErr bool) {
-	m.message, m.messageIsErr = text, isErr
+	m.message, m.messageIsErr, m.messageAt = text, isErr, m.now()
+}
+
+// messageShown is how long the Workspaces view's status line shows a
+// message before the keys come back; m shows the last message later.
+const messageShown = 8 * time.Second
+
+// recentMessage reports whether the status message is recent enough to
+// show in place of the keys.
+func (m *model) recentMessage() bool {
+	return m.message != "" && m.now().Sub(m.messageAt) < messageShown
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {

@@ -240,12 +240,12 @@ projects:
 	s.send("\x1b[B")
 	s.send("\r")
 	// It starts at the main pane's size, and the pane shows its screen.
-	s.waitFor("started shell", "enter: type", "tty=true size=66x25")
+	s.waitFor("started shell", "enter: type", "tty=true size=66x26")
 
 	// Type into it from the pane: every key goes to the program; Ctrl-]
 	// leaves, and q is DevDock's again afterwards.
 	s.send("\r")
-	s.waitFor("TYPING · shell", "typing into shell")
+	s.waitFor("TYPING · shell", "TYPING into shell")
 	s.send("hello\r")
 	s.waitFor("got: hello")
 	s.send("q\r")
@@ -281,7 +281,7 @@ projects:
 	s.send("\x1d")
 	s.waitFor("enter start/type")
 	s.send("\x1b[H") // home
-	s.waitFor("· scrolled ", "tty=true size=66x25")
+	s.waitFor("· scrolled ", "tty=true size=66x26")
 	s.send("G")
 	s.waitFor("got: l40")
 

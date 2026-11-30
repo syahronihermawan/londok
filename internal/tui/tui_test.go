@@ -275,7 +275,7 @@ func TestStartAndStopWorkspace(t *testing.T) {
 	m := newTestModel(t, svc)
 	run(t, m, press(m, char('s')))
 	run(t, m, press(m, char('x')))
-	if got := svc.called(); got != "start-ws app/dev 80x35; stop-ws app/dev" {
+	if got := svc.called(); got != "start-ws app/dev 80x36; stop-ws app/dev" {
 		t.Errorf("calls = %q", got)
 	}
 	if m.message != "stopped app/dev" || m.messageIsErr {
@@ -370,7 +370,7 @@ func TestProcessActions(t *testing.T) {
 		t.Fatalf("enter on running interactive = %T, want attachReadyMsg", msg)
 	}
 	run(t, m, press(m, char('d')))
-	want := "start app/dev/web 80x35; attach app/dev/shell#2 120x40; stop app/dev/shell#2"
+	want := "start app/dev/web 80x36; attach app/dev/shell#2 120x40; stop app/dev/shell#2"
 	if got := svc.called(); got != want {
 		t.Errorf("calls = %q, want %q", got, want)
 	}
@@ -494,7 +494,7 @@ func TestAgentRows(t *testing.T) {
 		t.Errorf("agent row missing:\n%s", m.render())
 	}
 	run(t, m, press(m, keyEnter))
-	if got := svc.called(); got != "start-agent lib/dev/claude 80x35" {
+	if got := svc.called(); got != "start-agent lib/dev/claude 80x36" {
 		t.Errorf("calls = %q", got)
 	}
 

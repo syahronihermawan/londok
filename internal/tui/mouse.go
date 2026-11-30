@@ -66,7 +66,7 @@ func (m *model) handleMouse(msg tea.Msg) tea.Cmd {
 		if msg.Button != tea.MouseLeft {
 			return nil
 		}
-		if msg.Y == 0 {
+		if msg.Y == 0 && !(m.view == viewWorkspaces && m.zoom) {
 			return m.clickHeader(msg.X)
 		}
 		switch m.view {
@@ -172,12 +172,12 @@ func (m *model) leftPaneAt(y int, g geometry) (int, int, bool) {
 
 func (m *model) clickWorkspaces(x, y int) tea.Cmd {
 	g := m.geometry()
-	if y < 1 || y >= 1+g.bodyH {
+	if area := m.mainArea(); y < area.y || y >= area.y+area.h {
 		return nil
 	}
 	if i, r, ok := m.cellAt(x, y); ok {
 		m.focusCell(i)
-		if y == r.y {
+		if y == r.y && !m.zoom {
 			m.clickMainTabs(x-r.x, r.w)
 			return nil
 		}
@@ -273,19 +273,19 @@ func (m *model) wheelToScreen(msg tea.MouseWheelMsg) (tea.Cmd, bool) {
 // screenCell returns the terminal cell of the focused cell's screen at a
 // screen position.
 func (m *model) screenCell(x, y int) (int, int, bool) {
-	r := m.focusedRect()
-	cx, cy := x-r.x-1, y-r.y-1 // inside the border
-	if cx < 0 || cy < 0 || cx >= r.w-2 || cy >= r.h-2 {
+	r := m.inside(m.focusedRect())
+	cx, cy := x-r.x, y-r.y
+	if cx < 0 || cy < 0 || cx >= r.w || cy >= r.h {
 		return 0, 0, false
 	}
 	return cx, cy, true
 }
 
 // inFocusedCell reports whether a screen position is inside the focused
-// cell of the Workspaces view, below its top border.
+// cell of the Workspaces view, below its top border if it has one.
 func (m *model) inFocusedCell(x, y int) bool {
 	r := m.focusedRect()
-	return m.view == viewWorkspaces && r.contains(x, y) && y > r.y
+	return m.view == viewWorkspaces && r.contains(x, y) && (m.zoom || y > r.y)
 }
 
 // clickMainTabs switches between Output and Info when their tab, at the

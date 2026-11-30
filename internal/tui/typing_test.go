@@ -40,7 +40,7 @@ func (f *fakeService) writes() string {
 func TestTypingSendsEveryKey(t *testing.T) {
 	m, svc, id := typingModel(t)
 	view := m.render()
-	if !strings.Contains(ansi.Strip(view), "TYPING · shell") || !strings.Contains(ansi.Strip(view), "typing into shell") {
+	if !strings.Contains(ansi.Strip(view), "TYPING · shell") || !strings.Contains(ansi.Strip(view), "TYPING into shell") {
 		t.Errorf("typing mode is not shown:\n%s", ansi.Strip(view))
 	}
 	if !strings.Contains(view, "\x1b[7m") {

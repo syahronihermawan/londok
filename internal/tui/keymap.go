@@ -63,7 +63,7 @@ var workspaceHelp = []helpSection{
 		bind("/", "filter lines", "/"),
 		bind("w", "wrap long lines", "w"),
 		bind("i", "details, with CPU and memory (Linux)", "i"),
-		bind("z", "zoom the focused cell to the whole screen", "z"),
+		bind("z", "zoom the focused cell to the whole screen, without header or border", "z"),
 		bind("esc", "clear the filter and zoom", "esc"),
 	}},
 	{"Configuration", []binding{

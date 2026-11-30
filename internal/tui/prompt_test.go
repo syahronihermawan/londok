@@ -116,7 +116,7 @@ func TestComposerMultiLine(t *testing.T) {
 	press(m, tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
 	typeText(m, "second")
 	view := ansi.Strip(m.render())
-	for _, want := range []string{"claude> ", "first", "second", "composing a message for claude (2 lines)", "ctrl+j new line", "ctrl+e editor"} {
+	for _, want := range []string{"claude> ", "first", "second", "composing for claude (2 lines)", "ctrl+j new line", "ctrl+e editor"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("composer missing %q:\n%s", want, view)
 		}
