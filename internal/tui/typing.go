@@ -5,9 +5,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/terminal"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/terminal"
 )
 
 // Typing mode sends keys and pastes to the interactive process shown in the

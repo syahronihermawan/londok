@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // ProcessSpec is a process as written in the configuration.

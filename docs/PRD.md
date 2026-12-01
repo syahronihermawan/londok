@@ -2,12 +2,12 @@
 
 ## 1. Overview
 
-**Product:** DevDock  
+**Product:** Londok  
 **Category:** Local-first terminal-native development workspace and AI coding orchestrator  
 **Primary interface:** CLI and interactive TUI  
 **Implementation language:** Go
 
-DevDock provides one place to manage multiple software projects, their development processes, and AI coding agents. It starts as a reliable local workspace manager and grows toward controlled multi-agent task orchestration.
+Londok provides one place to manage multiple software projects, their development processes, and AI coding agents. It starts as a reliable local workspace manager and grows toward controlled multi-agent task orchestration.
 
 ## 2. Problem
 
@@ -33,7 +33,7 @@ The first release is optimized for a single-user local machine, not teams or rem
 
 ## 4. Product vision
 
-DevDock should become a dependable control center for local software development: projects and workspaces are visible, processes are manageable, agents are inspectable, and tasks can eventually be delegated to multiple agents with clear boundaries and human approval.
+Londok should become a dependable control center for local software development: projects and workspaces are visible, processes are manageable, agents are inspectable, and tasks can eventually be delegated to multiple agents with clear boundaries and human approval.
 
 ## 5. Goals
 
@@ -72,7 +72,7 @@ The MVP will not:
 
 - **Project:** a registered source repository or working directory.
 - **Workspace:** a named, repeatable set of processes associated with a project.
-- **Process:** an operating-system process started and supervised by DevDock.
+- **Process:** an operating-system process started and supervised by Londok.
 - **Terminal session:** an interactive PTY-backed process that a user can attach to through the TUI.
 - **Agent:** a coding-agent session managed through a provider integration.
 - **Task:** a unit of work that may later be assigned to an agent.
@@ -161,29 +161,29 @@ A workspace is a logical grouping. It is not synonymous with an OS process or an
 - **Responsiveness:** TUI remains responsive while processes start, stop, or emit output.
 - **Portability:** design with OS-specific process and PTY behavior behind adapters. The initial development target may be Linux; do not claim cross-platform support until tested.
 - **Maintainability:** modular monolith with clear dependency direction.
-- **Recoverability:** define what can and cannot be recovered after DevDock exits or crashes.
+- **Recoverability:** define what can and cannot be recovered after Londok exits or crashes.
 
 ## 11. MVP user journeys
 
 ### Start a project workspace
 1. User selects a registered project.
-2. DevDock validates the project directory and workspace configuration.
-3. DevDock starts configured processes.
+2. Londok validates the project directory and workspace configuration.
+3. Londok starts configured processes.
 4. The TUI displays each process and its state.
 5. User can inspect logs or attach to an interactive process.
 
 ### Stop a workspace
 1. User requests stop.
-2. DevDock signals managed processes gracefully.
-3. DevDock waits for a bounded period.
+2. Londok signals managed processes gracefully.
+3. Londok waits for a bounded period.
 4. Processes that do not exit are handled according to the documented force-stop policy.
 5. The TUI reports final outcomes, including failures.
 
 ### Attach to an interactive process
 1. User selects a running PTY-backed session.
-2. DevDock transfers terminal input/output and terminal size.
+2. Londok transfers terminal input/output and terminal size.
 3. User detaches without stopping the process.
-4. DevDock returns to the TUI.
+4. Londok returns to the TUI.
 
 ## 12. MVP acceptance criteria
 
@@ -195,7 +195,7 @@ The MVP is acceptable when:
 - processes can be stopped without freezing the TUI;
 - interactive PTY-backed sessions can be attached to and detached from;
 - detaching does not unintentionally terminate the process;
-- DevDock does not require tmux or another multiplexer;
+- Londok does not require tmux or another multiplexer;
 - tests cover process lifecycle, cancellation, failure, and cleanup;
 - CLI and TUI share application-layer use cases.
 
@@ -203,7 +203,7 @@ The MVP is acceptable when:
 
 These are intentionally open and should be decided during architecture review or implementation planning:
 - exact terminal rendering strategy and how PTY output is displayed (resolved: full-terminal handoff, ADR-009);
-- whether detached sessions survive DevDock process exit in the first release (resolved: no, ADR-005; since ADR-026 they survive the TUI, held by the daemon);
+- whether detached sessions survive Londok process exit in the first release (resolved: no, ADR-005; since ADR-026 they survive the TUI, held by the daemon);
 - whether process metadata persistence is required for the MVP or only in-memory tracking is sufficient initially (resolved: process runs are in memory, tasks and agent sessions in SQLite, ADR-008, ADR-011);
 - initial supported operating systems (resolved for now: Linux; macOS is untested);
 - final CLI command names and configuration schema (resolved: ADR-006, ADR-007, ADR-022);

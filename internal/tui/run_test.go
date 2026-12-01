@@ -12,8 +12,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 type fakeOrch struct {
@@ -210,7 +210,7 @@ type guardedOrch struct {
 
 func (g *guardedOrch) BeginRun() error {
 	if g.busy {
-		return errors.New("a multi-agent run is going on in another DevDock")
+		return errors.New("a multi-agent run is going on in another Londok")
 	}
 	g.begun++
 	return nil
@@ -218,14 +218,14 @@ func (g *guardedOrch) BeginRun() error {
 
 func (g *guardedOrch) EndRun() { g.ended++ }
 
-// A run starts only if no other DevDock runs one, and pausing lets another
+// A run starts only if no other Londok runs one, and pausing lets another
 // start.
 func TestRunGuard(t *testing.T) {
 	m, orch, _ := runModel(t)
 	g := &guardedOrch{fakeOrch: orch, busy: true}
 	m.orch = g
 	m.Update(runStartMsg{})
-	if m.runActive || !m.messageIsErr || !strings.Contains(m.message, "another DevDock") || orch.cleared != 0 {
+	if m.runActive || !m.messageIsErr || !strings.Contains(m.message, "another Londok") || orch.cleared != 0 {
 		t.Fatalf("started while another run goes on: active=%v message=%q", m.runActive, m.message)
 	}
 	g.busy = false

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Git is the Git functionality worktrees need. Implementations never commit,
@@ -38,7 +38,7 @@ const (
 	TaskEventWorktreeRemoved domain.TaskEventKind = "worktree_removed"
 )
 
-// WorktreePlan describes the worktree DevDock would create for a task.
+// WorktreePlan describes the worktree Londok would create for a task.
 type WorktreePlan struct {
 	Repo       string
 	Path       string
@@ -51,7 +51,7 @@ type WorktreePlan struct {
 	BaseCommit  string
 }
 
-// WorktreeReview summarizes a task's worktree for review. DevDock never
+// WorktreeReview summarizes a task's worktree for review. Londok never
 // merges; MergeCommands are for the user to run.
 type WorktreeReview struct {
 	Worktree domain.Worktree

@@ -11,8 +11,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Tasks is the part of the task service the TUI uses. Tasks are created and
@@ -312,7 +312,7 @@ func (m *model) handleTaskKey(key string) (tea.Model, tea.Cmd) {
 			case r == nil || r.Worktree.State != domain.WorktreeActive:
 				m.setMessage(t.ID.String()+" has no worktree", true)
 			case len(r.Changes) > 0:
-				m.setMessage(fmt.Sprintf("%s's worktree has %d uncommitted changes; commit them, or use devdock task worktree remove %s --force", t.ID, len(r.Changes), t.ID), true)
+				m.setMessage(fmt.Sprintf("%s's worktree has %d uncommitted changes; commit them, or use londok task worktree remove %s --force", t.ID, len(r.Changes), t.ID), true)
 			default:
 				m.confirm = &confirm{
 					title: "Remove the worktree of " + t.ID.String() + "?",
@@ -414,7 +414,7 @@ func (m *model) verifyTask(t domain.Task) tea.Cmd {
 // it only after the user confirms.
 func (m *model) confirmWork(t domain.Task) tea.Cmd {
 	if t.Assignee == "" {
-		m.setMessage(t.ID.String()+" has no assigned agent; assign one with devdock task assign", true)
+		m.setMessage(t.ID.String()+" has no assigned agent; assign one with londok task assign", true)
 		return nil
 	}
 	lines := strings.Split(app.WorkPrompt(t), "\n")

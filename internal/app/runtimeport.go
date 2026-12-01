@@ -3,12 +3,12 @@ package app
 import (
 	"context"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Runtime is what the task, orchestration, and project services need from
 // the processes and agent sessions that run: a WorkspaceService in the same
-// process, or a client of the DevDock daemon that runs one (ADR-026).
+// process, or a client of the Londok daemon that runs one (ADR-026).
 type Runtime interface {
 	StartProcess(ctx context.Context, project, workspace, process string, opts StartOptions) (domain.ProcessID, error)
 	StopProcess(ctx context.Context, id domain.ProcessID, opts StopOptions) error

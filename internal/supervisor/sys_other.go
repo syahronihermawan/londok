@@ -7,11 +7,11 @@ import (
 	"os/exec"
 	"syscall"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Process groups are only implemented for Unix. Start fails on other
-// platforms rather than running processes DevDock cannot clean up.
+// platforms rather than running processes Londok cannot clean up.
 const groupsSupported = false
 
 func procAttr() *syscall.SysProcAttr { return nil }

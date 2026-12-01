@@ -13,8 +13,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // ProjectManager changes projects, workspaces, and processes in the
@@ -351,7 +351,7 @@ type projectForm struct {
 
 var projectFieldLabels = [3]string{"Name", "Path", "Workspace"}
 
-// newProjectForm starts with the directory DevDock was opened in, a likely
+// newProjectForm starts with the directory Londok was opened in, a likely
 // project.
 func newProjectForm(workDir string, width int) *projectForm {
 	f := &projectForm{}

@@ -8,8 +8,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 var keyCtrlBracket = tea.KeyPressMsg{Code: ']', Mod: tea.ModCtrl}
@@ -47,10 +47,10 @@ func TestTypingSendsEveryKey(t *testing.T) {
 		t.Error("the program's cursor is not drawn")
 	}
 
-	// Keys DevDock would use go to the program instead.
+	// Keys Londok would use go to the program instead.
 	cmd := press(m, char('q'), char('1'), char(':'), tea.KeyPressMsg{Code: tea.KeyEscape}, keyCtrlC)
 	if m.quit != quitNone || m.focus != paneProcesses || m.typing != id {
-		t.Errorf("a key reached DevDock: quit=%d focus=%d typing=%q", m.quit, m.focus, m.typing)
+		t.Errorf("a key reached Londok: quit=%d focus=%d typing=%q", m.quit, m.focus, m.typing)
 	}
 	if cmd == nil {
 		t.Error("typing should schedule a quick refresh")
@@ -86,7 +86,7 @@ func TestTypingCtrlBracket(t *testing.T) {
 		t.Errorf("typing=%q written=%s; want still typing and Ctrl-] sent", m.typing, svc.writes())
 	}
 
-	// Ctrl-] then a key: leave, and the key does what it does in DevDock.
+	// Ctrl-] then a key: leave, and the key does what it does in Londok.
 	m, svc, _ = typingModel(t)
 	press(m, keyCtrlBracket, char('3'))
 	if m.typing != "" || m.focus != paneAgents || svc.writes() != "" {
@@ -147,7 +147,7 @@ func TestTypingOnlyIntoInteractive(t *testing.T) {
 }
 
 // The wheel goes to a program that asked for mouse events, typing or not,
-// at the cell under the pointer; otherwise it scrolls DevDock's output.
+// at the cell under the pointer; otherwise it scrolls Londok's output.
 func TestWheelToScreen(t *testing.T) {
 	m, svc, id := typingModel(t)
 	svc.screen.Input.Mouse, svc.screen.Input.MouseSGR = true, true
@@ -163,7 +163,7 @@ func TestWheelToScreen(t *testing.T) {
 		t.Errorf("written = %s\nwant      %s", got, want)
 	}
 	if m.cell().logScroll != 0 || m.cell().screenID != id {
-		t.Errorf("the wheel scrolled DevDock's output: logScroll=%d", m.cell().logScroll)
+		t.Errorf("the wheel scrolled Londok's output: logScroll=%d", m.cell().logScroll)
 	}
 
 	// Over the left panes, the wheel moves through the list as before.

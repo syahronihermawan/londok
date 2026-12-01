@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/helloEmsah/devdock/internal/app"
+	"github.com/syahronihermawan/londok/internal/app"
 )
 
-const editBase = `# DevDock config
+const editBase = `# Londok config
 version: 1
 
 projects:
@@ -139,7 +139,7 @@ func TestAddProjectToOtherLayouts(t *testing.T) {
 
 func TestAddProjectCreatesFile(t *testing.T) {
 	f := testFile(t, "")
-	f.Path = filepath.Join(filepath.Dir(f.Path), "devdock", "config.yaml")
+	f.Path = filepath.Join(filepath.Dir(f.Path), "londok", "config.yaml")
 	if err := f.AddProject(app.NewProject{Name: "x", Path: "/x"}); err != nil {
 		t.Fatal(err)
 	}

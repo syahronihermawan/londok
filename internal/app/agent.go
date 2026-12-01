@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/preflight"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/preflight"
 )
 
 const (
@@ -48,11 +48,11 @@ type agentRun struct {
 	// offset is where this run's events start in eventsPath.
 	offset int64
 	// session is the provider session whose events are applied. It starts
-	// as the one DevDock launched and follows the conversation if the
+	// as the one Londok launched and follows the conversation if the
 	// provider continues it under another ID. It is empty until the first
 	// event of a provider that assigns its own session IDs.
 	session string
-	// launchID is the ID DevDock chose for the session; it names the event
+	// launchID is the ID Londok chose for the session; it names the event
 	// file, and the session record if the provider never told its own.
 	launchID string
 }
@@ -250,7 +250,7 @@ func agentEnv(def domain.AgentDefinition, provider map[string]string) (map[strin
 	env := maps.Clone(def.Env)
 	for _, k := range slices.Sorted(maps.Keys(provider)) {
 		if _, ok := env[k]; ok {
-			return nil, fmt.Errorf("env %s is set by DevDock for the %s provider and cannot be overridden", k, def.Provider)
+			return nil, fmt.Errorf("env %s is set by Londok for the %s provider and cannot be overridden", k, def.Provider)
 		}
 		env[k] = provider[k]
 	}
@@ -596,7 +596,7 @@ func openEventFile(path string) (int64, error) {
 }
 
 // pruneEventFiles deletes the least recently written event files in dir,
-// keeping keep and never except. Files named by session, from DevDock
+// keeping keep and never except. Files named by session, from Londok
 // versions that wrote one per run, are pruned the same way.
 func pruneEventFiles(dir string, keep int, except string) {
 	entries, err := os.ReadDir(dir)

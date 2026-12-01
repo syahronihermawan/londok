@@ -1,5 +1,5 @@
-BINARY  := devdock
-MODULE  := github.com/helloEmsah/devdock
+BINARY  := londok
+MODULE  := github.com/syahronihermawan/londok
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X $(MODULE)/internal/cli.version=$(VERSION)
 
@@ -8,7 +8,7 @@ LDFLAGS := -X $(MODULE)/internal/cli.version=$(VERSION)
 all: lint test build
 
 build:
-	go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY) ./cmd/devdock
+	go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY) ./cmd/londok
 
 test:
 	go test ./...
@@ -37,7 +37,7 @@ vulncheck:
 
 # Example: make run ARGS="doctor --config configs/config.example.yaml"
 run:
-	go run -ldflags "$(LDFLAGS)" ./cmd/devdock $(ARGS)
+	go run -ldflags "$(LDFLAGS)" ./cmd/londok $(ARGS)
 
 clean:
 	rm -rf bin/ coverage.out

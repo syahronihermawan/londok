@@ -30,7 +30,7 @@ type AgentDefinition struct {
 	AutoStart    bool
 }
 
-// AgentID identifies one session of an agent definition while DevDock runs,
+// AgentID identifies one session of an agent definition while Londok runs,
 // in the form "project/workspace/agent#run". It equals the ID of the process
 // running the session.
 type AgentID string
@@ -56,7 +56,7 @@ const (
 	AgentFailed AgentState = "failed"
 	// AgentStopped: the session ended, normally or because it was stopped.
 	AgentStopped AgentState = "stopped"
-	// AgentUnknown: DevDock has no reliable signal about the agent's state.
+	// AgentUnknown: Londok has no reliable signal about the agent's state.
 	AgentUnknown AgentState = "unknown"
 )
 

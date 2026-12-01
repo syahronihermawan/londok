@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 type orchFixture struct {
@@ -147,13 +147,13 @@ func TestOrchestratorRespectsDependenciesAndLimit(t *testing.T) {
 	if _, err := f.svc.Complete(bg, t1, "", true); err != nil {
 		t.Fatal(err)
 	}
-	if w := warnings(t, f, t2); len(w) != 1 || !strings.Contains(w[0], "T1's branch devdock/T1-schema is not merged, so T2 will not include its work") {
+	if w := warnings(t, f, t2); len(w) != 1 || !strings.Contains(w[0], "T1's branch londok/T1-schema is not merged, so T2 will not include its work") {
 		t.Errorf("T2 warnings = %v", w)
 	}
 	if started := f.step(t); len(started) != 1 || started[0] != t2 {
 		t.Fatalf("started = %v, want T2", started)
 	}
-	for _, want := range []string{"This task builds on:", "- T1: schema (completed), branch devdock/T1-schema, not merged"} {
+	for _, want := range []string{"This task builds on:", "- T1: schema (completed), branch londok/T1-schema, not merged"} {
 		if prompt := f.prov.lastPrompt(); !strings.Contains(prompt, want) {
 			t.Errorf("T2's prompt missing %q:\n%s", want, prompt)
 		}
@@ -262,7 +262,7 @@ func TestOrchestratorRemembersEndedSessionsAcrossRestarts(t *testing.T) {
 	f.endSession(t, id, 0)
 	f.orch.Wait()
 
-	// A new DevDock (new services, same database) does not start it again.
+	// A new Londok (new services, same database) does not start it again.
 	restarted := newWorktreeFixture(t, f.repo, f.repo)
 	restarted.store = f.store
 	restarted.svc = NewTaskService(f.store, restarted.svc.projects.all(), restarted.ws, TaskOptions{Git: f.svc.git})

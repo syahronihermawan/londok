@@ -12,23 +12,23 @@ import (
 	"sync"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
-// What DevDock does around runs beyond starting and stopping them: start
+// What Londok does around runs beyond starting and stopping them: start
 // processes in dependency order once their dependencies are ready, check
 // readiness, and restart processes that end, by policy. The supervisor is
 // unaware of all of it; this watches its events.
 
 // Restart limits: the delay doubles from RestartBackoff up to
 // RestartMaxBackoff, and after RestartLimit restarts within restartWindow
-// DevDock gives up.
+// Londok gives up.
 const (
 	DefaultRestartBackoff    = time.Second
 	DefaultRestartMaxBackoff = 30 * time.Second
 	DefaultReadyPoll         = 250 * time.Millisecond
 	// RestartLimit is how many automatic restarts a process gets within
-	// restartWindow before DevDock gives up.
+	// restartWindow before Londok gives up.
 	RestartLimit  = 5
 	restartWindow = 10 * time.Minute
 )
@@ -95,7 +95,7 @@ func (r *runtimeState) wait() <-chan struct{} {
 	return r.changed
 }
 
-// Runtime returns what DevDock does around each process, keyed by
+// Runtime returns what Londok does around each process, keyed by
 // "project/workspace/process".
 func (s *WorkspaceService) Runtime() map[string]domain.ProcessRuntime {
 	s.rt.mu.Lock()
@@ -546,7 +546,7 @@ func (s *WorkspaceService) depReady(project, workspace, dep string) (domain.RunR
 	defer s.rt.mu.Unlock()
 	ps := s.rt.get(runKey(project, workspace, dep))
 	if st.State.Terminal() {
-		// A dependency that will be restarted is waited for, until DevDock
+		// A dependency that will be restarted is waited for, until Londok
 		// gives up on it.
 		if def, ok := s.processDef(project, workspace, dep); ok && willRestart(def, st) && !ps.rt.GaveUp && !s.rt.closing {
 			return domain.RunWaiting, "restarting"

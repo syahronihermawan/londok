@@ -12,12 +12,12 @@ type WorktreeState string
 const (
 	// WorktreeActive: the worktree exists.
 	WorktreeActive WorktreeState = "active"
-	// WorktreeRemoved: DevDock removed the worktree. Its branch is kept.
+	// WorktreeRemoved: Londok removed the worktree. Its branch is kept.
 	WorktreeRemoved WorktreeState = "removed"
 )
 
 // Worktree is an isolated Git working directory for a task, on its own
-// branch. DevDock creates and removes worktrees but never commits, merges,
+// branch. Londok creates and removes worktrees but never commits, merges,
 // or pushes.
 type Worktree struct {
 	TaskID  TaskID
@@ -84,7 +84,7 @@ func WorktreeName(id TaskID, title string) string {
 	return fmt.Sprintf("%s-%s", id, Slug(title))
 }
 
-// WorktreeBranch is the branch DevDock creates for a task's worktree.
+// WorktreeBranch is the branch Londok creates for a task's worktree.
 func WorktreeBranch(id TaskID, title string) string {
-	return "devdock/" + WorktreeName(id, title)
+	return "londok/" + WorktreeName(id, title)
 }

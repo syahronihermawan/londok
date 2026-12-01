@@ -18,13 +18,13 @@ import (
 
 	"github.com/charmbracelet/x/term"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // The test binary doubles as the helper process: when helperEnv is set, it
 // behaves as the requested helper instead of running tests.
-const helperEnv = "DEVDOCK_SUPERVISOR_HELPER"
+const helperEnv = "LONDOK_SUPERVISOR_HELPER"
 
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(helperEnv); mode != "" {

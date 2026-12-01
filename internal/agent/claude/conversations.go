@@ -13,8 +13,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Claude Code keeps each conversation as a JSON-lines transcript in
@@ -71,7 +71,7 @@ func (Provider) Conversations(ctx context.Context, def domain.AgentDefinition) (
 }
 
 // configDir is Claude Code's configuration directory for a definition: its
-// env's CLAUDE_CONFIG_DIR, DevDock's own, or ~/.claude.
+// env's CLAUDE_CONFIG_DIR, Londok's own, or ~/.claude.
 func configDir(def domain.AgentDefinition) string {
 	if d := def.Env["CLAUDE_CONFIG_DIR"]; d != "" {
 		return d

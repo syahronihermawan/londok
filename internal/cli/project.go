@@ -14,9 +14,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/config"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/config"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // The project commands register projects in the configuration file; the
@@ -86,9 +86,9 @@ func (a *program) reloadNote() string {
 	}
 	defer c.Close()
 	if err := c.Reload(); err != nil {
-		return "The running DevDock daemon could not read the change: " + err.Error()
+		return "The running Londok daemon could not read the change: " + err.Error()
 	}
-	return "The running DevDock daemon uses the change now; an open TUI lists it after it is restarted."
+	return "The running Londok daemon uses the change now; an open TUI lists it after it is restarted."
 }
 
 // printReloadNote prints reloadNote, if any.
@@ -112,8 +112,8 @@ dev server to it in the config file.
 
 The config file is edited in place: comments and layout are kept, and it is
 created if it does not exist.`,
-		Example: `  devdock project add shop ~/code/shop --workspace dev
-  devdock project add api .`,
+		Example: `  londok project add shop ~/code/shop --workspace dev
+  londok project add api .`,
 		Args: usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path, err := a.configPath()
@@ -162,8 +162,8 @@ func (a *program) newProjectUpdateCommand() *cobra.Command {
 A project with tasks cannot be renamed, since its tasks, worktrees, and
 history refer to it by name. A project with active worktrees cannot be moved.
 Nothing on disk is moved: point the project at where its files already are.`,
-		Example: `  devdock project update shop --path ~/work/shop
-  devdock project update shop --name store`,
+		Example: `  londok project update shop --path ~/work/shop
+  londok project update shop --name store`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var c app.ProjectChange

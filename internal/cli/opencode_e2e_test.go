@@ -15,15 +15,15 @@ import (
 	"time"
 )
 
-// runFakeOpencode imitates opencode closely enough to test DevDock's use of
+// runFakeOpencode imitates opencode closely enough to test Londok's use of
 // it: "agent list" lists two agents; a session checks the configuration
-// DevDock passes in OPENCODE_CONFIG_CONTENT and records events as DevDock's
+// Londok passes in OPENCODE_CONFIG_CONTENT and records events as Londok's
 // plugin would, driven by lines typed on its terminal.
 func runFakeOpencode() {
 	args := os.Args[1:]
 	if slices.Equal(args, []string{"agent", "list"}) {
 		if os.Getenv("OPENCODE_CONFIG_CONTENT") != "" {
-			fmt.Println("agent list saw DevDock's configuration")
+			fmt.Println("agent list saw Londok's configuration")
 			os.Exit(3)
 		}
 		fmt.Print("build (primary)\n[]\nplan (primary)\n[\n  {\"permission\": \"edit\", \"pattern\": \"*\", \"action\": \"deny\"}\n]\ntitle (primary)\n[]\n")
@@ -56,7 +56,7 @@ func runFakeOpencode() {
 			plugin = u.Path
 		}
 	}
-	if data, err := os.ReadFile(plugin); err != nil || !bytes.Contains(data, []byte("DEVDOCK_AGENT_EVENTS")) {
+	if data, err := os.ReadFile(plugin); err != nil || !bytes.Contains(data, []byte("LONDOK_AGENT_EVENTS")) {
 		fmt.Println("plugin missing:", plugin, err)
 		os.Exit(2)
 	}
@@ -69,7 +69,7 @@ func runFakeOpencode() {
 		fmt.Printf("PWD %s is not the working directory %s\n", os.Getenv("PWD"), wd)
 		os.Exit(3)
 	}
-	events := os.Getenv("DEVDOCK_AGENT_EVENTS")
+	events := os.Getenv("LONDOK_AGENT_EVENTS")
 	record := func(fields map[string]any) {
 		fields["v"] = 1
 		line, _ := json.Marshal(fields)
@@ -198,7 +198,7 @@ func TestTUIOpencodeEndToEnd(t *testing.T) {
 
 	// The chosen agent runs, keeping its own refusal of edits.
 	s.send("a")
-	s.waitFor("[devdock] attached", `fake opencode: agent=plan keeps={"edit":{"*":"deny"}}`)
+	s.waitFor("[londok] attached", `fake opencode: agent=plan keeps={"edit":{"*":"deny"}}`)
 	s.send("work\r")
 	s.waitFor("working")
 	s.send("ask\r")
@@ -209,7 +209,7 @@ func TestTUIOpencodeEndToEnd(t *testing.T) {
 	// A subagent going idle does not make the agent idle; the session
 	// going idle does.
 	s.send("a")
-	s.waitFor("[devdock] attached")
+	s.waitFor("[londok] attached")
 	s.send("done\r")
 	s.waitFor("done")
 	s.send("\x1d")
@@ -227,21 +227,21 @@ func TestTUIOpencodeEndToEnd(t *testing.T) {
 	}
 
 	s.send("a")
-	s.waitFor("[devdock] attached")
+	s.waitFor("[londok] attached")
 	s.send("quit\r")
 	s.waitFor("oc exited", "stopped")
 	s.send("q")
 	select {
 	case <-s.exited:
 		if s.exitErr != nil {
-			t.Fatalf("devdock exited with %v", s.exitErr)
+			t.Fatalf("londok exited with %v", s.exitErr)
 		}
 	case <-time.After(20 * time.Second):
-		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
 	}
 
 	// The plugin was written next to the event file.
-	if _, err := os.Stat(filepath.Join(dir, "state", "devdock", "agents", "app", "dev", "oc", "opencode-plugin.js")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "state", "londok", "agents", "app", "dev", "oc", "opencode-plugin.js")); err != nil {
 		t.Error(err)
 	}
 }
@@ -277,16 +277,16 @@ func TestOpencodeTaskWork(t *testing.T) {
 }
 
 // TestRealOpencode runs a real opencode through the TUI. It is skipped
-// unless DEVDOCK_REAL_OPENCODE is set; DEVDOCK_OPENCODE_MODEL picks the
+// unless LONDOK_REAL_OPENCODE is set; LONDOK_OPENCODE_MODEL picks the
 // model (by default a free one). Use it when opencode's version changes.
 func TestRealOpencode(t *testing.T) {
-	if os.Getenv("DEVDOCK_REAL_OPENCODE") == "" {
-		t.Skip("set DEVDOCK_REAL_OPENCODE=1 to run a real opencode")
+	if os.Getenv("LONDOK_REAL_OPENCODE") == "" {
+		t.Skip("set LONDOK_REAL_OPENCODE=1 to run a real opencode")
 	}
 	if _, err := exec.LookPath("opencode"); err != nil {
 		t.Skip("opencode is not installed")
 	}
-	model := os.Getenv("DEVDOCK_OPENCODE_MODEL")
+	model := os.Getenv("LONDOK_OPENCODE_MODEL")
 	if model == "" {
 		model = "opencode/deepseek-v4.1-flash-free"
 	}
@@ -319,18 +319,18 @@ projects:
 	time.Sleep(2 * time.Second)
 	s.send("p")
 	s.waitFor("enter send · ctrl+j new line")
-	s.send("Run the shell command: echo devdock\r")
+	s.send("Run the shell command: echo londok\r")
 	s.waitFor("sent to oc")
 	waitWithin(t, s, 90*time.Second, "waiting for input · bash needs permission")
 	s.send("q")
-	s.waitFor("Quit DevDock?")
+	s.waitFor("Quit Londok?")
 	s.send("s")
 	select {
 	case <-s.exited:
 	case <-time.After(30 * time.Second):
-		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
 	}
-	files, _ := filepath.Glob(filepath.Join(dir, "state", "devdock", "agents", "app", "dev", "oc", "*.events.jsonl"))
+	files, _ := filepath.Glob(filepath.Join(dir, "state", "londok", "agents", "app", "dev", "oc", "*.events.jsonl"))
 	for _, f := range files {
 		data, _ := os.ReadFile(f)
 		t.Logf("%s:\n%s", f, data)

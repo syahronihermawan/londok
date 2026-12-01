@@ -8,7 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/terminal"
+	"github.com/syahronihermawan/londok/internal/terminal"
 )
 
 // The key tables below are the single source for the help popup and the

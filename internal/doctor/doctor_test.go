@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/config"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/config"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 func fakeLookPath(found map[string]string) func(string) (string, error) {

@@ -16,17 +16,17 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/config"
-	"github.com/helloEmsah/devdock/internal/daemon"
-	"github.com/helloEmsah/devdock/internal/storage/sqlite"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/config"
+	"github.com/syahronihermawan/londok/internal/daemon"
+	"github.com/syahronihermawan/londok/internal/storage/sqlite"
 )
 
 const (
 	// daemonStartWait bounds waiting for a daemon just started to answer.
 	daemonStartWait = 5 * time.Second
 	// daemonIdle is how long a daemon with no process and no client waits
-	// before exiting. DEVDOCK_DAEMON_IDLE overrides it (for tests).
+	// before exiting. LONDOK_DAEMON_IDLE overrides it (for tests).
 	daemonIdle = time.Minute
 	// daemonLog is the daemon's output, in the state directory.
 	daemonLog = "daemon.log"
@@ -78,7 +78,7 @@ func (a *program) connect(ctx context.Context, cfgPath string) (*daemon.Client, 
 			return c, err
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("the DevDock daemon did not start; see %s", logPath)
+			return nil, fmt.Errorf("the Londok daemon did not start; see %s", logPath)
 		}
 		select {
 		case <-ctx.Done():
@@ -88,12 +88,12 @@ func (a *program) connect(ctx context.Context, cfgPath string) (*daemon.Client, 
 	}
 }
 
-// spawnDaemon starts `devdock daemon run` in a session of its own, so it
+// spawnDaemon starts `londok daemon run` in a session of its own, so it
 // outlives this process and its terminal, with its output in the log.
 func (a *program) spawnDaemon(cfgPath string) (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("locate devdock to start its daemon: %w", err)
+		return "", fmt.Errorf("locate londok to start its daemon: %w", err)
 	}
 	stateDir, err := config.StateDir(a.getenv, a.homeDir)
 	if err != nil {
@@ -117,7 +117,7 @@ func (a *program) spawnDaemon(cfgPath string) (string, error) {
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("start the DevDock daemon: %w", err)
+		return "", fmt.Errorf("start the Londok daemon: %w", err)
 	}
 	// Reaped if it exits while this process runs; otherwise it outlives us.
 	go cmd.Wait()
@@ -127,8 +127,8 @@ func (a *program) spawnDaemon(cfgPath string) (string, error) {
 func (a *program) newDaemonCommand() *cobra.Command {
 	run := &cobra.Command{
 		Use:   "run",
-		Short: "Run the daemon in the foreground (DevDock starts it when needed)",
-		Long: `Run the DevDock daemon, which owns the processes and agent sessions of one
+		Short: "Run the daemon in the foreground (Londok starts it when needed)",
+		Long: `Run the Londok daemon, which owns the processes and agent sessions of one
 configuration so they keep running when the TUI is closed. The TUI and the
 commands that need it start it on their own; it exits after a minute with
 nothing running and no client connected.`,
@@ -147,7 +147,7 @@ nothing running and no client connected.`,
 			out := cmd.OutOrStdout()
 			c, err := a.dialDaemon(path)
 			if errors.Is(err, daemon.ErrNoDaemon) {
-				fmt.Fprintf(out, "No DevDock daemon is running for %s.\n", path)
+				fmt.Fprintf(out, "No Londok daemon is running for %s.\n", path)
 				a.printOrphans(out, a.leftRunning(path))
 				return nil
 			} else if err != nil {
@@ -158,10 +158,10 @@ nothing running and no client connected.`,
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "The DevDock daemon (pid %d) serves %s\nversion: %s\n", in.PID, in.Config, in.Version)
+			fmt.Fprintf(out, "The Londok daemon (pid %d) serves %s\nversion: %s\n", in.PID, in.Config, in.Version)
 			fmt.Fprintf(out, "%d processes running, %d clients connected (including this one)\n", in.Running, in.Clients)
 			if in.Version != currentVersion() {
-				fmt.Fprintf(out, "This devdock is %s; run 'devdock daemon restart' to use it.\n", currentVersion())
+				fmt.Fprintf(out, "This londok is %s; run 'londok daemon restart' to use it.\n", currentVersion())
 			}
 			a.printOrphans(out, in.Orphans)
 			return nil
@@ -193,12 +193,12 @@ nothing running and no client connected.`,
 				return err
 			}
 			c.Close()
-			fmt.Fprintln(cmd.OutOrStdout(), "Started the DevDock daemon.")
+			fmt.Fprintln(cmd.OutOrStdout(), "Started the Londok daemon.")
 			return nil
 		},
 	}
 	restart.Flags().BoolVar(&yesRestart, "yes", false, "do not ask before stopping running processes")
-	return newGroupCommand("daemon", "Run, inspect, or stop the DevDock daemon", run, status, stop, restart)
+	return newGroupCommand("daemon", "Run, inspect, or stop the Londok daemon", run, status, stop, restart)
 }
 
 // stopDaemon stops the daemon, asking first when processes run.
@@ -212,7 +212,7 @@ func (a *program) stopDaemon(cmd *cobra.Command, yes bool) error {
 	var mismatch *daemon.MismatchError
 	switch {
 	case errors.Is(err, daemon.ErrNoDaemon):
-		fmt.Fprintf(out, "No DevDock daemon is running for %s.\n", path)
+		fmt.Fprintf(out, "No Londok daemon is running for %s.\n", path)
 		return nil
 	case errors.As(err, &mismatch):
 		return a.stopOtherDaemon(cmd, path, mismatch, yes)
@@ -241,7 +241,7 @@ func (a *program) stopDaemon(cmd *cobra.Command, yes bool) error {
 	if err := waitDaemonExit(in.PID); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "Stopped the DevDock daemon.")
+	fmt.Fprintln(out, "Stopped the Londok daemon.")
 	return nil
 }
 
@@ -259,11 +259,11 @@ func (a *program) stopOtherDaemon(cmd *cobra.Command, path string, mismatch *dae
 	}
 	if !yes {
 		ok, err := confirmPrompt(cmd.ErrOrStderr(), fmt.Sprintf(
-			"The DevDock daemon (pid %d) is from another version (%s), so this one cannot see what it runs. Stop it and every process it runs?",
+			"The Londok daemon (pid %d) is from another version (%s), so this one cannot see what it runs. Stop it and every process it runs?",
 			pid, mismatch.DaemonVersion))
 		switch {
 		case errors.Is(err, errNotInteractive):
-			return fmt.Errorf("the DevDock daemon (pid %d) is from another version (%s); pass --yes to stop it and every process it runs", pid, mismatch.DaemonVersion)
+			return fmt.Errorf("the Londok daemon (pid %d) is from another version (%s); pass --yes to stop it and every process it runs", pid, mismatch.DaemonVersion)
 		case err != nil:
 			return err
 		case !ok:
@@ -271,12 +271,12 @@ func (a *program) stopOtherDaemon(cmd *cobra.Command, path string, mismatch *dae
 		}
 	}
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
-		return fmt.Errorf("stop the DevDock daemon (pid %d): %w", pid, err)
+		return fmt.Errorf("stop the Londok daemon (pid %d): %w", pid, err)
 	}
 	if err := waitDaemonExit(pid); err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Stopped the DevDock daemon of another version (%s).\n", mismatch.DaemonVersion)
+	fmt.Fprintf(cmd.OutOrStdout(), "Stopped the Londok daemon of another version (%s).\n", mismatch.DaemonVersion)
 	return nil
 }
 
@@ -289,7 +289,7 @@ func waitDaemonExit(pid int) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the DevDock daemon (pid %d) did not stop", pid)
+			return fmt.Errorf("the Londok daemon (pid %d) did not stop", pid)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -330,7 +330,7 @@ func (a *program) runDaemon(ctx context.Context) error {
 			defer store.Close()
 			sessions = store
 		} else {
-			fmt.Fprintf(os.Stderr, "devdock daemon: task database unavailable, agent sessions are not recorded: %v\n", err)
+			fmt.Fprintf(os.Stderr, "londok daemon: task database unavailable, agent sessions are not recorded: %v\n", err)
 		}
 	}
 	svc, err := a.newService(cfg, sessions)
@@ -343,10 +343,10 @@ func (a *program) runDaemon(ctx context.Context) error {
 	}
 	registry, err := daemon.OpenRegistry(ctx, registryPath, sessions)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "devdock daemon: run registry: %v\n", err)
+		fmt.Fprintf(os.Stderr, "londok daemon: run registry: %v\n", err)
 	}
 	for _, o := range registry.Orphans() {
-		fmt.Fprintf(os.Stderr, "devdock daemon: %s (pid %d) was left running by a daemon that ended\n", o.ID, o.PID)
+		fmt.Fprintf(os.Stderr, "londok daemon: %s (pid %d) was left running by a daemon that ended\n", o.ID, o.PID)
 	}
 
 	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGHUP, os.Interrupt)
@@ -362,7 +362,7 @@ func (a *program) runDaemon(ctx context.Context) error {
 			return nil
 		}}
 	idle := daemonIdle
-	if d, err := time.ParseDuration(a.getenv("DEVDOCK_DAEMON_IDLE")); err == nil && d > 0 {
+	if d, err := time.ParseDuration(a.getenv("LONDOK_DAEMON_IDLE")); err == nil && d > 0 {
 		idle = d
 	}
 	go func() {
@@ -380,7 +380,7 @@ func (a *program) runDaemon(ctx context.Context) error {
 			}
 		}
 	}()
-	fmt.Fprintf(os.Stderr, "devdock daemon %s (pid %d) serving %s on %s\n", server.Version, os.Getpid(), path, sock)
+	fmt.Fprintf(os.Stderr, "londok daemon %s (pid %d) serving %s on %s\n", server.Version, os.Getpid(), path, sock)
 	serveErr := server.Serve(ctx, l)
 	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer scancel()
@@ -422,7 +422,7 @@ func (g *guardedOrchestrator) BeginRun() error {
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		f.Close()
 		if errors.Is(err, unix.EWOULDBLOCK) {
-			return errors.New("a multi-agent run is going on in another DevDock for this configuration; pause it there first")
+			return errors.New("a multi-agent run is going on in another Londok for this configuration; pause it there first")
 		}
 		return fmt.Errorf("lock the multi-agent run: %w", err)
 	}

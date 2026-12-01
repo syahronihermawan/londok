@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/preflight"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/preflight"
 )
 
 // DefaultStartupGrace is how long StartWorkspace watches newly started

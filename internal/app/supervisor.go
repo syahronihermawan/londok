@@ -1,4 +1,4 @@
-// Package app implements DevDock's use cases. The CLI and TUI call into this
+// Package app implements Londok's use cases. The CLI and TUI call into this
 // package; it depends on the domain and on ports it defines, never on OS
 // process, PTY, or storage implementations directly.
 package app
@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Errors returned by Supervisor implementations, matched with errors.Is.
@@ -31,7 +31,7 @@ type LaunchSpec struct {
 	Executable string
 	Args       []string
 	Dir        string
-	// Env holds overrides applied on top of DevDock's environment.
+	// Env holds overrides applied on top of Londok's environment.
 	Env map[string]string
 	// TerminalSize is the initial PTY size for interactive processes.
 	// Invalid sizes select domain.DefaultTerminalSize.

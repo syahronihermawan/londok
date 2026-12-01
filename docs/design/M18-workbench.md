@@ -4,7 +4,7 @@
 
 ## 1. Problem
 
-The main pane shows one process at a time. A day's work needs several side by side: an editor (nvim), an agent (Claude Code), a dev server's output, and a Git tool (lazygit). Without that, DevDock needs tmux or herdr beside it, and they would run processes DevDock does not own. Trying herdr and agent-deck (2026-11-26) confirmed the gap and also showed the trap: free tiling is herdr's identity, not DevDock's.
+The main pane shows one process at a time. A day's work needs several side by side: an editor (nvim), an agent (Claude Code), a dev server's output, and a Git tool (lazygit). Without that, Londok needs tmux or herdr beside it, and they would run processes Londok does not own. Trying herdr and agent-deck (2026-11-26) confirmed the gap and also showed the trap: free tiling is herdr's identity, not Londok's.
 
 ## 2. Concepts
 
@@ -60,16 +60,16 @@ All four keys are unused in the Workspaces view today. While typing, every key g
 
 ## 7. Persistence
 
-A layout is kept per workspace, so it is restored when the workspace is selected again or DevDock is opened again.
+A layout is kept per workspace, so it is restored when the workspace is selected again or Londok is opened again.
 
-- **Where:** the task database (`devdock.db`), in a new table added by migration 4: `ui_layouts (project, workspace, document, updated_at)`, keyed by project and workspace.
+- **Where:** the task database (`londok.db`), in a new table added by migration 4: `ui_layouts (project, workspace, document, updated_at)`, keyed by project and workspace.
 - **What:** a JSON document with its own version, written and read by the TUI. Version 1 holds the preset, the ratio, the focus, and each cell's process or agent: `{"version":1,"preset":"main-two","ratio":60,"focus":2,"cells":[{"name":"nvim"},{"name":"claude","agent":true},{"name":"web"}]}`. Free splits, if they come, are a version 2 with a tree; version 1 documents stay readable. The storage layer treats the document as opaque text.
 - **Ordering:** each document carries when it changed (`updated_at`, Unix nanoseconds), and the database never replaces a newer one with an older one (two TUIs, or a background save still going on when the TUI quit).
 - **Saving:** a change is saved once it stayed unchanged for a second (moving through processes changes the focused cell at every key), in the background; what is left is saved when the TUI quits.
 - **Why there:** it is already the place for durable user data (ADR-011); SQLite in WAL mode is safe with two TUIs writing; schema changes are numbered migrations; and the document's own version lets the tree grow (free splits later) without new migrations. A JSON file in the state directory would need its own locking and versioning; the configuration file is for what the user writes, and changing it on every layout change would churn it.
 - **Failure:** without the database (the Tasks view explains why), layouts work for the session only. A document of an unknown version, or one that no longer parses, is ignored in favour of the single preset.
 - **Housekeeping:** removing a workspace or project removes its layouts; renaming a project carries them over (renaming is refused anyway while tasks refer to it).
-- **Consequence:** an older DevDock refuses a database at migration 4 ("newer than this DevDock supports"). After upgrading, a daemon from the older build must be restarted (`devdock daemon restart`); `daemon status` already says when versions differ.
+- **Consequence:** an older Londok refuses a database at migration 4 ("newer than this Londok supports"). After upgrading, a daemon from the older build must be restarted (`londok daemon restart`); `daemon status` already says when versions differ.
 
 ## 8. Code
 

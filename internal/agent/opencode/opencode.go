@@ -1,8 +1,8 @@
-// Package opencode adapts opencode to DevDock's agent model. It is the only
+// Package opencode adapts opencode to Londok's agent model. It is the only
 // package that knows opencode's command-line flags, configuration, and event
 // format.
 //
-// Agent state comes from a plugin DevDock writes next to the session's event
+// Agent state comes from a plugin Londok writes next to the session's event
 // file and loads through OPENCODE_CONFIG_CONTENT, which opencode merges last,
 // over the user's and the project's configuration. The same variable sets
 // permissions that ask before acting, since opencode's own default allows
@@ -27,8 +27,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Name is the provider name used in configuration.
@@ -46,7 +46,7 @@ const DefaultPermissionMode = "ask"
 // runs.
 const DefaultAgent = "build"
 
-// gated are the permissions DevDock sets to ask unless allowed_tools allows
+// gated are the permissions Londok sets to ask unless allowed_tools allows
 // them. Reading and searching files stay as opencode decides: it allows them,
 // except files such as .env, and asks before leaving the working directory.
 var gated = []string{"edit", "bash", "webfetch", "websearch", "task"}
@@ -66,7 +66,7 @@ var plugin []byte
 
 // Environment variables the plugin reads.
 const (
-	eventsEnv = "DEVDOCK_AGENT_EVENTS"
+	eventsEnv = "LONDOK_AGENT_EVENTS"
 	configEnv = "OPENCODE_CONFIG_CONTENT"
 )
 
@@ -188,13 +188,13 @@ func allowed(tools []string) (map[string]rule, error) {
 type prepared struct {
 	agent string
 	// keep holds, for each gated permission the agent refuses, its own rules,
-	// set again on the agent so DevDock's asking does not loosen them.
+	// set again on the agent so Londok's asking does not loosen them.
 	keep map[string]object
 }
 
 // Prepare checks that the chosen agent exists and reads what it refuses.
 // opencode runs its default agent in place of an unknown one, and creates an
-// agent with default permissions for a name only DevDock's configuration
+// agent with default permissions for a name only Londok's configuration
 // mentions, so an unknown name is refused before launch.
 func (p Provider) Prepare(ctx context.Context, def domain.AgentDefinition, executable string) (any, error) {
 	agents, err := listAgents(ctx, executable, def)
@@ -252,7 +252,7 @@ type permissionRule struct {
 var agentHeader = regexp.MustCompile(`^(\S+) \((\w+)\)$`)
 
 // listAgents runs "opencode agent list" in the definition's working
-// directory with its env, without DevDock's configuration, and parses its output: a line "name (mode)" for each agent,
+// directory with its env, without Londok's configuration, and parses its output: a line "name (mode)" for each agent,
 // followed by its permissions as a JSON array.
 func listAgents(ctx context.Context, executable string, def domain.AgentDefinition) ([]listedAgent, error) {
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
@@ -263,7 +263,7 @@ func listAgents(ctx context.Context, executable string, def domain.AgentDefiniti
 		return strings.HasPrefix(kv, configEnv+"=") || strings.HasPrefix(kv, eventsEnv+"=")
 	})
 	// The agent's env, as its sessions get it, so a different configuration
-	// directory lists that configuration's agents. DevDock's own variables
+	// directory lists that configuration's agents. Londok's own variables
 	// are left out: a launch refuses them.
 	for _, k := range slices.Sorted(maps.Keys(def.Env)) {
 		if k != configEnv && k != eventsEnv {
@@ -386,8 +386,8 @@ func (Provider) Launch(def domain.AgentDefinition, req app.LaunchRequest) (app.A
 	}, nil
 }
 
-// configContent is the configuration DevDock adds: its plugin, permissions
-// that ask, and the chosen agent's own refusals, which DevDock's top-level
+// configContent is the configuration Londok adds: its plugin, permissions
+// that ask, and the chosen agent's own refusals, which Londok's top-level
 // permissions would otherwise override.
 func configContent(def domain.AgentDefinition, prep prepared, pluginPath string) (string, error) {
 	rules, err := allowed(def.AllowedTools)
@@ -493,7 +493,7 @@ func (Provider) ParseEvent(line []byte) (domain.AgentEvent, error) {
 		return domain.AgentEvent{}, fmt.Errorf("parse opencode event: %w", err)
 	}
 	if r.V != 1 || r.Event == "" {
-		return domain.AgentEvent{}, errors.New("parse opencode event: not a DevDock record")
+		return domain.AgentEvent{}, errors.New("parse opencode event: not a Londok record")
 	}
 	ev := domain.AgentEvent{SessionID: r.Session, Subagent: r.Subagent, Kind: domain.AgentEventOther}
 	switch r.Event {

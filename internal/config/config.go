@@ -1,4 +1,4 @@
-// Package config locates, parses, validates, and normalizes the DevDock
+// Package config locates, parses, validates, and normalizes the Londok
 // configuration file into domain types.
 //
 // Validation here is structural only: it never touches the filesystem beyond
@@ -17,7 +17,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // SupportedVersion is the only configuration schema version this build accepts.
@@ -52,7 +52,7 @@ type UI struct {
 	// Theme is auto (from the terminal's background), dark, or light.
 	Theme string
 	Mouse bool
-	// Notify is how DevDock draws attention: bell, desktop, both, or off.
+	// Notify is how Londok draws attention: bell, desktop, both, or off.
 	Notify string
 }
 

@@ -8,7 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Notifier shows a desktop notification.
@@ -58,7 +58,7 @@ func (m *model) noticeProcess(prev domain.ProcessStatus, known bool, cur domain.
 	return m.alert(cur.Process+" crashed", cur.Project+"/"+cur.Workspace+": "+shortExit(cur))
 }
 
-// refreshRuntime reads readiness and restarts, and alerts when DevDock
+// refreshRuntime reads readiness and restarts, and alerts when Londok
 // gives up restarting a process.
 func (m *model) refreshRuntime() tea.Cmd {
 	cur := m.svc.Runtime()
@@ -103,7 +103,7 @@ func (m *model) alert(title, body string) tea.Cmd {
 		cmds = append(cmds, func() tea.Msg {
 			ctx, cancel := context.WithTimeout(ctx, notifyTimeout)
 			defer cancel()
-			if err := n.Notify(ctx, "DevDock: "+title, body); err != nil {
+			if err := n.Notify(ctx, "Londok: "+title, body); err != nil {
 				return notifyFailedMsg{err: err}
 			}
 			return nil

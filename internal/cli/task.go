@@ -15,16 +15,16 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/config"
-	"github.com/helloEmsah/devdock/internal/daemon"
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/git"
-	"github.com/helloEmsah/devdock/internal/storage/sqlite"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/config"
+	"github.com/syahronihermawan/londok/internal/daemon"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/git"
+	"github.com/syahronihermawan/londok/internal/storage/sqlite"
 )
 
 // DatabaseFile is the task database's name inside the data directory.
-const DatabaseFile = "devdock.db"
+const DatabaseFile = "londok.db"
 
 // taskEnv is what task commands need: configuration, the store, and the
 // service over them. close must be called when done.
@@ -143,10 +143,10 @@ as its prompt: say the goal, the limits (what not to change or run), and what
 you expect back.
 
 Criteria are conditions for done, checked after reviewing the work: a
---criterion is one you check yourself (devdock task check), not a question for
+--criterion is one you check yourself (londok task check), not a question for
 the agent; a --verify "process=text" is checked by running a workspace
 process, and passes when it exits 0.`,
-		Example: `  devdock task add shop "Fix the cart total" --workspace dev \
+		Example: `  londok task add shop "Fix the cart total" --workspace dev \
     --description "Rounding is off for discounts. Change only cart/; do not run migrations." \
     --criterion "Reviewed the diff" --verify "test=Tests pass"`,
 		Args: usageArgs(cobra.ExactArgs(2)),
@@ -377,7 +377,7 @@ the results as evidence. Results never complete the task by themselves.`,
 		Long: `Print the prompt an agent receives when it works on the task.
 
 To start the assigned agent with this prompt, select the task in the TUI and
-press w: agent sessions live only as long as the DevDock process that started
+press w: agent sessions live only as long as the Londok process that started
 them, so they are started from the TUI.`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -694,7 +694,7 @@ func (a *program) newWorktreeCommand() *cobra.Command {
 		Use:   "add <task>",
 		Short: "Create an isolated Git worktree and branch for a task",
 		Long: `Create an isolated Git worktree for a task, next to the project's repository
-in <repo>.worktrees/, on a new branch devdock/T<n>-<title>. The branch starts
+in <repo>.worktrees/, on a new branch londok/T<n>-<title>. The branch starts
 from the branch checked out in the repository unless --base is given; if it
 exists from an earlier worktree, it is checked out again.
 
@@ -757,7 +757,7 @@ func (a *program) newReviewCommand() *cobra.Command {
 		Short: "Summarize a task's worktree changes for review",
 		Long: `Summarize a task's worktree: uncommitted changes, commits on its branch, and
 the diff since it was created. With --diff, print the whole diff after it:
-what the branch committed, then what is not committed yet. DevDock never
+what the branch committed, then what is not committed yet. Londok never
 merges; it prints the commands to merge the branch yourself after reviewing
 it.`,
 		Args: usageArgs(cobra.ExactArgs(1)),
@@ -817,7 +817,7 @@ func printReview(w io.Writer, r app.WorktreeReview) {
 	case wt.State == domain.WorktreeRemoved:
 		fmt.Fprintf(w, "Worktree removed %s; the branch remains.\n", formatTime(wt.RemovedAt))
 	case r.Missing:
-		fmt.Fprintf(w, "Worktree directory %s is missing; run devdock task worktree remove %s to clean up.\n", wt.Path, wt.TaskID)
+		fmt.Fprintf(w, "Worktree directory %s is missing; run londok task worktree remove %s to clean up.\n", wt.Path, wt.TaskID)
 	default:
 		fmt.Fprintf(w, "Worktree: %s\n", wt.Path)
 	}
@@ -980,7 +980,7 @@ func runHeadless(ctx context.Context, out, errOut io.Writer, e *taskEnv, id doma
 	if def.MaxBudgetUSD > 0 {
 		budget = fmt.Sprintf("budget $%g", def.MaxBudgetUSD)
 	}
-	fmt.Fprintf(errOut, "devdock: %s is working on %s (headless, permission mode %s, %s); Ctrl-C stops it\n", aid, id, def.PermissionMode, budget)
+	fmt.Fprintf(errOut, "londok: %s is working on %s (headless, permission mode %s, %s); Ctrl-C stops it\n", aid, id, def.PermissionMode, budget)
 
 	interrupted := false
 	for done := false; !done; {
@@ -1003,7 +1003,7 @@ func runHeadless(ctx context.Context, out, errOut io.Writer, e *taskEnv, id doma
 		case <-ctx.Done():
 			if !interrupted {
 				interrupted = true
-				fmt.Fprintln(errOut, "\ndevdock: stopping the agent")
+				fmt.Fprintln(errOut, "\nlondok: stopping the agent")
 				_ = e.ws.StopProcess(context.WithoutCancel(ctx), pid, app.StopOptions{})
 			}
 		}
@@ -1014,14 +1014,14 @@ func runHeadless(ctx context.Context, out, errOut io.Writer, e *taskEnv, id doma
 	if agent.Detail != "" {
 		summary += " (" + agent.Detail + ")"
 	}
-	fmt.Fprintf(errOut, "devdock: agent session %s\n", summary)
+	fmt.Fprintf(errOut, "londok: agent session %s\n", summary)
 
 	if !interrupted {
 		if err := verifyTask(context.WithoutCancel(ctx), errOut, e.svc, id, 0); err != nil {
-			fmt.Fprintf(errOut, "devdock: %v\n", err)
+			fmt.Fprintf(errOut, "londok: %v\n", err)
 		}
 	}
-	fmt.Fprintf(errOut, "devdock: review the work with: devdock task review %s (or task show %s); complete it with: devdock task done %s\n", id, id, id)
+	fmt.Fprintf(errOut, "londok: review the work with: londok task review %s (or task show %s); complete it with: londok task done %s\n", id, id, id)
 	if agent.State != domain.AgentCompleted {
 		return errReported
 	}

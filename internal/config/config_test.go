@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 func fakeHome() (string, error) { return "/home/test", nil }

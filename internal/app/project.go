@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // NewProject describes a project to register.
@@ -63,7 +63,7 @@ type ProjectOptions struct {
 	HomeDir func() (string, error)
 	Getwd   func() (string, error)
 	// Workspaces and Tasks, if set, are given the new projects after each
-	// change, so a running DevDock uses them at once. Projects with running
+	// change, so a running Londok uses them at once. Projects with running
 	// processes are then not removed.
 	Workspaces Runtime
 	Tasks      *TaskService
@@ -212,7 +212,7 @@ func (s *ProjectService) Update(ctx context.Context, name string, c ProjectChang
 			return c, err
 		}
 		if len(active) > 0 {
-			return c, fmt.Errorf("project %s has active worktrees for %s; remove them (devdock task worktree remove) before moving it", name, joinIDs(active))
+			return c, fmt.Errorf("project %s has active worktrees for %s; remove them (londok task worktree remove) before moving it", name, joinIDs(active))
 		}
 		c.Path = &path
 	}
@@ -249,7 +249,7 @@ func (s *ProjectService) Remove(ctx context.Context, name string) (int, error) {
 		return 0, fmt.Errorf("project %s has open tasks %s; complete or cancel them first", name, joinIDs(open))
 	}
 	if len(active) > 0 {
-		return 0, fmt.Errorf("project %s has active worktrees for %s; remove them (devdock task worktree remove) first", name, joinIDs(active))
+		return 0, fmt.Errorf("project %s has active worktrees for %s; remove them (londok task worktree remove) first", name, joinIDs(active))
 	}
 	if running := s.running(name); len(running) > 0 {
 		return 0, fmt.Errorf("project %s has running processes (%s); stop them first", name, strings.Join(running, ", "))

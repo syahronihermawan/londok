@@ -7,8 +7,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // r lists the selected agent's conversations; enter resumes one, f a copy.
@@ -17,7 +17,7 @@ func TestResumePicker(t *testing.T) {
 	m := newTestModel(t, svc)
 	now := time.Now()
 	pm := &fakeProjects{list: testProjects, conversations: []app.Conversation{
-		{ID: "conv-new", Title: "Devdock", UpdatedAt: now, Size: 6 << 20},
+		{ID: "conv-new", Title: "Londok", UpdatedAt: now, Size: 6 << 20},
 		{ID: "conv-old", Title: "", UpdatedAt: now.Add(-time.Hour), Size: 300 << 10},
 	}}
 	m.projectMgr = pm
@@ -28,7 +28,7 @@ func TestResumePicker(t *testing.T) {
 
 	run(t, m, press(m, char('r')))
 	view := ansi.Strip(m.render())
-	for _, want := range []string{"Resume a conversation of claude (2)", "› ", "Devdock", "conv-old", "6 MiB", "enter resume · f resume a copy"} {
+	for _, want := range []string{"Resume a conversation of claude (2)", "› ", "Londok", "conv-old", "6 MiB", "enter resume · f resume a copy"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("picker missing %q:\n%s", want, view)
 		}
@@ -47,7 +47,7 @@ func TestResumePicker(t *testing.T) {
 
 	run(t, m, press(m, char('r')))
 	run(t, m, press(m, keyEnter))
-	if !strings.HasSuffix(svc.called(), "; start-agent lib/dev/claude 80x36 resume=conv-new") || !strings.Contains(m.message, `resumed "Devdock" in claude`) {
+	if !strings.HasSuffix(svc.called(), "; start-agent lib/dev/claude 80x36 resume=conv-new") || !strings.Contains(m.message, `resumed "Londok" in claude`) {
 		t.Errorf("calls %q, message %q", svc.called(), m.message)
 	}
 	run(t, m, press(m, char('r')))

@@ -4,7 +4,7 @@
 
 ## 1. Problem
 
-Processes and agents live only as long as the DevDock process that started them (ADR-005). Closing the TUI stops every shell, dev server, and agent; a multi-agent run stops with it; and the CLI cannot see or stop what the TUI runs, so `process list`, `process logs`, `process stop`, and `workspace stop` were deferred. Comparable tools (herdr, agent-deck, Claude Squad) all keep sessions running after their interface closes.
+Processes and agents live only as long as the Londok process that started them (ADR-005). Closing the TUI stops every shell, dev server, and agent; a multi-agent run stops with it; and the CLI cannot see or stop what the TUI runs, so `process list`, `process logs`, `process stop`, and `workspace stop` were deferred. Comparable tools (herdr, agent-deck, Claude Squad) all keep sessions running after their interface closes.
 
 ## 2. Goals and non-goals
 
@@ -46,20 +46,20 @@ The alternative, putting only the `app.Supervisor` port behind the socket (as AD
 
 ## 5. Protocol
 
-A Unix socket at `$XDG_RUNTIME_DIR/devdock/daemon.sock` (fallback `$XDG_STATE_HOME/devdock/run/`), in a directory of mode 0700; the daemon also checks the peer's user ID (`SO_PEERCRED`). No TCP.
+A Unix socket at `$XDG_RUNTIME_DIR/londok/daemon.sock` (fallback `$XDG_STATE_HOME/londok/run/`), in a directory of mode 0700; the daemon also checks the peer's user ID (`SO_PEERCRED`). No TCP.
 
 Messages are JSON, one per line, using only the standard library:
 - **Calls** on a control connection: `{"id":7,"method":"StartWorkspace","params":{...}}` → `{"id":7,"result":{...}}` or `{"id":7,"error":{"code":"not_running","message":"..."}}`. `{"cancel":7}` cancels a call; the daemon passes it on as context cancellation, so Ctrl-C in the CLI still stops a foreground start. Error codes map back to the `app.Err...` values, so `errors.Is` keeps working in clients.
 - **Event stream**: a connection opened with `{"subscribe":{"buffer":4096}}` then receives process events, with the same lag rule as today (`EventLagged`).
 - **Attach**: a connection opened with `{"attach":{"id":"...","size":{...}}}` replies with the initial bytes, then carries raw bytes both ways, with resize as a control frame. One connection per attach keeps the byte stream simple.
-- **Handshake** on every connection: protocol version and DevDock version. A protocol mismatch is refused with a message to run `devdock daemon restart`; it is never restarted on its own, since that stops processes.
+- **Handshake** on every connection: protocol version and Londok version. A protocol mismatch is refused with a message to run `londok daemon restart`; it is never restarted on its own, since that stops processes.
 
 Considered: `net/rpc` with its JSON codec (standard library, but no cancellation and no streaming); gRPC (code generation and a large dependency for a local socket). Both rejected.
 
 ## 6. Lifecycle
 
-- `devdock` (TUI) and CLI runtime commands connect to the daemon and start it when none answers: `devdock daemon run` in a new session (`setsid`), its output to `$XDG_STATE_HOME/devdock/daemon.log`, waiting up to 5 s for the socket.
-- `devdock daemon status | stop | restart`. `stop` stops every process as quitting the TUI does today (SIGTERM, then SIGKILL, ADR-008) and asks first if any run (`--yes` for scripts).
+- `londok` (TUI) and CLI runtime commands connect to the daemon and start it when none answers: `londok daemon run` in a new session (`setsid`), its output to `$XDG_STATE_HOME/londok/daemon.log`, waiting up to 5 s for the socket.
+- `londok daemon status | stop | restart`. `stop` stops every process as quitting the TUI does today (SIGTERM, then SIGKILL, ADR-008) and asks first if any run (`--yes` for scripts).
 - Quitting the TUI asks: leave everything running (default) or stop all. With nothing running it just quits.
 - The daemon exits by itself after one minute with no process running and no client connected.
 - SIGTERM or SIGHUP to the daemon stops its processes, as for the TUI today.
@@ -68,15 +68,15 @@ Considered: `net/rpc` with its JSON codec (standard library, but no cancellation
 
 If the daemon dies without stopping its children (SIGKILL, crash), they keep running in their own process groups (ADR-008), and no new daemon can adopt them: their PTY masters are gone.
 
-- The daemon keeps a run registry, `<hash>.runs.json` in `$XDG_STATE_HOME/devdock` (one per configuration, like the socket), rewritten atomically on every change: run ID, PID (also the process group), the process's start time from `/proc/<pid>/stat`, and the agent session it carries.
-- A new daemon reads it. An entry whose PID is alive with the same start time is the same process: it is reported as **orphaned** (TUI and `devdock process list`), never adopted, and stopped only when the user asks (`devdock process stop --orphans`, or a confirmation in the TUI), by signalling its process group. Any other entry is stale and dropped; a reused PID never matches.
+- The daemon keeps a run registry, `<hash>.runs.json` in `$XDG_STATE_HOME/londok` (one per configuration, like the socket), rewritten atomically on every change: run ID, PID (also the process group), the process's start time from `/proc/<pid>/stat`, and the agent session it carries.
+- A new daemon reads it. An entry whose PID is alive with the same start time is the same process: it is reported as **orphaned** (TUI and `londok process list`), never adopted, and stopped only when the user asks (`londok process stop --orphans`, or a confirmation in the TUI), by signalling its process group. Any other entry is stale and dropped; a reused PID never matches.
 - Agent sessions that were running are recorded as `unknown` in the task database.
 
 ## 8. Behavior changes
 
 - Processes outlive the TUI by default; the quit dialog changes as above.
 - CLI commands that change the configuration ask the daemon to reload, so a running TUI sees CLI changes at once (ADR-016 and ADR-022 said "after a restart").
-- `devdock workspace start` in the foreground keeps its meaning: it starts through the daemon, follows the processes, and stops them on Ctrl-C. A new `--detach` leaves them running.
+- `londok workspace start` in the foreground keeps its meaning: it starts through the daemon, follows the processes, and stops them on Ctrl-C. A new `--detach` leaves them running.
 - New CLI commands: `process list [project [workspace]]`, `process logs <id> [-f]`, `process stop <id>`, `workspace stop <project> <workspace>`, `daemon status|stop|restart`.
 
 ## 9. Phases
@@ -103,7 +103,7 @@ Each phase ends with a review.
 - Daemon and client in one test process over a socket in a temporary directory, with the existing fake and helper processes: every `tui.Service` and `app.Runtime` call, cancellation, errors mapping to `app.Err...`, event lag, attach and resize.
 - Lifecycle: auto-start, idle exit, `daemon stop` stopping processes, a second daemon refused while one runs, protocol mismatch refused.
 - Crash: kill the daemon with SIGKILL, start another, the helper is reported orphaned; a stale entry with a reused PID is ignored; `stop --orphans` stops only the recorded group.
-- End to end: start a shell in the TUI, quit leaving it running, `devdock process list` shows it, reopen the TUI and see its screen, `daemon stop` leaves nothing behind.
+- End to end: start a shell in the TUI, quit leaving it running, `londok process list` shows it, reopen the TUI and see its screen, `daemon stop` leaves nothing behind.
 - The existing TUI and CLI tests keep running, against a daemon started for the test.
 
 ## 12. Answers from review

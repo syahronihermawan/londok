@@ -77,7 +77,7 @@ projects:
 
 	// T1's agent asks for permission: it shows up in the inbox.
 	s.send("\r") // attach to T1 (first row)
-	s.waitFor("[devdock] attached", "initial prompt: Task T1: Cart schema")
+	s.waitFor("[londok] attached", "initial prompt: Task T1: Cart schema")
 	s.send("ask\r")
 	s.waitFor("permission?")
 	s.send("\x1d")
@@ -86,7 +86,7 @@ projects:
 	// Answer from the inbox, then end the session: T1 needs review, and T2
 	// still waits because T1 is not completed.
 	s.send("i")
-	s.waitFor("[devdock] attached")
+	s.waitFor("[londok] attached")
 	s.send("quit\r")
 	s.waitFor("needs review", "agents 1/2")
 	screen := s.screen.text()
@@ -109,12 +109,12 @@ projects:
 	}
 
 	s.send("q")
-	s.waitFor("Quit DevDock?", "The multi-agent run pauses")
+	s.waitFor("Quit Londok?", "The multi-agent run pauses")
 	s.send("s")
 	select {
 	case <-s.exited:
 	case <-time.After(30 * time.Second):
-		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
 	}
 
 	// Nothing was merged, and orchestration never completed a task itself.

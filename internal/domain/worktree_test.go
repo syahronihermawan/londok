@@ -29,7 +29,7 @@ func TestSlug(t *testing.T) {
 }
 
 func TestWorktreeNames(t *testing.T) {
-	if got := WorktreeBranch(12, "Add login"); got != "devdock/T12-add-login" {
+	if got := WorktreeBranch(12, "Add login"); got != "londok/T12-add-login" {
 		t.Errorf("branch = %q", got)
 	}
 	if got := WorktreeName(3, "!!"); got != "T3-task" {

@@ -6,7 +6,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Mouse support: clicks select rows, panes, and tabs; a second click on the
@@ -250,7 +250,7 @@ func (m *model) clickWorkspaces(x, y int) tea.Cmd {
 // pointer, if it asked for mouse events, whether or not keys are typed
 // into it: as in a terminal, the program scrolls its own view (Claude Code
 // its conversation). A program that did not ask gets nothing, and the
-// wheel scrolls DevDock's output instead.
+// wheel scrolls Londok's output instead.
 func (m *model) wheelToScreen(msg tea.MouseWheelMsg) (tea.Cmd, bool) {
 	if m.view != viewWorkspaces || (msg.Button != tea.MouseWheelUp && msg.Button != tea.MouseWheelDown) {
 		return nil, false

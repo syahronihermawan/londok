@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/daemon"
+	"github.com/syahronihermawan/londok/internal/daemon"
 )
 
 // The test binary doubles as the processes started by `workspace start`.
-const helperEnv = "DEVDOCK_CLI_HELPER"
+const helperEnv = "LONDOK_CLI_HELPER"
 
 func TestMain(m *testing.M) {
 	switch filepath.Base(os.Args[0]) {
@@ -25,7 +25,7 @@ func TestMain(m *testing.M) {
 	case "opencode":
 		runFakeOpencode()
 	}
-	// Helpers are started by devdock and inherit mainEnv, so check them first.
+	// Helpers are started by londok and inherit mainEnv, so check them first.
 	switch os.Getenv(helperEnv) {
 	case "":
 		if os.Getenv(mainEnv) != "" {
@@ -77,11 +77,11 @@ func TestMain(m *testing.M) {
 	os.Exit(2)
 }
 
-// runTests runs the tests with DevDock's config, state, and data locations
+// runTests runs the tests with Londok's config, state, and data locations
 // pointed at a temporary directory, so no test can read or write the
 // developer's own files. Tests that need specific locations set them.
 func runTests(m *testing.M) int {
-	dir, err := os.MkdirTemp("", "devdock-cli-test-")
+	dir, err := os.MkdirTemp("", "londok-cli-test-")
 	if err != nil {
 		panic(err)
 	}
@@ -89,13 +89,13 @@ func runTests(m *testing.M) int {
 	for _, v := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"} {
 		os.Setenv(v, filepath.Join(dir, v))
 	}
-	os.Unsetenv("DEVDOCK_CONFIG")
-	// Commands start the DevDock daemon by running this executable: it then
-	// runs DevDock (mainEnv), and exits soon once nothing runs. Daemons
+	os.Unsetenv("LONDOK_CONFIG")
+	// Commands start the Londok daemon by running this executable: it then
+	// runs Londok (mainEnv), and exits soon once nothing runs. Daemons
 	// still running at the end are stopped.
 	os.Setenv(mainEnv, "1")
-	os.Setenv("DEVDOCK_DAEMON_IDLE", "2s")
-	defer stopTestDaemons(filepath.Join(dir, "XDG_RUNTIME_DIR", "devdock"))
+	os.Setenv("LONDOK_DAEMON_IDLE", "2s")
+	defer stopTestDaemons(filepath.Join(dir, "XDG_RUNTIME_DIR", "londok"))
 	// Git commands must not use the developer's Git configuration.
 	for k, v := range map[string]string{
 		"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1",
@@ -218,16 +218,16 @@ func TestWorkspaceStartAndInterrupt(t *testing.T) {
 		t.Fatalf("code = %d, want 0\nstdout:\n%s\nstderr:\n%s", res.code, res.out, res.errOut)
 	}
 	for _, want := range []string{
-		"devdock    | web: running (pid ",
-		"devdock    | web: stopping",
-		"devdock    | web: exited (terminated by signal: terminated)",
-		"devdock    | api-server: exited",
+		"londok     | web: running (pid ",
+		"londok     | web: stopping",
+		"londok     | web: exited (terminated by signal: terminated)",
+		"londok     | api-server: exited",
 	} {
 		if !strings.Contains(res.out, want) {
 			t.Errorf("stdout missing %q:\n%s", want, res.out)
 		}
 	}
-	if !strings.Contains(res.errOut, "press Ctrl-C to stop") || !strings.Contains(res.errOut, "devdock: stopping") {
+	if !strings.Contains(res.errOut, "press Ctrl-C to stop") || !strings.Contains(res.errOut, "londok: stopping") {
 		t.Errorf("stderr:\n%s", res.errOut)
 	}
 	// Stopped in reverse start order.
@@ -235,7 +235,7 @@ func TestWorkspaceStartAndInterrupt(t *testing.T) {
 		t.Errorf("api-server should stop before web:\n%s", res.out)
 	}
 
-	logs, _ := filepath.Glob(filepath.Join(os.Getenv("XDG_STATE_HOME"), "devdock", "logs", "app", "dev", "web", "*.log"))
+	logs, _ := filepath.Glob(filepath.Join(os.Getenv("XDG_STATE_HOME"), "londok", "logs", "app", "dev", "web", "*.log"))
 	if len(logs) != 1 {
 		t.Fatalf("log files = %v, want 1", logs)
 	}
@@ -247,7 +247,7 @@ func TestWorkspaceStartAndInterrupt(t *testing.T) {
 func TestWorkspaceStartInterruptedDuringStartup(t *testing.T) {
 	cfg := writeWorkspaceConfig(t, helperProc{name: "web", mode: "serve"})
 	// "ready" appears well within the one-second startup grace period.
-	res := runWorkspaceStart(t, cfg, true, "web     | ready")
+	res := runWorkspaceStart(t, cfg, true, "web    | ready")
 	if res.code != ExitFailure {
 		t.Fatalf("code = %d, want 1\nstderr:\n%s", res.code, res.errOut)
 	}
@@ -261,7 +261,7 @@ func TestWorkspaceStartInterruptedDuringStartup(t *testing.T) {
 func TestWorkspaceStartOneShotFinishes(t *testing.T) {
 	cfg := writeWorkspaceConfig(t, helperProc{name: "job", mode: "once"})
 	res := startWorkspace(t, cfg)
-	if res.code != ExitOK || !strings.Contains(res.out, "job     | done") || !strings.Contains(res.out, "job: exited (exited with code 0)") {
+	if res.code != ExitOK || !strings.Contains(res.out, "job    | done") || !strings.Contains(res.out, "job: exited (exited with code 0)") {
 		t.Fatalf("code=%d\nstdout:\n%s\nstderr:\n%s", res.code, res.out, res.errOut)
 	}
 }
@@ -277,7 +277,7 @@ func TestWorkspaceStartRollsBack(t *testing.T) {
 			t.Errorf("stderr missing %q:\n%s", want, res.errOut)
 		}
 	}
-	if !strings.Contains(res.out, "broken  | boom") {
+	if !strings.Contains(res.out, "broken | boom") {
 		t.Errorf("stdout missing process output:\n%s", res.out)
 	}
 }
@@ -365,15 +365,15 @@ func TestWorkspaceStartInOrder(t *testing.T) {
 	src = []byte(strings.ReplaceAll(string(src), "env: {"+helperEnv+": crash-once}", fmt.Sprintf("env: {%s: crash-once, MARKER: %q}", helperEnv, marker)))
 	os.WriteFile(cfg, src, 0o600)
 
-	res := startWorkspace(t, cfg, "db      | accepting connections", "api     | crashing", "api     | ready", "web     | ready")
+	res := startWorkspace(t, cfg, "db     | accepting connections", "api    | crashing", "api    | ready", "web    | ready")
 	if res.code != ExitOK {
 		t.Fatalf("code %d\nstdout:\n%s\nstderr:\n%s", res.code, res.out, res.errOut)
 	}
 	// api crashed once and was restarted; web waited for the restarted api.
-	db := strings.Index(res.out, "db      | accepting connections")
-	crash := strings.Index(res.out, "api     | crashing")
-	apiReady := strings.Index(res.out, "api     | ready")
-	web := strings.Index(res.out, "web     | ready")
+	db := strings.Index(res.out, "db     | accepting connections")
+	crash := strings.Index(res.out, "api    | crashing")
+	apiReady := strings.Index(res.out, "api    | ready")
+	web := strings.Index(res.out, "web    | ready")
 	if !(db < crash && crash < apiReady && apiReady < web) {
 		t.Errorf("order is wrong:\n%s", res.out)
 	}

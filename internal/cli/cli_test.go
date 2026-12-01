@@ -63,7 +63,7 @@ func TestHelp(t *testing.T) {
 	for _, args := range [][]string{nil, {"--help"}, {"project"}, {"workspace", "--help"}} {
 		code, out, _ := run(t, args...)
 		if code != ExitOK || !strings.Contains(out, "Usage:") {
-			t.Errorf("devdock %v: code=%d, output missing usage:\n%s", args, code, out)
+			t.Errorf("londok %v: code=%d, output missing usage:\n%s", args, code, out)
 		}
 	}
 }
@@ -80,17 +80,17 @@ func TestUsageErrors(t *testing.T) {
 	for _, args := range tests {
 		code, _, errOut := run(t, args...)
 		if code != ExitUsage {
-			t.Errorf("devdock %v: code=%d, want %d", args, code, ExitUsage)
+			t.Errorf("londok %v: code=%d, want %d", args, code, ExitUsage)
 		}
 		if !strings.Contains(errOut, "--help' for usage") {
-			t.Errorf("devdock %v: stderr missing usage hint: %q", args, errOut)
+			t.Errorf("londok %v: stderr missing usage hint: %q", args, errOut)
 		}
 	}
 }
 
 func TestVersion(t *testing.T) {
 	code, out, _ := run(t, "version")
-	if code != ExitOK || !strings.HasPrefix(out, "devdock ") {
+	if code != ExitOK || !strings.HasPrefix(out, "londok ") {
 		t.Fatalf("version: code=%d out=%q", code, out)
 	}
 }
@@ -108,10 +108,10 @@ func TestVersionString(t *testing.T) {
 		info    *debug.BuildInfo
 		prefix  string
 	}{
-		{"v1.2.3", info, "devdock v1.2.3 (0123456789ab, modified) "},
-		{"", info, "devdock dev (0123456789ab, modified) "},
-		{"", &debug.BuildInfo{Main: debug.Module{Version: "v0.4.0"}}, "devdock v0.4.0 go"},
-		{"", nil, "devdock dev go"},
+		{"v1.2.3", info, "londok v1.2.3 (0123456789ab, modified) "},
+		{"", info, "londok dev (0123456789ab, modified) "},
+		{"", &debug.BuildInfo{Main: debug.Module{Version: "v0.4.0"}}, "londok v0.4.0 go"},
+		{"", nil, "londok dev go"},
 	}
 	for _, tt := range tests {
 		if got := versionString(tt.ldflags, tt.info); !strings.HasPrefix(got, tt.prefix) {

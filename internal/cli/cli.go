@@ -1,4 +1,4 @@
-// Package cli implements the devdock command-line interface. Commands are thin:
+// Package cli implements the londok command-line interface. Commands are thin:
 // they parse arguments, call into config and doctor, and format output.
 package cli
 
@@ -12,8 +12,8 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
-	"github.com/helloEmsah/devdock/internal/config"
-	"github.com/helloEmsah/devdock/internal/doctor"
+	"github.com/syahronihermawan/londok/internal/config"
+	"github.com/syahronihermawan/londok/internal/doctor"
 )
 
 // Exit codes returned by Execute.
@@ -67,16 +67,16 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 func (a *program) newRootCommand() *cobra.Command {
 	root := &cobra.Command{
-		Use:   "devdock",
+		Use:   "londok",
 		Short: "Local-first workspace and process manager for development projects",
-		Long: `DevDock manages local projects, their workspaces, and the processes they run.
-Run devdock without arguments in a terminal to open the interactive UI.
+		Long: `Londok manages local projects, their workspaces, and the processes they run.
+Run londok without arguments in a terminal to open the interactive UI.
 
-Configuration is read from --config, $DEVDOCK_CONFIG,
-$XDG_CONFIG_HOME/devdock/config.yaml, or ~/.config/devdock/config.yaml,
-in that order. Run 'devdock doctor' to check your setup.`,
+Configuration is read from --config, $LONDOK_CONFIG,
+$XDG_CONFIG_HOME/londok/config.yaml, or ~/.config/londok/config.yaml,
+in that order. Run 'londok doctor' to check your setup.`,
 		Args: usageArgs(cobra.NoArgs),
-		// Without a subcommand, devdock opens the TUI when attached to a
+		// Without a subcommand, londok opens the TUI when attached to a
 		// terminal and prints help otherwise.
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out, ok := cmd.OutOrStdout().(*os.File)
@@ -87,6 +87,15 @@ in that order. Run 'devdock doctor' to check your setup.`,
 		},
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		// DevDock's directories become Londok's before any command uses
+		// them; agent hooks and version need neither.
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			switch cmd.Name() {
+			case "version", "help", "agent-hook":
+				return nil
+			}
+			return a.migrateLegacy(cmd.ErrOrStderr())
+		},
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {

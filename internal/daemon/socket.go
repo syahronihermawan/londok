@@ -14,10 +14,10 @@ import (
 
 // ErrRunning is returned by Listen when another daemon serves the same
 // configuration.
-var ErrRunning = errors.New("a DevDock daemon is already running for this configuration")
+var ErrRunning = errors.New("a Londok daemon is already running for this configuration")
 
 // SocketPath is where the daemon for a configuration file listens: one
-// daemon per configuration, in dir (normally $XDG_RUNTIME_DIR/devdock). The
+// daemon per configuration, in dir (normally $XDG_RUNTIME_DIR/londok). The
 // name is a hash of the configuration's path, which keeps it short enough
 // for a Unix socket.
 func SocketPath(dir, configPath string) string {
@@ -76,4 +76,25 @@ func (l *Listener) Close() error {
 	os.Remove(l.path)
 	l.lock.Close()
 	return err
+}
+
+// HeldLocks lists the daemon lock files in dir that a running daemon
+// holds, such as those of a daemon from before Londok's rename (ADR-032).
+func HeldLocks(dir string) ([]string, error) {
+	locks, err := filepath.Glob(filepath.Join(dir, "*.sock.lock"))
+	if err != nil {
+		return nil, err
+	}
+	var held []string
+	for _, path := range locks {
+		f, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err != nil {
+			continue // gone meanwhile, or not ours
+		}
+		if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); errors.Is(err, unix.EWOULDBLOCK) {
+			held = append(held, path)
+		}
+		f.Close() // releases the lock if it was taken
+	}
+	return held, nil
 }

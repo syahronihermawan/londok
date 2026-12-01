@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 type fakeSession struct {

@@ -11,8 +11,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 func interactiveSpec(t *testing.T, name, mode string, size domain.TerminalSize, args ...string) app.LaunchSpec {
@@ -418,7 +418,7 @@ func TestPTYReaderStopsWhenDescendantHoldsTerminal(t *testing.T) {
 	waitFor(t, "grandchild to be cleaned up", 5*time.Second, func() bool { return processGone(grandchild) })
 }
 
-// Interactive programs are told the terminal they talk to is DevDock's
+// Interactive programs are told the terminal they talk to is Londok's
 // emulator, an xterm with 24-bit color, unless their definition says
 // otherwise; managed processes keep the environment.
 func TestInteractiveTerminalEnvironment(t *testing.T) {

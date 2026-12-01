@@ -8,12 +8,12 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // r in the Agents pane lists the selected agent's earlier conversations,
-// whoever started them, and resumes one in DevDock, so its state is
+// whoever started them, and resumes one in Londok, so its state is
 // followed (ADR-030). f resumes a copy and leaves the original alone, for
 // a conversation that still runs elsewhere, such as in a Claude Code
 // background session.

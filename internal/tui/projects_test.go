@@ -12,9 +12,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/agent"
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/agent"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // fakeProjects adds and removes projects in memory.
@@ -227,7 +227,7 @@ func projectModel(t *testing.T) (*model, *fakeProjects) {
 	t.Helper()
 	m := newTestModel(t, &fakeService{})
 	pm := &fakeProjects{list: testProjects}
-	m.projectMgr, m.workDir, m.shell, m.configPath = pm, "/home/me/code/shop", "zsh", "/home/me/.config/devdock/config.yaml"
+	m.projectMgr, m.workDir, m.shell, m.configPath = pm, "/home/me/code/shop", "zsh", "/home/me/.config/londok/config.yaml"
 	return m, pm
 }
 
@@ -256,7 +256,7 @@ func TestAddProjectForm(t *testing.T) {
 			t.Errorf("form missing %q:\n%s", want, view)
 		}
 	}
-	// The name and path are prefilled from where DevDock was opened.
+	// The name and path are prefilled from where Londok was opened.
 	clearField(m)
 	typeInto(m, "store")
 	press(m, keyEnter, keyEnter) // to workspace

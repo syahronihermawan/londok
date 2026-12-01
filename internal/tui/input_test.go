@@ -5,7 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/helloEmsah/devdock/internal/app"
+	"github.com/syahronihermawan/londok/internal/app"
 )
 
 func TestEncodeKey(t *testing.T) {

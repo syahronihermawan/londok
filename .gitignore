@@ -1,6 +1,6 @@
 # Build output
 /bin/
-/devdock
+/londok
 /dist/
 
 # Test and coverage output

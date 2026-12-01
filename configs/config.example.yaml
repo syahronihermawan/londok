@@ -1,7 +1,7 @@
-# DevDock configuration (schema version 1).
+# Londok configuration (schema version 1).
 #
-# Copy to ~/.config/devdock/config.yaml (or $XDG_CONFIG_HOME/devdock/config.yaml),
-# or point DevDock at it with --config or $DEVDOCK_CONFIG.
+# Copy to ~/.config/londok/config.yaml (or $XDG_CONFIG_HOME/londok/config.yaml),
+# or point Londok at it with --config or $LONDOK_CONFIG.
 # This file is also a test fixture: it must always be valid.
 version: 1
 
@@ -45,17 +45,17 @@ projects:
             auto_start: false
 
           # Interactive processes run in a PTY. Start them from the TUI (run
-          # devdock with no arguments): the main pane shows them live; enter
+          # londok with no arguments): the main pane shows them live; enter
           # types into them and a attaches with the whole terminal (Ctrl-]
           # leaves either).
-          # `devdock workspace start` skips them.
+          # `londok workspace start` skips them.
           - name: shell
             mode: interactive
             executable: bash
             auto_start: false
 
         # Coding agents run interactively in a PTY, like interactive processes.
-        # DevDock tracks their state (idle, working, waiting for input) from
+        # Londok tracks their state (idle, working, waiting for input) from
         # the agent's own events. Providers: claude (Claude Code) and opencode.
         agents:
           - name: claude
@@ -76,7 +76,7 @@ projects:
 
           # opencode runs one of its own agents (provider_agent: build, the
           # default, plan, or one you made) with any model it can reach.
-          # DevDock makes it ask before edits, commands, web access, and
+          # Londok makes it ask before edits, commands, web access, and
           # subagents; allowed_tools takes opencode's names. opencode cannot
           # cap a headless session's spend.
           # - name: oc
@@ -88,7 +88,7 @@ projects:
 
           # A headless agent works on one task without a terminal: nothing
           # can be approved during the run, so only allowed_tools (and the
-          # permission mode) grant actions. Run it with: devdock task work <task>
+          # permission mode) grant actions. Run it with: londok task work <task>
           - name: fixer
             provider: claude
             mode: headless

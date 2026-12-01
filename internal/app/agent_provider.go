@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // AgentProvider adapts one coding-agent CLI. Implementations hold all
@@ -100,10 +100,10 @@ type AgentPreparer interface {
 	Prepare(ctx context.Context, def domain.AgentDefinition, executable string) (any, error)
 }
 
-// LaunchRequest is what DevDock gives a provider to launch a session.
+// LaunchRequest is what Londok gives a provider to launch a session.
 type LaunchRequest struct {
-	// SessionID is an identifier DevDock chose for the session. Providers
-	// that let DevDock name the session use it.
+	// SessionID is an identifier Londok chose for the session. Providers
+	// that let Londok name the session use it.
 	SessionID string
 	// Hook is a command (an argv) that appends the JSON object on its stdin
 	// to EventsPath.
@@ -127,7 +127,7 @@ type LaunchRequest struct {
 // AgentLaunch describes how to start an agent session.
 type AgentLaunch struct {
 	Args []string
-	// Env holds overrides applied on top of DevDock's environment.
+	// Env holds overrides applied on top of Londok's environment.
 	Env map[string]string
 	// SessionID is the provider's identifier for the session, if it is known
 	// at launch. When it is empty the provider assigns one, and the first

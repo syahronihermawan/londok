@@ -33,7 +33,7 @@ func PeerPID(path string) (int, error) {
 		if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
 			return 0, ErrNoDaemon
 		}
-		return 0, fmt.Errorf("connect to the DevDock daemon: %w", err)
+		return 0, fmt.Errorf("connect to the Londok daemon: %w", err)
 	}
 	defer conn.Close()
 	cred, err := peerCred(conn)
@@ -41,9 +41,9 @@ func PeerPID(path string) (int, error) {
 	case err != nil:
 		return 0, err
 	case cred == nil || cred.Pid <= 0:
-		return 0, errors.New("the DevDock daemon's PID is unknown")
+		return 0, errors.New("the Londok daemon's PID is unknown")
 	case int(cred.Uid) != os.Getuid():
-		return 0, fmt.Errorf("the DevDock daemon runs as user %d", cred.Uid)
+		return 0, fmt.Errorf("the Londok daemon runs as user %d", cred.Uid)
 	}
 	return int(cred.Pid), nil
 }

@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/daemon"
+	"github.com/syahronihermawan/londok/internal/daemon"
 )
 
-// runOldDaemon stands in for a daemon of an older DevDock: it holds the
+// runOldDaemon stands in for a daemon of an older Londok: it holds the
 // socket of OLD_SOCKET, refuses every client as a protocol 0 daemon would,
 // and exits on SIGTERM.
 func runOldDaemon() {
@@ -49,7 +49,7 @@ func runOldDaemon() {
 func TestDaemonOfAnotherVersion(t *testing.T) {
 	cfg := writeWorkspaceConfig(t, helperProc{name: "web", mode: "serve"})
 	abs, _ := filepath.Abs(cfg)
-	sock := daemon.SocketPath(filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "devdock"), abs)
+	sock := daemon.SocketPath(filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "londok"), abs)
 	exe, _ := os.Executable()
 	old := exec.Command(exe)
 	old.Env = append(os.Environ(), helperEnv+"=olddaemon", "OLD_SOCKET="+sock)
@@ -69,7 +69,7 @@ func TestDaemonOfAnotherVersion(t *testing.T) {
 	}
 
 	code, _, errOut := run(t, "--config", cfg, "process", "list")
-	if code == 0 || !strings.Contains(errOut, "(v0-old, protocol 0) does not match") || !strings.Contains(errOut, "devdock daemon restart") {
+	if code == 0 || !strings.Contains(errOut, "(v0-old, protocol 0) does not match") || !strings.Contains(errOut, "londok daemon restart") {
 		t.Errorf("process list: %d %s", code, errOut)
 	}
 	code, _, errOut = run(t, "--config", cfg, "daemon", "stop")
@@ -82,7 +82,7 @@ func TestDaemonOfAnotherVersion(t *testing.T) {
 	default:
 	}
 	code, out, errOut := run(t, "--config", cfg, "daemon", "restart", "--yes")
-	if code != 0 || !strings.Contains(out, "Stopped the DevDock daemon of another version (v0-old).") || !strings.Contains(out, "Started the DevDock daemon.") {
+	if code != 0 || !strings.Contains(out, "Stopped the Londok daemon of another version (v0-old).") || !strings.Contains(out, "Started the Londok daemon.") {
 		t.Errorf("restart --yes: %d\n%s%s", code, out, errOut)
 	}
 	select {

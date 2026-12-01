@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 const (
@@ -189,9 +189,9 @@ func (m *model) quitDialog() string {
 			names[i] = st.Process
 		}
 		fmt.Fprintf(&b, "%d processes are still running:\n  %s\n\n", len(running), strings.Join(names, ", "))
-		b.WriteString("Left running, the DevDock daemon keeps them going;\nopen DevDock again to see them. Stopped, they get\nSIGTERM (SIGHUP if interactive), SIGKILL after 10s.\n")
+		b.WriteString("Left running, the Londok daemon keeps them going;\nopen Londok again to see them. Stopped, they get\nSIGTERM (SIGHUP if interactive), SIGKILL after 10s.\n")
 		if m.runActive {
-			b.WriteString("The multi-agent run pauses until you open DevDock\nand start it again; it resumes where it left off.\n")
+			b.WriteString("The multi-agent run pauses until you open Londok\nand start it again; it resumes where it left off.\n")
 		}
 		b.WriteString("\n")
 		b.WriteString("[enter] Leave running and quit   [s] Stop all and quit   [esc] Cancel")
@@ -200,5 +200,5 @@ func (m *model) quitDialog() string {
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(colorYellow).
 		Padding(1, 2).
-		Render(bold.Render("Quit DevDock?") + "\n\n" + b.String())
+		Render(bold.Render("Quit Londok?") + "\n\n" + b.String())
 }

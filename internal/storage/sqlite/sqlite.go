@@ -1,7 +1,7 @@
 // Package sqlite stores tasks, task history, and agent session records in a
 // SQLite database, implementing app.TaskStore.
 //
-// It uses modernc.org/sqlite, a pure-Go SQLite, so DevDock needs no C
+// It uses modernc.org/sqlite, a pure-Go SQLite, so Londok needs no C
 // toolchain. The database runs in WAL mode with a busy timeout so the CLI and
 // the TUI can use it at the same time.
 package sqlite
@@ -18,8 +18,8 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // migrations are applied in order; the database records how many ran.
@@ -116,7 +116,7 @@ type Store struct {
 var _ app.TaskStore = (*Store)(nil)
 
 // Open opens (creating if needed) the database at path and applies pending
-// migrations. A database written by a newer DevDock is refused.
+// migrations. A database written by a newer Londok is refused.
 func Open(ctx context.Context, path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
@@ -156,7 +156,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if version > len(migrations) {
-		return fmt.Errorf("database schema version %d is newer than this DevDock supports (%d)", version, len(migrations))
+		return fmt.Errorf("database schema version %d is newer than this Londok supports (%d)", version, len(migrations))
 	}
 	for i := version; i < len(migrations); i++ {
 		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {

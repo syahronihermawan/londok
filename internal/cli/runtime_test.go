@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// What runs is visible to every devdock invocation, whoever started it:
+// What runs is visible to every londok invocation, whoever started it:
 // a detached workspace keeps running in the daemon, and the CLI lists,
 // follows, and stops it.
 func TestRuntimeCommands(t *testing.T) {
@@ -28,11 +28,11 @@ func TestRuntimeCommands(t *testing.T) {
 	if out := must("process", "list"); !strings.Contains(out, "Nothing is running") {
 		t.Errorf("list without a daemon:\n%s", out)
 	}
-	if out := must("daemon", "status"); !strings.Contains(out, "No DevDock daemon is running") {
+	if out := must("daemon", "status"); !strings.Contains(out, "No Londok daemon is running") {
 		t.Errorf("status without a daemon:\n%s", out)
 	}
 
-	if out := must("workspace", "start", "app", "dev", "--detach"); !strings.Contains(out, "the DevDock daemon keeps it running") {
+	if out := must("workspace", "start", "app", "dev", "--detach"); !strings.Contains(out, "the Londok daemon keeps it running") {
 		t.Errorf("start --detach:\n%s", out)
 	}
 	out := must("process", "list")
@@ -76,7 +76,7 @@ func TestRuntimeCommands(t *testing.T) {
 	if out := must("workspace", "stop", "app", "dev"); !strings.Contains(out, "Stopped app/dev/web#2") {
 		t.Errorf("workspace stop:\n%s", out)
 	}
-	if out := must("daemon", "stop"); !strings.Contains(out, "Stopped the DevDock daemon") {
+	if out := must("daemon", "stop"); !strings.Contains(out, "Stopped the Londok daemon") {
 		t.Errorf("daemon stop:\n%s", out)
 	}
 }
@@ -176,7 +176,7 @@ func TestGuardedOrchestrator(t *testing.T) {
 	if err := a.BeginRun(); err != nil {
 		t.Errorf("a second BeginRun by the same TUI: %v", err)
 	}
-	if err := b.BeginRun(); err == nil || !strings.Contains(err.Error(), "another DevDock") {
+	if err := b.BeginRun(); err == nil || !strings.Contains(err.Error(), "another Londok") {
 		t.Errorf("another TUI's BeginRun = %v", err)
 	}
 	a.EndRun()

@@ -1,4 +1,4 @@
-module github.com/helloEmsah/devdock
+module github.com/syahronihermawan/londok
 
 go 1.26.0
 

@@ -15,9 +15,9 @@ import (
 
 	"github.com/charmbracelet/x/vt"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/terminal"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/terminal"
 )
 
 const (
@@ -39,7 +39,7 @@ const (
 	inputTimeout = 200 * time.Millisecond
 )
 
-// ptyEnv describes the terminal interactive programs run in: DevDock's
+// ptyEnv describes the terminal interactive programs run in: Londok's
 // emulator (x/vt), whatever terminal the daemon was started from. tmux does
 // the same for its panes.
 var ptyEnv = map[string]string{"TERM": "xterm-256color", "COLORTERM": "truecolor"}
@@ -221,7 +221,7 @@ func (s *Supervisor) Attach(ctx context.Context, id domain.ProcessID, size domai
 	if size.Valid() {
 		if alt && size.Rows > 1 {
 			// Make a full-screen program redraw: without a terminal emulator
-			// DevDock cannot repaint its screen itself.
+			// Londok cannot repaint its screen itself.
 			_ = t.resize(domain.TerminalSize{Cols: size.Cols, Rows: size.Rows - 1})
 			time.AfterFunc(redrawDelay, func() { _ = t.resize(size) })
 		} else {

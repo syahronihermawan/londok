@@ -16,17 +16,17 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
-	"github.com/helloEmsah/devdock/internal/agent"
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/config"
-	"github.com/helloEmsah/devdock/internal/daemon"
-	"github.com/helloEmsah/devdock/internal/detect"
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/git"
-	"github.com/helloEmsah/devdock/internal/procstat"
-	"github.com/helloEmsah/devdock/internal/storage/sqlite"
-	"github.com/helloEmsah/devdock/internal/supervisor"
-	"github.com/helloEmsah/devdock/internal/tui"
+	"github.com/syahronihermawan/londok/internal/agent"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/config"
+	"github.com/syahronihermawan/londok/internal/daemon"
+	"github.com/syahronihermawan/londok/internal/detect"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/git"
+	"github.com/syahronihermawan/londok/internal/procstat"
+	"github.com/syahronihermawan/londok/internal/storage/sqlite"
+	"github.com/syahronihermawan/londok/internal/supervisor"
+	"github.com/syahronihermawan/londok/internal/tui"
 )
 
 // shutdownTimeout bounds the final cleanup. It exceeds the supervisor's stop
@@ -38,20 +38,20 @@ func (a *program) newWorkspaceStartCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "start <project> <workspace>",
 		Short: "Start a workspace and follow it in the foreground",
-		Long: `Start every auto_start process of a workspace, through the DevDock daemon,
+		Long: `Start every auto_start process of a workspace, through the Londok daemon,
 and stream their output. Interactive processes are skipped: type into them or
 attach to them from the TUI instead.
 
 In the foreground, press Ctrl-C to stop the processes (SIGTERM, then SIGKILL
 after 10 seconds), or press Ctrl-C twice to kill them immediately. With
 --detach, the command returns once they started and the daemon keeps them
-running; stop them with 'devdock workspace stop'.
+running; stop them with 'londok workspace stop'.
 
 If any process fails to start or exits with an error within the first second,
 the processes already started are stopped again.
 
-Output is also written to log files under $XDG_STATE_HOME/devdock/logs
-(default ~/.local/state/devdock/logs).`,
+Output is also written to log files under $XDG_STATE_HOME/londok/logs
+(default ~/.local/state/londok/logs).`,
 		Args: usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.runWorkspace(cmd, args[0], args[1], detach)
@@ -70,7 +70,7 @@ func (a *program) newService(cfg *config.Config, sessions app.AgentSessionStore)
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return nil, fmt.Errorf("locate devdock executable for agent hooks: %w", err)
+		return nil, fmt.Errorf("locate londok executable for agent hooks: %w", err)
 	}
 	sup := supervisor.New(supervisor.Options{LogDir: filepath.Join(stateDir, "logs")})
 	return app.NewWorkspaceService(cfg.Projects, sup, app.Options{
@@ -96,7 +96,7 @@ func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
 		cfg = &config.Config{Path: path, Version: config.SupportedVersion,
 			Orchestration: config.Orchestration{MaxAgents: config.DefaultMaxAgents}, UI: config.DefaultUI}
 	case err != nil:
-		return fmt.Errorf("%w\nRun 'devdock doctor' to check your setup", err)
+		return fmt.Errorf("%w\nRun 'londok doctor' to check your setup", err)
 	}
 	svc, err := a.connect(ctx, cfg.Path)
 	if err != nil {
@@ -135,7 +135,7 @@ func (a *program) runTUI(ctx context.Context, in, out *os.File) error {
 	workDir, _ := os.Getwd()
 	var notice string
 	if in, err := svc.Info(); err == nil && len(in.Orphans) > 0 {
-		notice = fmt.Sprintf("%d processes were left running by a DevDock daemon that ended (%s, pid %d, …); stop them with: devdock process stop --orphans",
+		notice = fmt.Sprintf("%d processes were left running by a Londok daemon that ended (%s, pid %d, …); stop them with: londok process stop --orphans",
 			len(in.Orphans), in.Orphans[0].ID, in.Orphans[0].PID)
 	}
 	return tui.Run(ctx, svc, tui.Options{
@@ -180,33 +180,33 @@ func (a *program) runWorkspace(cmd *cobra.Command, project, workspace string, de
 
 	res, err := svc.StartWorkspace(ctx, project, workspace, app.StartOptions{SkipInteractive: true})
 	for _, name := range res.SkippedInteractive {
-		fmt.Fprintf(errOut, "devdock: skipped %s: interactive processes and agents need the TUI (run devdock without arguments)\n", name)
+		fmt.Fprintf(errOut, "londok: skipped %s: interactive processes and agents need the TUI (run londok without arguments)\n", name)
 	}
 	if err != nil {
 		if serr := shutdown(); serr != nil {
-			fmt.Fprintf(errOut, "devdock: cleanup: %v\n", serr)
+			fmt.Fprintf(errOut, "londok: cleanup: %v\n", serr)
 		}
 		return err
 	}
 	for _, p := range res.Problems {
-		fmt.Fprintf(errOut, "devdock: %s: %v\n", p.Process, p.Err)
+		fmt.Fprintf(errOut, "londok: %s: %v\n", p.Process, p.Err)
 	}
 	if len(res.Started) == 0 {
-		fmt.Fprintf(errOut, "devdock: nothing to start in %s/%s (no process has auto_start enabled)\n", project, workspace)
+		fmt.Fprintf(errOut, "londok: nothing to start in %s/%s (no process has auto_start enabled)\n", project, workspace)
 		return shutdown()
 	}
 	if detach {
 		shutdown()
-		fmt.Fprintf(errOut, "devdock: %s/%s started; the DevDock daemon keeps it running. Stop it with: devdock workspace stop %s %s\n", project, workspace, project, workspace)
+		fmt.Fprintf(errOut, "londok: %s/%s started; the Londok daemon keeps it running. Stop it with: londok workspace stop %s %s\n", project, workspace, project, workspace)
 		return nil
 	}
-	fmt.Fprintf(errOut, "devdock: %s/%s started; press Ctrl-C to stop\n", project, workspace)
+	fmt.Fprintf(errOut, "londok: %s/%s started; press Ctrl-C to stop\n", project, workspace)
 
 	if waitForExitOrInterrupt(ctx, svc, res.Started, changed) {
 		stopWorkspace(ctx, errOut, svc, project, workspace)
 	}
 	if err := shutdown(); err != nil {
-		fmt.Fprintf(errOut, "devdock: cleanup: %v\n", err)
+		fmt.Fprintf(errOut, "londok: cleanup: %v\n", err)
 		return errReported
 	}
 
@@ -217,7 +217,7 @@ func (a *program) runWorkspace(cmd *cobra.Command, project, workspace string, de
 		}
 	}
 	if failed {
-		fmt.Fprintln(errOut, "devdock: one or more processes failed")
+		fmt.Fprintln(errOut, "londok: one or more processes failed")
 		return errReported
 	}
 	return nil
@@ -251,7 +251,7 @@ func waitForExitOrInterrupt(ctx context.Context, svc *daemon.Client, ids []domai
 // kill if another interrupt arrives. The first interrupt was consumed by the
 // context, so listening starts now.
 func stopWorkspace(ctx context.Context, errOut io.Writer, svc *daemon.Client, project, workspace string) {
-	fmt.Fprintln(errOut, "\ndevdock: stopping; press Ctrl-C again to kill immediately")
+	fmt.Fprintln(errOut, "\nlondok: stopping; press Ctrl-C again to kill immediately")
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
@@ -266,18 +266,18 @@ func stopWorkspace(ctx context.Context, errOut io.Writer, svc *daemon.Client, pr
 	select {
 	case err = <-done:
 	case <-sigs:
-		fmt.Fprintln(errOut, "devdock: killing")
+		fmt.Fprintln(errOut, "londok: killing")
 		if _, kerr := svc.StopWorkspace(stopCtx, project, workspace, app.StopOptions{Force: true}); kerr != nil {
-			fmt.Fprintf(errOut, "devdock: %v\n", kerr)
+			fmt.Fprintf(errOut, "londok: %v\n", kerr)
 		}
 		err = <-done
 	}
 	if err != nil {
-		fmt.Fprintf(errOut, "devdock: %v\n", err)
+		fmt.Fprintf(errOut, "londok: %v\n", err)
 	}
 }
 
-const devdockPrefix = "devdock"
+const londokPrefix = "londok"
 
 // printEvents writes process output and state changes as prefixed lines
 // until events is closed, signalling changed after each state change.
@@ -294,7 +294,7 @@ func printEvents(w io.Writer, events <-chan domain.ProcessEvent, width int, chan
 		case domain.EventState:
 			names[ev.ID] = ev.Status.Process
 			if msg := describeState(ev.Status); msg != "" {
-				fmt.Fprintf(w, "%-*s | %s: %s\n", width, devdockPrefix, ev.Status.Process, msg)
+				fmt.Fprintf(w, "%-*s | %s: %s\n", width, londokPrefix, ev.Status.Process, msg)
 			}
 			notify()
 		case domain.EventOutput:
@@ -304,7 +304,7 @@ func printEvents(w io.Writer, events <-chan domain.ProcessEvent, width int, chan
 			}
 			fmt.Fprintf(w, "%-*s | %s\n", width, name, outputText(w, ev.Line.Text))
 		case domain.EventLagged:
-			fmt.Fprintf(w, "%-*s | %d events dropped; full output is in the log files\n", width, devdockPrefix, ev.Dropped)
+			fmt.Fprintf(w, "%-*s | %d events dropped; full output is in the log files\n", width, londokPrefix, ev.Dropped)
 			notify()
 		}
 	}
@@ -333,7 +333,7 @@ func describeState(st domain.ProcessStatus) string {
 }
 
 func prefixWidth(cfg *config.Config, project, workspace string) int {
-	width := len(devdockPrefix)
+	width := len(londokPrefix)
 	if p, ok := cfg.Project(project); ok {
 		if ws, ok := p.Workspace(workspace); ok {
 			for _, def := range ws.Processes {

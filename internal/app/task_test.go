@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // memStore is an in-memory TaskStore with the same version semantics as the
@@ -211,7 +211,7 @@ func newTaskFixture(t *testing.T) *taskFixture {
 	f := &taskFixture{store: newMemStore(), sup: &fakeSupervisor{}, prov: &fakeProvider{}}
 	f.ws = NewWorkspaceService(projects, f.sup, Options{
 		LookPath: lookPath, Providers: map[string]AgentProvider{"fake": f.prov},
-		AgentDir: t.TempDir(), HookCommand: []string{"devdock"}, EventPoll: 5 * time.Millisecond, Sessions: f.store,
+		AgentDir: t.TempDir(), HookCommand: []string{"londok"}, EventPoll: 5 * time.Millisecond, Sessions: f.store,
 	})
 	t.Cleanup(func() { f.ws.Shutdown(context.Background()) })
 	f.svc = NewTaskService(f.store, projects, f.ws, TaskOptions{CriterionTimeout: time.Second})

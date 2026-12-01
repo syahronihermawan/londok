@@ -10,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/daemon"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/daemon"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Commands about what runs, answered by the daemon for the configuration
@@ -28,7 +28,7 @@ func (a *program) withDaemon(cmd *cobra.Command, f func(c *daemon.Client) error)
 	c, err := a.dialDaemon(path)
 	if errors.Is(err, daemon.ErrNoDaemon) {
 		out := cmd.OutOrStdout()
-		fmt.Fprintln(out, "Nothing is running: no DevDock daemon runs for this configuration.")
+		fmt.Fprintln(out, "Nothing is running: no Londok daemon runs for this configuration.")
 		a.printOrphans(out, a.leftRunning(path))
 		return nil
 	} else if err != nil {
@@ -50,7 +50,7 @@ func (a *program) leftRunning(cfgPath string) []daemon.Orphan {
 
 func (a *program) printOrphans(out io.Writer, orphans []daemon.Orphan) {
 	for _, o := range orphans {
-		fmt.Fprintf(out, "orphaned: %s (pid %d) was left running by a DevDock daemon that ended; stop it with 'devdock process stop --orphans'\n", o.ID, o.PID)
+		fmt.Fprintf(out, "orphaned: %s (pid %d) was left running by a Londok daemon that ended; stop it with 'londok process stop --orphans'\n", o.ID, o.PID)
 	}
 }
 
@@ -127,7 +127,7 @@ func (a *program) newProcessLogsCommand() *cobra.Command {
 		Short: "Print a run's recent output, and follow it with -f",
 		Long: `Print the most recent output the daemon keeps of a run (the latest run when
 no #run is given). With -f, keep printing new output until the run ends or
-Ctrl-C. Full output is in the log files under $XDG_STATE_HOME/devdock/logs.`,
+Ctrl-C. Full output is in the log files under $XDG_STATE_HOME/londok/logs.`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.withDaemon(cmd, func(c *daemon.Client) error {
@@ -178,7 +178,7 @@ func followRun(cmd *cobra.Command, out io.Writer, sub app.Subscription, id domai
 			case ev.Type == domain.EventOutput && ev.Line.Time.After(last):
 				fmt.Fprintln(out, outputText(out, ev.Line.Text))
 			case ev.Type == domain.EventState && ev.Status.State.Terminal():
-				fmt.Fprintf(cmd.ErrOrStderr(), "devdock: %s %s (%s)\n", id, ev.Status.State, app.DescribeExit(ev.Status))
+				fmt.Fprintf(cmd.ErrOrStderr(), "londok: %s %s (%s)\n", id, ev.Status.State, app.DescribeExit(ev.Status))
 				return nil
 			}
 		case <-cmd.Context().Done():
@@ -193,7 +193,7 @@ func (a *program) newProcessStopCommand() *cobra.Command {
 		Use:   "stop <project/workspace/process[#run]> | --orphans",
 		Short: "Stop a running process or agent session, or what a daemon that ended left running",
 		Long: `Stop a running process or agent session. With --orphans, stop instead the
-processes a DevDock daemon left running when it ended without stopping them
+processes a Londok daemon left running when it ended without stopping them
 (killed, or crashed): their process groups get SIGTERM, then SIGKILL after 10
 seconds, once each is checked to still be the process that was recorded.`,
 		Args: usageArgs(func(cmd *cobra.Command, args []string) error {
@@ -282,7 +282,7 @@ func (a *program) newWorkspaceStopCommand() *cobra.Command {
 				for _, r := range results {
 					if r.Err != nil {
 						failed = true
-						fmt.Fprintf(cmd.ErrOrStderr(), "devdock: %s: %v\n", r.ID, r.Err)
+						fmt.Fprintf(cmd.ErrOrStderr(), "londok: %s: %v\n", r.ID, r.Err)
 					} else {
 						fmt.Fprintf(out, "Stopped %s.\n", r.ID)
 					}

@@ -50,7 +50,7 @@ Scope:
 
 Constraints from ADR-005:
 - the supervisor is an independent component driven by commands and IDs that publishes events; it does not expose `*os.Process`, `*exec.Cmd`, or PTY file descriptors;
-- processes live only as long as the owning DevDock process; CLI commands that need a persistent supervisor are deferred until a daemon exists.
+- processes live only as long as the owning Londok process; CLI commands that need a persistent supervisor are deferred until a daemon exists.
 
 
 Acceptance:
@@ -63,7 +63,7 @@ Acceptance:
 
 ## M3 — Interactive TUI and PTY
 
-**Status:** implemented (2026-11-23). Decisions in ADR-009. With M3, the MVP boundary (M1–M3) is reached; detach/reattach is guaranteed only while DevDock runs (ADR-005).
+**Status:** implemented (2026-11-23). Decisions in ADR-009. With M3, the MVP boundary (M1–M3) is reached; detach/reattach is guaranteed only while Londok runs (ADR-005).
 
 Scope:
 - select and inspect projects/workspaces;
@@ -83,7 +83,7 @@ Acceptance:
 - no tmux or multiplexer is required.
 
 Important design gate:
-Before promising that interactive processes survive DevDock exiting or crashing, design and test a reliable process supervisor/reattachment strategy. The MVP may initially guarantee detach/reattach only while the DevDock supervisor remains running.
+Before promising that interactive processes survive Londok exiting or crashing, design and test a reliable process supervisor/reattachment strategy. The MVP may initially guarantee detach/reattach only while the Londok supervisor remains running.
 
 ## M4 — Agent Integration (Claude Code first)
 
@@ -161,7 +161,7 @@ Acceptance:
 **Status:** implemented (2026-11-24). Decisions in ADR-016. Completes the PRD's MVP project-management requirements.
 
 Scope:
-- `devdock project add`, `update`, and `remove`, editing the config file in place;
+- `londok project add`, `update`, and `remove`, editing the config file in place;
 - an optional starter workspace on `add`;
 - refusing changes that would orphan tasks or worktrees.
 
@@ -209,7 +209,7 @@ Scope:
 - add, edit, and remove agents from the TUI: provider, interactive or headless, permission mode, allowed tools, model, and budget, with conservative defaults and clear warnings;
 - notify (terminal bell or desktop notification) when an agent waits for input;
 - mouse support: select rows and panes, scroll output, switch tabs;
-- DevDock's own look: a teal accent, a distinct header, and a theme setting in the config (`auto`, a dark theme, a light theme).
+- Londok's own look: a teal accent, a distinct header, and a theme setting in the config (`auto`, a dark theme, a light theme).
 
 ## M13 — Process Reliability
 
@@ -224,7 +224,7 @@ Scope:
 **Status:** implemented (2026-11-25). Decisions in ADR-022.
 
 Scope:
-- CLI commands for workspaces, processes, and agents (`devdock workspace add/remove`, `devdock process add/edit/remove`, `devdock agent add/edit/remove`), using the same use cases as the TUI.
+- CLI commands for workspaces, processes, and agents (`londok workspace add/remove`, `londok process add/edit/remove`, `londok agent add/edit/remove`), using the same use cases as the TUI.
 
 ## M15 — Terminal in the Main Pane
 
@@ -238,7 +238,7 @@ Scope:
 
 ## Plan after M15
 
-Comparable tools (herdr, Zellij, agent-deck, Claude Squad; compared on 2026-11-25) keep agents running after their interface closes and show several sessions at once; DevDock does neither yet. Its strengths are elsewhere: processes, agents, and tasks in one place, and agent state from provider hooks rather than screen heuristics. The plan closes the gap that matters most (persistence) and adds only what the workflow needs, without turning DevDock into a general multiplexer.
+Comparable tools (herdr, Zellij, agent-deck, Claude Squad; compared on 2026-11-25) keep agents running after their interface closes and show several sessions at once; Londok does neither yet. Its strengths are elsewhere: processes, agents, and tasks in one place, and agent state from provider hooks rather than screen heuristics. The plan closes the gap that matters most (persistence) and adds only what the workflow needs, without turning Londok into a general multiplexer.
 
 Order and timing: one milestone at a time, each reviewed before the next starts. Dates are not set; the gates below say when a milestone is ready to start.
 
@@ -273,16 +273,16 @@ Risks to settle in the design: crash recovery and stale state, PID reuse, client
 Acceptance:
 - closing the TUI leaves processes and agents running; reopening shows their screens and state;
 - the CLI lists, follows, and stops what the TUI started;
-- stopping the daemon stops its processes as DevDock does today; nothing is left orphaned in tested paths.
+- stopping the daemon stops its processes as Londok does today; nothing is left orphaned in tested paths.
 
 ### M18 — Workbench
 
-**Status:** implemented (2026-11-27). Decisions in ADR-027; design in `docs/design/M18-workbench.md`. **When:** it came next. Decided on 2026-11-27 after trying herdr and agent-deck: the daily flow of an editor, an agent, a dev server, and a Git tool side by side is what made DevDock need tmux beside it.
+**Status:** implemented (2026-11-27). Decisions in ADR-027; design in `docs/design/M18-workbench.md`. **When:** it came next. Decided on 2026-11-27 after trying herdr and agent-deck: the daily flow of an editor, an agent, a dev server, and a Git tool side by side is what made Londok need tmux beside it.
 
 Scope:
 - the main pane holds one to four cells, each showing a process or an agent (its screen or its output), from five presets: one; two side by side; two stacked; a main cell and two stacked; two by two;
 - the main split's ratio cycles through 50/50, 60/40, and 70/30; the focused cell zooms; the left panes hide on request;
-- a layout per workspace, kept in the task database as a versioned document, so it is restored when the workspace or DevDock is opened again;
+- a layout per workspace, kept in the task database as a versioned document, so it is restored when the workspace or Londok is opened again;
 - the layout is a tree inside, so free splitting and dragging borders can follow without rewriting it; they are not part of M18.
 
 Not in M18: free splits, closing or swapping cells, dragging borders, more than four cells, tabs. They become a milestone of their own only if the presets prove too tight in use.
@@ -293,7 +293,7 @@ Not in M18: free splits, closing or swapping cells, dragging borders, more than 
 
 Scope:
 - opencode as a provider behind `app.AgentProvider`, interactive and headless, with any model opencode reaches and one of its own agents (`provider_agent`), verified against the real CLI as ADR-010 and ADR-014 did;
-- agent state from a plugin DevDock loads for its own sessions, and permissions that ask, set by DevDock, without changing the user's opencode configuration;
+- agent state from a plugin Londok loads for its own sessions, and permissions that ask, set by Londok, without changing the user's opencode configuration;
 - the provider contract, configuration defaults, and the agent forms made provider-neutral.
 
 Not in M19: a provider-neutral state signal for agents without hooks (herdr's detection manifests): opencode's plugin gives a reliable one. It stays under Open items for a provider that has none.
@@ -307,7 +307,7 @@ Scope, from the ideas noted under Open items, and from using tasks with opencode
 - a multi-line prompt composer for `p` (`Ctrl+J` for a new line, `$EDITOR` for a long prompt);
 - a read-only diff of a task's worktree in the Tasks view;
 - suggest an editor (`nvim`) and a Git tool (`lazygit`) as interactive processes when a workspace is created, if they are installed, so reviewing an agent's work happens in Workbench cells;
-- agent state for a conversation continued from an earlier run: Claude Code keeps a conversation's hook settings, so one started by an earlier run of an agent (a long-lived background session, resumed after `devdock daemon restart`) keeps recording its events into that run's file, and the agent shows `idle` while it works (seen 2026-11-27). Hooks could record into a file per agent instead of per run, followed as ADR-010's amendment does (the session that last received a prompt), with the file's size bounded;
+- agent state for a conversation continued from an earlier run: Claude Code keeps a conversation's hook settings, so one started by an earlier run of an agent (a long-lived background session, resumed after `londok daemon restart`) keeps recording its events into that run's file, and the agent shows `idle` while it works (seen 2026-11-27). Hooks could record into a file per agent instead of per run, followed as ADR-010's amendment does (the session that last received a prompt), with the file's size bounded;
 - show what a permission request is about (the command or file) and that a provider is retrying, with its reason (a free model's usage limit showed only as `working`);
 - explain criteria and verify criteria in the task form (criteria were written as questions for the agent).
 
@@ -316,10 +316,16 @@ Scope, from the ideas noted under Open items, and from using tasks with opencode
 **Status:** implemented (2026-11-30). Decisions in ADR-030. **When:** after M20, from using a second Claude Code account (2026-11-30).
 
 Scope:
-- list an agent's earlier conversations, whoever started them (`r` in the Agents pane, `devdock agent conversations`), and resume one or a copy of it in DevDock, so its state is followed;
+- list an agent's earlier conversations, whoever started them (`r` in the Agents pane, `londok agent conversations`), and resume one or a copy of it in Londok, so its state is followed;
 - correct ADR-029's account of conversations that keep recording into an earlier run's file.
 
-Not in scope: opencode (noted in ADR-030), stopping a Claude Code background session from DevDock, and resuming for headless agents or tasks.
+Not in scope: opencode (noted in ADR-030), stopping a Claude Code background session from Londok, and resuming for headless agents or tasks.
+
+### M22 — Rename to Londok
+
+**Status:** implemented (2026-12-01). Decisions in ADR-032.
+
+Scope: the product, command, module path (`github.com/syahronihermawan/londok`), directories, environment variables, and new task branches take the name Londok; DevDock's directories move to Londok's the first time a command runs. The GitHub repository was renamed by its owner.
 
 ## Open items
 
@@ -327,14 +333,14 @@ Not in scope: opencode (noted in ADR-030), stopping a Claude Code background ses
 - Considered and not planned: arbitrary split panes or a tmux-like layout, copy mode in the pane (the terminal's own Shift+drag selection works), and remote access over SSH (it can follow M17's socket later if needed).
 - Ideas from comparable tools (herdr, agent-deck; compared on 2026-11-26). Those taken into M19 and M20 are planned there; the others are noted, not planned:
   - a multi-line prompt composer for `p`: `Ctrl+J` for a new line, and opening `$EDITOR` for a long prompt (agent-deck's `o`);
-  - `devdock agent send <agent> <text>` and `devdock agent wait <agent> --until idle`, so scripts can drive agents through the daemon (herdr's `agent prompt --wait`);
+  - `londok agent send <agent> <text>` and `londok agent wait <agent> --until idle`, so scripts can drive agents through the daemon (herdr's `agent prompt --wait`);
   - deleting a task by mistake: only one with no agent session, no worktree, and no dependents, after confirmation; and hiding closed tasks in the Tasks view by default;
   - opening the editor (`$VISUAL`/`$EDITOR`, or `ui.editor`) on the project or a task's worktree, and handing the terminal to `lazygit` there, for reviewing an agent's work;
   - a read-only diff of a task's worktree in the Tasks view;
   - copy mode and mouse selection in the pane (herdr's `prefix+[`), if Shift+drag proves not enough;
   - a provider-neutral state signal for agents without hooks (herdr's detection manifests and agent integrations), for a provider that has none (not needed for opencode; ADR-028);
   - answering programs' queries for the terminal's colors (OSC 10/11) with the user's real ones, known to the TUI, so programs choose the right dark or light variant (ADR-023's amendment).
-- Detecting an agent the user starts by hand in a shell process (`claude`, `opencode`, an alias such as `claude-personal`), noted on 2026-11-30, not planned. Two ways, both with costs: reading the shell's foreground process (`tcgetpgrp`, `/proc`) shows only that a program named `claude` runs, not its state, and is Linux-only; full state needs hooks installed in the user's global provider settings (one per account directory) that record only when DevDock's environment variables are set, plus a new kind of agent that has no definition. Running a second account through an agent's `env` (`CLAUDE_CONFIG_DIR`, ADR-022's amendment) covers the case that prompted it.
+- Detecting an agent the user starts by hand in a shell process (`claude`, `opencode`, an alias such as `claude-personal`), noted on 2026-11-30, not planned. Two ways, both with costs: reading the shell's foreground process (`tcgetpgrp`, `/proc`) shows only that a program named `claude` runs, not its state, and is Linux-only; full state needs hooks installed in the user's global provider settings (one per account directory) that record only when Londok's environment variables are set, plus a new kind of agent that has no definition. Running a second account through an agent's `env` (`CLAUDE_CONFIG_DIR`, ADR-022's amendment) covers the case that prompted it.
 
 ## Out of scope until separately approved
 

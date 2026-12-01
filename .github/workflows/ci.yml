@@ -1,6 +1,6 @@
 # Checks every push and pull request (ADR-031): formatting, go vet, the
 # tests with the race detector, staticcheck, and known vulnerabilities in
-# the code DevDock calls. Tests that need tools the runner lacks (a real
+# the code Londok calls. Tests that need tools the runner lacks (a real
 # Claude Code or opencode) skip themselves.
 name: CI
 

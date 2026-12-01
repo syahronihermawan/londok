@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/helloEmsah/devdock/internal/app"
+	"github.com/syahronihermawan/londok/internal/app"
 )
 
 // Typing into a process from the main pane: keys are encoded the way an

@@ -50,10 +50,10 @@ projects:
 	c.ok("add", "shop", "Add cart!", "--workspace", "dev", "--verify", "check=runs in the worktree")
 	out := c.ok("worktree", "add", "T1")
 	wt := filepath.Join(base, "shop.worktrees", "T1-add-cart")
-	if !strings.Contains(out, "path:   "+wt) || !strings.Contains(out, "branch: devdock/T1-add-cart (from main)") {
+	if !strings.Contains(out, "path:   "+wt) || !strings.Contains(out, "branch: londok/T1-add-cart (from main)") {
 		t.Fatalf("worktree add:\n%s", out)
 	}
-	if out := c.ok("show", "T1"); !strings.Contains(out, "Worktree:  "+wt+" (branch devdock/T1-add-cart)") || !strings.Contains(out, "worktree_created") {
+	if out := c.ok("show", "T1"); !strings.Contains(out, "Worktree:  "+wt+" (branch londok/T1-add-cart)") || !strings.Contains(out, "worktree_created") {
 		t.Errorf("show:\n%s", out)
 	}
 
@@ -79,7 +79,7 @@ projects:
 
 	gitCmd(t, wt, "commit", "-q", "-am", "cart")
 	out = c.ok("review", "T1")
-	for _, want := range []string{"Commits on the branch: 1", "app.txt | 2 +-", "merge it yourself", "git -C " + repo + " switch main", "git -C " + repo + " merge --no-ff devdock/T1-add-cart"} {
+	for _, want := range []string{"Commits on the branch: 1", "app.txt | 2 +-", "merge it yourself", "git -C " + repo + " switch main", "git -C " + repo + " merge --no-ff londok/T1-add-cart"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("review missing %q:\n%s", want, out)
 		}
@@ -87,7 +87,7 @@ projects:
 	// --diff shows the committed change; a new file is listed, not diffed.
 	os.WriteFile(filepath.Join(wt, "todo.txt"), []byte("x\n"), 0o644)
 	out = c.ok("review", "T1", "--diff")
-	for _, want := range []string{"=== Committed on devdock/T1-add-cart", "-v1", "+v2", "=== Not committed yet", "nothing", "new file, not added: todo.txt"} {
+	for _, want := range []string{"=== Committed on londok/T1-add-cart", "-v1", "+v2", "=== Not committed yet", "nothing", "new file, not added: todo.txt"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("review --diff missing %q:\n%s", want, out)
 		}
@@ -99,7 +99,7 @@ projects:
 	}
 
 	code, out, errOut = c.run("worktree", "remove", "T1", "--delete-branch")
-	if code != ExitFailure || !strings.Contains(out, "removed the worktree of T1") || !strings.Contains(errOut, "branch devdock/T1-add-cart was kept") {
+	if code != ExitFailure || !strings.Contains(out, "removed the worktree of T1") || !strings.Contains(errOut, "branch londok/T1-add-cart was kept") {
 		t.Errorf("remove clean: %d\n%s\n%s", code, out, errOut)
 	}
 	if _, err := os.Stat(wt); !os.IsNotExist(err) {

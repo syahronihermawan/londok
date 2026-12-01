@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/agent"
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/config"
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/git"
-	"github.com/helloEmsah/devdock/internal/preflight"
+	"github.com/syahronihermawan/londok/internal/agent"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/config"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/git"
+	"github.com/syahronihermawan/londok/internal/preflight"
 )
 
 // Status is the outcome of a single check.
@@ -194,7 +194,7 @@ func (c Checker) project(p domain.Project) []Result {
 }
 
 // agent checks that the provider's executable resolves and reports its
-// version, warning when it differs from the version DevDock was verified with.
+// version, warning when it differs from the version Londok was verified with.
 func (c Checker) agent(prefix string, def domain.AgentDefinition) []Result {
 	provider, ok := c.Providers[def.Provider]
 	if !ok {
@@ -254,7 +254,7 @@ func (c Checker) executable(check string, def domain.ProcessDefinition) Result {
 	if err != nil {
 		detail := err.Error()
 		if _, ok := def.Env["PATH"]; ok && !strings.Contains(def.Executable, "/") {
-			detail += " (lookup uses DevDock's PATH, not the process env override)"
+			detail += " (lookup uses Londok's PATH, not the process env override)"
 		}
 		return Result{Check: check, Status: Fail, Detail: detail}
 	}

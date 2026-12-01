@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // parseFixture parses a hook payload log recorded from Claude Code
@@ -150,7 +150,7 @@ func TestValidate(t *testing.T) {
 }
 
 func TestLaunch(t *testing.T) {
-	hook := []string{"/opt/dev dock/devdock", "internal", "agent-hook", "--events", "/state/it's.events.jsonl"}
+	hook := []string{"/opt/dev dock/londok", "internal", "agent-hook", "--events", "/state/it's.events.jsonl"}
 	def := domain.AgentDefinition{Model: "haiku", AllowedTools: []string{"Read", "Bash(git *)"}}
 	launch, err := Provider{}.Launch(def, app.LaunchRequest{SessionID: "sess-1", Hook: hook})
 	if err != nil {
@@ -168,7 +168,7 @@ func TestLaunch(t *testing.T) {
 		t.Errorf("args = %q", args)
 	}
 	if launch.SessionID != "sess-1" {
-		t.Errorf("session ID = %q, want the one DevDock chose", launch.SessionID)
+		t.Errorf("session ID = %q, want the one Londok chose", launch.SessionID)
 	}
 	if got := args[len(args)-3:]; !slices.Equal(got, []string{"--allowed-tools", "Read", "Bash(git *)"}) {
 		t.Errorf("allowed tools must come last: %q", got)

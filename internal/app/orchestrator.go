@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // RunItem is one task in a run plan.
@@ -14,7 +14,7 @@ type RunItem struct {
 	Task      domain.Task
 	Readiness domain.Readiness
 	Reason    string
-	// Agent is the task's latest agent session in this DevDock, if any.
+	// Agent is the task's latest agent session in this Londok, if any.
 	Agent *domain.AgentStatus
 	// Warnings point out problems that do not stop the task, such as a
 	// completed dependency whose branch is not merged.
@@ -25,7 +25,7 @@ type RunItem struct {
 type RunPlan struct {
 	// Items are in dependency order.
 	Items []RunItem
-	// Running counts agent sessions running in this DevDock, including
+	// Running counts agent sessions running in this Londok, including
 	// ones started by hand; all of them count against Max.
 	Running int
 	Max     int
@@ -154,7 +154,7 @@ func (o *Orchestrator) Plan(ctx context.Context) (RunPlan, error) {
 	return plan, nil
 }
 
-// situation combines this DevDock's sessions with the recorded ones, so a
+// situation combines this Londok's sessions with the recorded ones, so a
 // task whose session ended before a restart is not started again.
 func (o *Orchestrator) situation(ctx context.Context, t domain.Task, latest map[domain.TaskID]domain.AgentStatus) (domain.TaskSituation, *domain.AgentStatus, error) {
 	var s domain.TaskSituation
@@ -173,7 +173,7 @@ func (o *Orchestrator) situation(ctx context.Context, t domain.Task, latest map[
 		return s, nil, err
 	}
 	for _, r := range sessions {
-		// A recorded session that is not finished belonged to a DevDock
+		// A recorded session that is not finished belonged to a Londok
 		// that exited; it ended with it.
 		s.SessionEnded = true
 		s.SessionFailed = r.State == domain.AgentFailed

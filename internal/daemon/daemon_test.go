@@ -15,12 +15,12 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/supervisor"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/supervisor"
 )
 
-const helperEnv = "DEVDOCK_DAEMON_TEST_HELPER"
+const helperEnv = "LONDOK_DAEMON_TEST_HELPER"
 
 // TestMain lets the test binary act as the processes the daemon runs.
 func TestMain(m *testing.M) {
@@ -77,7 +77,7 @@ func startServer(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	f := &fixture{t: t, path: SocketPath(filepath.Join(dir, "devdock"), "/cfg.yaml"), ws: ws, done: make(chan error, 1)}
+	f := &fixture{t: t, path: SocketPath(filepath.Join(dir, "londok"), "/cfg.yaml"), ws: ws, done: make(chan error, 1)}
 	l, err := Listen(f.path)
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +275,7 @@ func TestDaemonLifecycle(t *testing.T) {
 	var w welcome
 	readLine(bufio.NewReader(conn), &w)
 	conn.Close()
-	if w.Error == nil || !strings.Contains(w.Error.Message, "devdock daemon restart") {
+	if w.Error == nil || !strings.Contains(w.Error.Message, "londok daemon restart") {
 		t.Errorf("protocol mismatch: %+v", w.Error)
 	}
 

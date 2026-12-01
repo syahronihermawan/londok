@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// ProcessID identifies one run of a process definition while DevDock is
+// ProcessID identifies one run of a process definition while Londok is
 // running, in the form "project/workspace/process#run".
 type ProcessID string
 
@@ -14,7 +14,7 @@ func NewProcessID(project, workspace, process string, run int) ProcessID {
 	return ProcessID(fmt.Sprintf("%s/%s/%s#%d", project, workspace, process, run))
 }
 
-// ProcessState is the lifecycle state of an OS process started by DevDock.
+// ProcessState is the lifecycle state of an OS process started by Londok.
 // It says nothing about agent or task state.
 type ProcessState string
 
@@ -23,15 +23,15 @@ const (
 	StateStarting ProcessState = "starting"
 	// StateRunning: the process was launched and has not exited.
 	StateRunning ProcessState = "running"
-	// StateStopping: DevDock asked the process to stop and is waiting for it.
+	// StateStopping: Londok asked the process to stop and is waiting for it.
 	StateStopping ProcessState = "stopping"
-	// StateExited: the process exited with code 0, or exited after DevDock
+	// StateExited: the process exited with code 0, or exited after Londok
 	// asked it to stop (whatever its exit code).
 	StateExited ProcessState = "exited"
 	// StateFailed: the process could not be launched, or exited with a
 	// non-zero code or a signal without being asked to stop.
 	StateFailed ProcessState = "failed"
-	// StateUnknown: DevDock could not confirm that the process stopped.
+	// StateUnknown: Londok could not confirm that the process stopped.
 	StateUnknown ProcessState = "unknown"
 )
 
@@ -69,7 +69,7 @@ type ProcessStatus struct {
 	Mode      Mode
 
 	State ProcessState
-	// PID is the OS process ID. It identifies the process only while DevDock
+	// PID is the OS process ID. It identifies the process only while Londok
 	// owns it; it is never used to find the process again later.
 	PID        int
 	StartedAt  time.Time
@@ -78,7 +78,7 @@ type ProcessStatus struct {
 	ExitCode *int
 	// Signal names the signal that terminated the process, if any.
 	Signal string
-	// StopRequested is true once DevDock has asked the process to stop.
+	// StopRequested is true once Londok has asked the process to stop.
 	StopRequested bool
 	// Err describes a launch failure or an unconfirmed stop.
 	Err string

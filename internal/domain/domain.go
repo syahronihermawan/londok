@@ -1,4 +1,4 @@
-// Package domain defines DevDock's core concepts and their invariants.
+// Package domain defines Londok's core concepts and their invariants.
 //
 // It must not depend on CLI, TUI, configuration encoding, process execution,
 // PTY, agent providers, Git, or storage implementations.
@@ -88,7 +88,7 @@ func (w Workspace) Agent(name string) (AgentDefinition, bool) {
 	return AgentDefinition{}, false
 }
 
-// ProcessDefinition describes a command DevDock can run. It is never a shell
+// ProcessDefinition describes a command Londok can run. It is never a shell
 // command string: Executable and Args are passed to the OS as-is.
 type ProcessDefinition struct {
 	Name       string
@@ -101,7 +101,7 @@ type ProcessDefinition struct {
 	Env       map[string]string
 	Mode      Mode
 	AutoStart bool
-	// NoColor stops DevDock from asking a managed process for colored
+	// NoColor stops Londok from asking a managed process for colored
 	// output (FORCE_COLOR, CLICOLOR_FORCE), for programs that misbehave.
 	NoColor bool
 	// DependsOn names processes of the same workspace that must be ready
@@ -176,7 +176,7 @@ const (
 	RunTimedOut     RunReadiness = "timed out" // its check did not pass in time
 )
 
-// ProcessRuntime is what DevDock does around a process beyond running it:
+// ProcessRuntime is what Londok does around a process beyond running it:
 // waiting for dependencies, checking readiness, and restarting.
 type ProcessRuntime struct {
 	Readiness RunReadiness

@@ -10,8 +10,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Orchestrator is the part of the orchestrator the TUI uses.
@@ -354,7 +354,7 @@ func (m *model) runFooter(w int) string {
 	msg, style := m.message, lipgloss.NewStyle().Foreground(colorGreen)
 	switch {
 	case msg == "":
-		msg, style = "Add dependencies with: devdock task depend <task> --on <task>", faint
+		msg, style = "Add dependencies with: londok task depend <task> --on <task>", faint
 	case m.messageIsErr:
 		style = lipgloss.NewStyle().Foreground(colorRed)
 	}

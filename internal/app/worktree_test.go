@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/git"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/git"
 )
 
 // gitRepo creates a repository with one commit, isolated from the
@@ -80,7 +80,7 @@ func newWorktreeFixture(t *testing.T, repo, root string) *wtFixture {
 	}}
 	f.ws = NewWorkspaceService(projects, sup, Options{
 		LookPath: lookPath, Providers: map[string]AgentProvider{"fake": f.prov},
-		AgentDir: t.TempDir(), HookCommand: []string{"devdock"}, EventPoll: 5 * time.Millisecond, Sessions: f.store,
+		AgentDir: t.TempDir(), HookCommand: []string{"londok"}, EventPoll: 5 * time.Millisecond, Sessions: f.store,
 	})
 	t.Cleanup(func() { f.ws.Shutdown(context.Background()) })
 	f.svc = NewTaskService(f.store, projects, f.ws, TaskOptions{CriterionTimeout: 100 * time.Millisecond, Git: git.Git{}})
@@ -97,7 +97,7 @@ func TestCreateWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPath := filepath.Join(filepath.Dir(repo), "repo.worktrees", "T1-add-login")
-	if plan.Path != wantPath || plan.Branch != "devdock/T1-add-login" || plan.BaseRef != "main" || plan.ReuseBranch || len(plan.BaseCommit) != 40 {
+	if plan.Path != wantPath || plan.Branch != "londok/T1-add-login" || plan.BaseRef != "main" || plan.ReuseBranch || len(plan.BaseCommit) != 40 {
 		t.Errorf("plan = %+v", plan)
 	}
 	if _, err := os.Stat(plan.Path); !os.IsNotExist(err) {
@@ -140,8 +140,8 @@ func TestCreateWorktreeConflictsAndErrors(t *testing.T) {
 	if _, err := f.svc.CreateWorktree(bg, task.ID, "no-such-branch"); err == nil || !strings.Contains(err.Error(), `base "no-such-branch"`) {
 		t.Errorf("bad base = %v", err)
 	}
-	gitRun(t, repo, "branch", "devdock/T1-x")
-	gitRun(t, repo, "worktree", "add", "-q", filepath.Join(t.TempDir(), "elsewhere"), "devdock/T1-x")
+	gitRun(t, repo, "branch", "londok/T1-x")
+	gitRun(t, repo, "worktree", "add", "-q", filepath.Join(t.TempDir(), "elsewhere"), "londok/T1-x")
 	if _, err := f.svc.CreateWorktree(bg, task.ID, ""); err == nil || !strings.Contains(err.Error(), "already checked out") {
 		t.Errorf("branch checked out elsewhere = %v", err)
 	}
@@ -187,7 +187,7 @@ func TestWorkRunsAgentInWorktree(t *testing.T) {
 	if specs := f.launched(); len(specs) != 1 || specs[0].Dir != w.Path {
 		t.Errorf("agent ran in %+v, want %s", specs, w.Path)
 	}
-	if prompt := f.prov.lastPrompt(); !strings.Contains(prompt, "separate Git worktree on branch devdock/T1-t") || !strings.Contains(prompt, "do not merge or push") {
+	if prompt := f.prov.lastPrompt(); !strings.Contains(prompt, "separate Git worktree on branch londok/T1-t") || !strings.Contains(prompt, "do not merge or push") {
 		t.Errorf("prompt:\n%s", prompt)
 	}
 }
@@ -227,21 +227,21 @@ func TestReviewAndRemove(t *testing.T) {
 	if r.CommitsAhead != 1 || !strings.Contains(r.DiffStat, "2 files changed") || len(r.Changes) != 0 {
 		t.Errorf("review = %+v", r)
 	}
-	wantCmds := []string{"git -C " + repo + " switch main", "git -C " + repo + " merge --no-ff devdock/T1-feature"}
+	wantCmds := []string{"git -C " + repo + " switch main", "git -C " + repo + " merge --no-ff londok/T1-feature"}
 	if strings.Join(r.MergeCommands, "\n") != strings.Join(wantCmds, "\n") {
 		t.Errorf("merge commands = %q", r.MergeCommands)
 	}
 	// Review never merges.
-	if n, _ := (git.Git{}).CommitsAhead(bg, repo, "devdock/T1-feature", "main"); n != 0 {
+	if n, _ := (git.Git{}).CommitsAhead(bg, repo, "londok/T1-feature", "main"); n != 0 {
 		t.Error("main changed")
 	}
 
 	// Clean removal keeps the unmerged branch, and says so when asked to delete it.
 	w, err = f.svc.RemoveWorktree(bg, task.ID, false, true)
-	if err == nil || !strings.Contains(err.Error(), "branch devdock/T1-feature was kept") || w.State != domain.WorktreeRemoved {
+	if err == nil || !strings.Contains(err.Error(), "branch londok/T1-feature was kept") || w.State != domain.WorktreeRemoved {
 		t.Fatalf("remove = %+v, %v", w, err)
 	}
-	if ok, _ := (git.Git{}).BranchExists(bg, repo, "devdock/T1-feature"); !ok {
+	if ok, _ := (git.Git{}).BranchExists(bg, repo, "londok/T1-feature"); !ok {
 		t.Error("unmerged branch deleted")
 	}
 	// Review still works from the branch after removal.

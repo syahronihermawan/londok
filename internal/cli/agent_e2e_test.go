@@ -153,7 +153,7 @@ projects:
 	// Ask for permission inside the session, then detach: the TUI shows the
 	// agent waiting for input, separately from the running process.
 	s.send("a")
-	s.waitFor("[devdock] attached", "fake claude: permission-mode=manual")
+	s.waitFor("[londok] attached", "fake claude: permission-mode=manual")
 	s.send("ask\r")
 	s.waitFor("permission?")
 	s.send("\x1d")
@@ -162,7 +162,7 @@ projects:
 	// Approve and finish the turn: back to idle. The subagent event does not
 	// change the state.
 	s.send("a")
-	s.waitFor("[devdock] attached")
+	s.waitFor("[londok] attached")
 	s.send("done\r")
 	s.waitFor("done")
 	s.send("\x1d")
@@ -181,7 +181,7 @@ projects:
 
 	// End the session from inside.
 	s.send("a")
-	s.waitFor("[devdock] attached")
+	s.waitFor("[londok] attached")
 	s.send("quit\r")
 	s.waitFor("claude exited", "stopped") // the agent's state; its process exited cleanly
 
@@ -189,14 +189,14 @@ projects:
 	select {
 	case <-s.exited:
 		if s.exitErr != nil {
-			t.Fatalf("devdock exited with %v", s.exitErr)
+			t.Fatalf("londok exited with %v", s.exitErr)
 		}
 	case <-time.After(20 * time.Second):
-		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
 	}
 
 	// The session's events were recorded through the hook command.
-	files, _ := filepath.Glob(filepath.Join(dir, "state", "devdock", "agents", "app", "dev", "claude", "*.events.jsonl"))
+	files, _ := filepath.Glob(filepath.Join(dir, "state", "londok", "agents", "app", "dev", "claude", "*.events.jsonl"))
 	if len(files) != 1 {
 		t.Fatalf("event files = %v", files)
 	}
@@ -250,14 +250,14 @@ projects:
 	s.waitFor("Workspaces")
 	s.send("3")
 	s.send("a")
-	s.waitFor("[devdock] attached", "initial prompt: Task T1: Add login")
+	s.waitFor("[londok] attached", "initial prompt: Task T1: Add login")
 	s.send("quit\r")
 	s.waitFor("claude exited")
 	s.send("q")
 	select {
 	case <-s.exited:
 	case <-time.After(20 * time.Second):
-		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
 	}
 
 	// A later CLI invocation sees the state change and the linked session,

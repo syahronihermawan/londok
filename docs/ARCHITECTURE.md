@@ -2,7 +2,7 @@
 
 ## 1. Architectural style
 
-DevDock uses a **modular monolith** with explicit boundaries between domain logic, application use cases, presentation, and infrastructure.
+Londok uses a **modular monolith** with explicit boundaries between domain logic, application use cases, presentation, and infrastructure.
 
 It is a single local application, not a distributed system. Avoid microservices, plugin frameworks, and speculative abstractions until a concrete requirement exists.
 
@@ -37,7 +37,7 @@ The diagram shows dependency direction, not a requirement to create an interface
 Current (M17a):
 
 ```text
-cmd/devdock/          entry point: signal-aware context, exit code
+cmd/londok/          entry point: signal-aware context, exit code
 internal/
   domain/             Project, Workspace, ProcessDefinition, Mode, name rules;
                       ProcessID, ProcessState, ProcessStatus, ProcessEvent, LogLine
@@ -63,7 +63,7 @@ internal/
   cli/                Cobra commands; runs the TUI when started without arguments
 ```
 
-Ports are defined in the package that consumes them (`app.Supervisor`, `app.Runtime`), not in a central `ports` package. The daemon (`devdock daemon run`) wires the supervisor and providers into an `app.WorkspaceService` and serves it on a Unix socket; the TUI and CLI wire a `daemon.Client` into the task, orchestration, and project services and hand it to the TUI.
+Ports are defined in the package that consumes them (`app.Supervisor`, `app.Runtime`), not in a central `ports` package. The daemon (`londok daemon run`) wires the supervisor and providers into an `app.WorkspaceService` and serves it on a Unix socket; the TUI and CLI wire a `daemon.Client` into the task, orchestration, and project services and hand it to the TUI.
 
 Ports stay in the consuming package; split packages only when one becomes hard to work in. Keep packages cohesive and avoid empty packages.
 
@@ -79,7 +79,7 @@ A logical grouping of process definitions and runtime process instances. It is n
 
 ### Process
 
-Represents an OS process launched by DevDock. It owns process lifecycle information such as PID, start time, exit code, and runtime state.
+Represents an OS process launched by Londok. It owns process lifecycle information such as PID, start time, exit code, and runtime state.
 
 ### Terminal session
 
@@ -150,7 +150,7 @@ Treat PTY ownership and file-descriptor cleanup as explicit lifecycle concerns.
 
 ## 9. Agent integration
 
-Agent providers translate provider-specific commands, configuration, output, and events into DevDock's application-level model.
+Agent providers translate provider-specific commands, configuration, output, and events into Londok's application-level model.
 
 Start with Claude Code only. Keep provider-specific flags, JSON event schemas, and process details inside `internal/agent/claude`.
 

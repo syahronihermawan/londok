@@ -188,7 +188,7 @@ func TestTaskErrors(t *testing.T) {
 }
 
 // TestTUITaskForm creates a task through the TUI form in a real terminal,
-// where ctrl+s must reach DevDock rather than act as flow control.
+// where ctrl+s must reach Londok rather than act as flow control.
 func TestTUITaskForm(t *testing.T) {
 	cfg := writeTaskConfig(t)
 	s := startTUI(t, cfg, 120, 36)
@@ -208,7 +208,7 @@ func TestTUITaskForm(t *testing.T) {
 	select {
 	case <-s.exited:
 	case <-time.After(20 * time.Second):
-		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
 	}
 	out := taskCLI{t, cfg}.ok("show", "T1")
 	for _, want := range []string{"T1  Ship the form", "From the TUI.", "1. [ ] suite passes (runs tests"} {

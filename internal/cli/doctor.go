@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/helloEmsah/devdock/internal/doctor"
+	"github.com/syahronihermawan/londok/internal/doctor"
 )
 
 func (a *program) newDoctorCommand() *cobra.Command {

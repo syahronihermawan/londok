@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Agent reads an agent as written in the configuration, and whether saving

@@ -11,15 +11,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // ErrNoDaemon is returned by Dial when no daemon answers on the socket.
-var ErrNoDaemon = errors.New("no DevDock daemon is running")
+var ErrNoDaemon = errors.New("no Londok daemon is running")
 
 // ErrLost is returned by calls after the connection to the daemon ended.
-var ErrLost = errors.New("lost the connection to the DevDock daemon")
+var ErrLost = errors.New("lost the connection to the Londok daemon")
 
 // MismatchError is returned when the daemon speaks another protocol version:
 // it cannot be asked anything, but it can be stopped by its PID (see
@@ -30,7 +30,7 @@ type MismatchError struct {
 }
 
 func (e *MismatchError) Error() string {
-	return fmt.Sprintf("the DevDock daemon (%s, protocol %d) does not match this devdock (protocol %d); run 'devdock daemon restart'",
+	return fmt.Sprintf("the Londok daemon (%s, protocol %d) does not match this londok (protocol %d); run 'londok daemon restart'",
 		e.DaemonVersion, e.DaemonProtocol, ProtocolVersion)
 }
 
@@ -72,19 +72,19 @@ func open(path, version string, h hello) (net.Conn, *bufio.Reader, welcome, erro
 		if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
 			return nil, nil, welcome{}, ErrNoDaemon
 		}
-		return nil, nil, welcome{}, fmt.Errorf("connect to the DevDock daemon: %w", err)
+		return nil, nil, welcome{}, fmt.Errorf("connect to the Londok daemon: %w", err)
 	}
 	h.Protocol, h.Version = ProtocolVersion, version
 	conn.SetDeadline(time.Now().Add(callTimeout))
 	if err := json.NewEncoder(conn).Encode(h); err != nil {
 		conn.Close()
-		return nil, nil, welcome{}, fmt.Errorf("connect to the DevDock daemon: %w", err)
+		return nil, nil, welcome{}, fmt.Errorf("connect to the Londok daemon: %w", err)
 	}
 	r := bufio.NewReaderSize(conn, 64<<10)
 	var w welcome
 	if err := readLine(r, &w); err != nil {
 		conn.Close()
-		return nil, nil, welcome{}, fmt.Errorf("connect to the DevDock daemon: %w", err)
+		return nil, nil, welcome{}, fmt.Errorf("connect to the Londok daemon: %w", err)
 	}
 	conn.SetDeadline(time.Time{})
 	if w.Protocol != ProtocolVersion {

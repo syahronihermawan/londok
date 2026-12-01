@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // The run registry lets a daemon find what a previous one left running.
@@ -207,7 +207,7 @@ func (r *Registry) StopOrphans(ctx context.Context) ([]Orphan, error) {
 }
 
 // stopGroup signals a left-behind process group, checking before every
-// signal that its leader is still the recorded process. DevDock starts
+// signal that its leader is still the recorded process. Londok starts
 // every process as a group leader, so its group ID is its PID.
 func stopGroup(ctx context.Context, rec runRecord) error {
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {

@@ -22,9 +22,9 @@ import (
 	"github.com/creack/pty"
 )
 
-// The test binary can run as the devdock CLI itself (mainEnv) so the TUI can
+// The test binary can run as the londok CLI itself (mainEnv) so the TUI can
 // be driven end to end through a real PTY.
-const mainEnv = "DEVDOCK_CLI_MAIN"
+const mainEnv = "LONDOK_CLI_MAIN"
 
 func runMain() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -243,7 +243,7 @@ projects:
 	s.waitFor("started shell", "enter: type", "tty=true size=66x26")
 
 	// Type into it from the pane: every key goes to the program; Ctrl-]
-	// leaves, and q is DevDock's again afterwards.
+	// leaves, and q is Londok's again afterwards.
 	s.send("\r")
 	s.waitFor("TYPING · shell", "TYPING into shell")
 	s.send("hello\r")
@@ -255,7 +255,7 @@ projects:
 
 	// Attach with the whole terminal.
 	s.send("a")
-	s.waitFor("[devdock] attached; press Ctrl-] to detach", "got: hello")
+	s.waitFor("[londok] attached; press Ctrl-] to detach", "got: hello")
 	s.send("again\r")
 	s.waitFor("got: again")
 
@@ -300,15 +300,15 @@ projects:
 
 	// Quit with web still running: choose to stop everything.
 	s.send("q")
-	s.waitFor("Quit DevDock?", "web", "[enter] Leave running and quit", "[s] Stop all and quit")
+	s.waitFor("Quit Londok?", "web", "[enter] Leave running and quit", "[s] Stop all and quit")
 	s.send("s")
 	select {
 	case <-s.exited:
 		if s.exitErr != nil {
-			t.Fatalf("devdock exited with %v\n%s", s.exitErr, s.screen.text())
+			t.Fatalf("londok exited with %v\n%s", s.exitErr, s.screen.text())
 		}
 	case <-time.After(20 * time.Second):
-		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
 	}
 	s.screen.mu.Lock()
 	alt, hidden := s.screen.emu.IsAltScreen(), s.screen.emu.CursorHidden()
@@ -322,7 +322,7 @@ projects:
 }
 
 // Closing the terminal leaves the processes to the daemon, as quitting with
-// "leave running" does; opening DevDock again shows them, and stopping the
+// "leave running" does; opening Londok again shows them, and stopping the
 // daemon stops them.
 func TestTUILeavesProcessesRunningOnHangup(t *testing.T) {
 	cfg := writeWorkspaceConfig(t, helperProc{name: "web", mode: "serve"})
@@ -340,7 +340,7 @@ func TestTUILeavesProcessesRunningOnHangup(t *testing.T) {
 	select {
 	case <-s.exited:
 	case <-time.After(20 * time.Second):
-		t.Fatal("devdock did not exit after hangup")
+		t.Fatal("londok did not exit after hangup")
 	}
 	if err := syscall.Kill(webPID, 0); err != nil {
 		t.Fatalf("web (pid %d) did not keep running: %v", webPID, err)
@@ -349,11 +349,11 @@ func TestTUILeavesProcessesRunningOnHangup(t *testing.T) {
 	again := startTUI(t, cfg, 100, 30)
 	again.waitFor("web", fmt.Sprintf("pid %d", webPID))
 	again.send("q")
-	again.waitFor("Quit DevDock?")
+	again.waitFor("Quit Londok?")
 	again.send("\r")
 	<-again.exited
 
-	if code, out, errOut := run(t, "--config", cfg, "daemon", "stop", "--yes"); code != 0 || !strings.Contains(out, "Stopped the DevDock daemon") {
+	if code, out, errOut := run(t, "--config", cfg, "daemon", "stop", "--yes"); code != 0 || !strings.Contains(out, "Stopped the Londok daemon") {
 		t.Fatalf("daemon stop: %d\n%s%s", code, out, errOut)
 	}
 	if !errors.Is(syscall.Kill(webPID, 0), syscall.ESRCH) {
@@ -418,12 +418,12 @@ projects:
 
 	// Leave both running; the layout is saved and comes back.
 	s.send("q")
-	s.waitFor("Quit DevDock?")
+	s.waitFor("Quit Londok?")
 	s.send("\r")
 	select {
 	case <-s.exited:
 	case <-time.After(20 * time.Second):
-		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
 	}
 	again := startTUI(t, cfg, 120, 36)
 	again.waitFor("ready", "got: hello")
@@ -431,7 +431,7 @@ projects:
 		t.Errorf("the two cells did not come back side by side:\n%s", screen)
 	}
 	again.send("q")
-	again.waitFor("Quit DevDock?")
+	again.waitFor("Quit Londok?")
 	again.send("s")
 	<-again.exited
 }

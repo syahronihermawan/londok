@@ -1,8 +1,8 @@
-// Package claude adapts Claude Code to DevDock's agent model. It is the only
+// Package claude adapts Claude Code to Londok's agent model. It is the only
 // package that knows Claude Code's command-line flags and hook event format.
 //
-// Agent state comes from Claude Code hooks: DevDock passes a --settings JSON
-// object that runs a DevDock command for each hook event, which records the
+// Agent state comes from Claude Code hooks: Londok passes a --settings JSON
+// object that runs a Londok command for each hook event, which records the
 // event's JSON payload. The event names and fields used here were verified
 // against Claude Code VerifiedVersion; see docs/DECISIONS.md (ADR-010).
 package claude
@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Name is the provider name used in configuration.
@@ -29,7 +29,7 @@ const VerifiedVersion = "2.1.311"
 // permission.
 const DefaultPermissionMode = "manual"
 
-// modes lists the --permission-mode values DevDock allows, in order of how
+// modes lists the --permission-mode values Londok allows, in order of how
 // much they allow. bypassPermissions is deliberately absent: it disables all
 // permission checks.
 var modes = []app.PermissionMode{
@@ -49,7 +49,7 @@ var permissionModes = func() []string {
 	return names
 }()
 
-// hookEvents are the hook events DevDock registers.
+// hookEvents are the hook events Londok registers.
 var hookEvents = []string{
 	"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
 	"PermissionRequest", "Notification", "Stop", "SessionEnd",
@@ -141,7 +141,7 @@ func Validate(def domain.AgentDefinition) error {
 
 // Launch builds the arguments for an interactive session. It never passes
 // flags that bypass permissions, and never uses Claude Code's own background
-// session or tmux features: DevDock owns the session's lifecycle.
+// session or tmux features: Londok owns the session's lifecycle.
 func (p Provider) Launch(def domain.AgentDefinition, req app.LaunchRequest) (app.AgentLaunch, error) {
 	if err := Validate(def); err != nil {
 		return app.AgentLaunch{}, err
@@ -172,9 +172,9 @@ func (p Provider) Launch(def domain.AgentDefinition, req app.LaunchRequest) (app
 			args = append(args, "--max-budget-usd", strconv.FormatFloat(def.MaxBudgetUSD, 'f', -1, 64))
 		}
 	}
-	// A resumed conversation runs with these settings, so DevDock's hooks
+	// A resumed conversation runs with these settings, so Londok's hooks
 	// record it even if another program started it; a fork gets the ID
-	// DevDock chose. Verified with Claude Code 2.1.311 (ADR-030).
+	// Londok chose. Verified with Claude Code 2.1.311 (ADR-030).
 	launched := sessionID
 	switch {
 	case req.Resume == "":
@@ -230,7 +230,7 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// hookPayload holds the fields DevDock reads from a hook event. Other fields
+// hookPayload holds the fields Londok reads from a hook event. Other fields
 // are ignored, so additions in later Claude Code versions are harmless.
 type hookPayload struct {
 	Event     string `json:"hook_event_name"`

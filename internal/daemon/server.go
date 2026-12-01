@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Server answers clients on behalf of a WorkspaceService.
@@ -105,7 +105,7 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) {
 	enc := json.NewEncoder(conn)
 	if h.Protocol != ProtocolVersion {
 		enc.Encode(welcome{Protocol: ProtocolVersion, Version: s.Version, Error: &wireError{Message: fmt.Sprintf(
-			"the DevDock daemon (%s, protocol %d) does not match this client (%s, protocol %d); run 'devdock daemon restart'",
+			"the Londok daemon (%s, protocol %d) does not match this client (%s, protocol %d); run 'londok daemon restart'",
 			s.Version, ProtocolVersion, h.Version, h.Protocol)}})
 		return
 	}

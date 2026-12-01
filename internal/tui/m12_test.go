@@ -10,8 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 func TestAddAgentForm(t *testing.T) {
@@ -201,7 +201,7 @@ func TestNotifications(t *testing.T) {
 	collect(m.refreshAgents())
 	svc.agents = []domain.AgentStatus{waiting}
 	collect(m.refreshAgents())
-	if len(n.got) != 1 || n.got[0] != "DevDock: claude is waiting for input: lib/dev: Bash needs permission" {
+	if len(n.got) != 1 || n.got[0] != "Londok: claude is waiting for input: lib/dev: Bash needs permission" {
 		t.Errorf("desktop = %v", n.got)
 	}
 	// A headless session ends.
@@ -222,7 +222,7 @@ func TestNotifications(t *testing.T) {
 	crashed.State, crashed.ExitCode = domain.StateFailed, new(int)
 	*crashed.ExitCode = 2
 	collect(m.handleEvent(domain.ProcessEvent{Type: domain.EventState, ID: web.ID, Status: crashed}))
-	if len(n.got) != 3 || n.got[2] != "DevDock: web crashed: app/dev: exit 2" {
+	if len(n.got) != 3 || n.got[2] != "Londok: web crashed: app/dev: exit 2" {
 		t.Errorf("crash = %v", n.got)
 	}
 	stopped := running("app", "dev", "web", 2, domain.ModeManaged)
@@ -330,7 +330,7 @@ func TestMouse(t *testing.T) {
 		t.Error("click on Output did not switch")
 	}
 	// Header tabs switch views.
-	tasksX := len(" ◆ devdock ") + 1 + len(" Workspaces ") + 1
+	tasksX := len(" ◆ londok ") + 1 + len(" Workspaces ") + 1
 	m.Update(click(tasksX, 0))
 	if m.view != viewTasks {
 		t.Errorf("click on Tasks: view %d", m.view)
@@ -378,7 +378,7 @@ func TestThemeSetting(t *testing.T) {
 	if colorAccent != darkPalette.accent {
 		t.Error("a fixed dark theme followed the terminal")
 	}
-	if darkPalette.accent != lightPalette.accent && !strings.HasPrefix(ansi.Strip(logo()), " ◆ devdock") {
+	if darkPalette.accent != lightPalette.accent && !strings.HasPrefix(ansi.Strip(logo()), " ◆ londok") {
 		t.Errorf("logo = %q", ansi.Strip(logo()))
 	}
 }

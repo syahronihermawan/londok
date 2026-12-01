@@ -14,8 +14,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // maxFileSize bounds the files read, so a huge or odd file cannot stall the UI.

@@ -1,4 +1,4 @@
-// Command devdock is the DevDock CLI.
+// Command londok is the Londok CLI.
 package main
 
 import (
@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/helloEmsah/devdock/internal/cli"
+	"github.com/syahronihermawan/londok/internal/cli"
 )
 
 func main() {

@@ -13,9 +13,9 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/terminal"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/terminal"
 )
 
 type fakeSub struct{ ch chan domain.ProcessEvent }
@@ -420,7 +420,7 @@ func TestQuitDialog(t *testing.T) {
 	m := newTestModel(t, svc)
 
 	press(m, keyCtrlC)
-	if m.quit != quitConfirm || !strings.Contains(m.render(), "Quit DevDock?") || !strings.Contains(m.render(), "[enter] Leave running and quit") ||
+	if m.quit != quitConfirm || !strings.Contains(m.render(), "Quit Londok?") || !strings.Contains(m.render(), "[enter] Leave running and quit") ||
 		!strings.Contains(m.render(), "[s] Stop all and quit") {
 		t.Fatalf("dialog not shown:\n%s", m.render())
 	}

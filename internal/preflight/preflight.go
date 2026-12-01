@@ -28,7 +28,7 @@ func CheckDir(path string) error {
 // ResolveExecutable returns the path os/exec will run for executable when
 // started from workingDir. A name containing a slash is a path, relative to
 // workingDir unless absolute; any other name is looked up with lookPath,
-// which searches DevDock's own PATH.
+// which searches Londok's own PATH.
 func ResolveExecutable(executable, workingDir string, lookPath func(string) (string, error)) (string, error) {
 	if !strings.Contains(executable, "/") {
 		return lookPath(executable)

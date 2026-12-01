@@ -1,4 +1,4 @@
-// Package git runs the Git command line for DevDock's worktree features.
+// Package git runs the Git command line for Londok's worktree features.
 //
 // Every command runs as "git -C <dir> <args...>" from an argument list, never
 // through a shell. Commands that only read use GIT_OPTIONAL_LOCKS=0 so they do
@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Git runs the git executable.

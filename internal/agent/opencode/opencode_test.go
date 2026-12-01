@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 func def(mode domain.Mode, tools ...string) domain.AgentDefinition {
@@ -110,7 +110,7 @@ func TestRefused(t *testing.T) {
 
 func launch(t *testing.T, d domain.AgentDefinition, prompt string, prep prepared) (app.AgentLaunch, map[string]any) {
 	t.Helper()
-	l, err := Provider{}.Launch(d, app.LaunchRequest{SessionID: "devdock-id", EventsPath: "/state/a b/x.events.jsonl", Dir: "/state/a b", Prompt: prompt, Prepared: prep})
+	l, err := Provider{}.Launch(d, app.LaunchRequest{SessionID: "londok-id", EventsPath: "/state/a b/x.events.jsonl", Dir: "/state/a b", Prompt: prompt, Prepared: prep})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestRisks(t *testing.T) {
 	}
 }
 
-// recorded parses events DevDock's plugin recorded from a real opencode
+// recorded parses events Londok's plugin recorded from a real opencode
 // session.
 func recorded(t *testing.T, name string) []domain.AgentEvent {
 	t.Helper()
@@ -287,7 +287,7 @@ func recorded(t *testing.T, name string) []domain.AgentEvent {
 	return events
 }
 
-// replay applies events as DevDock does: the first main session's ID is
+// replay applies events as Londok does: the first main session's ID is
 // adopted, and other sessions' and subagents' events are ignored.
 func replay(mode domain.Mode, events []domain.AgentEvent) (states []domain.AgentState, denied []string) {
 	state, session := domain.AgentStarting, ""
@@ -354,12 +354,12 @@ func TestRecordedSubagent(t *testing.T) {
 }
 
 // Listing agents uses the agent's env, so a second configuration directory
-// lists its own agents, without DevDock's variables.
+// lists its own agents, without Londok's variables.
 func TestProviderAgentsEnv(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "opencode")
 	script := "#!/bin/sh\n" +
-		"[ -n \"$OPENCODE_CONFIG_CONTENT$DEVDOCK_AGENT_EVENTS\" ] && exit 3\n" +
+		"[ -n \"$OPENCODE_CONFIG_CONTENT$LONDOK_AGENT_EVENTS\" ] && exit 3\n" +
 		"printf '%s (primary)\\n[]\\n' \"$OPENCODE_CONFIG_DIR\"\n"
 	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
 		t.Fatal(err)

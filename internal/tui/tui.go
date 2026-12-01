@@ -1,4 +1,4 @@
-// Package tui implements DevDock's interactive terminal UI with Bubble Tea.
+// Package tui implements Londok's interactive terminal UI with Bubble Tea.
 //
 // All state lives in the model and changes only in Update. Blocking work
 // (starting and stopping processes) runs in tea.Cmds, and supervisor events
@@ -22,9 +22,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/terminal"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/terminal"
 )
 
 // Service is the part of the application layer the TUI uses.
@@ -41,7 +41,7 @@ type Service interface {
 	WriteTerminal(id domain.ProcessID, p []byte) error
 	StartAgent(ctx context.Context, project, workspace, agent string, opts app.StartOptions) (domain.AgentID, error)
 	Agents() []domain.AgentStatus
-	// Runtime is what DevDock does around each process (readiness,
+	// Runtime is what Londok does around each process (readiness,
 	// restarts), keyed by "project/workspace/process".
 	Runtime() map[string]domain.ProcessRuntime
 	CancelRestart(project, workspace, process string) bool
@@ -61,7 +61,7 @@ type Options struct {
 	ProjectManager ProjectManager
 	// ConfigPath is the configuration file, named in hints.
 	ConfigPath string
-	// WorkDir is where DevDock was opened, suggested for a new project.
+	// WorkDir is where Londok was opened, suggested for a new project.
 	WorkDir string
 	// Shell is the starter workspace's shell for new projects.
 	Shell string
@@ -608,7 +608,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.quit == quitStopping {
 			return m, nil
 		}
-		m.setMessage("lost the connection to the DevDock daemon; quit and open DevDock again", true)
+		m.setMessage("lost the connection to the Londok daemon; quit and open Londok again", true)
 
 	case depsNeededMsg:
 		row, e := msg.row, msg.entry
@@ -1291,7 +1291,7 @@ func (c *attachCommand) Run() error {
 	}
 	// Start from a clean screen; full-screen programs switch to the
 	// alternate screen themselves via the session's initial bytes.
-	fmt.Fprintf(out, "\x1b[2J\x1b[H\x1b[2m[devdock] attached; press %s to detach\x1b[0m\r\n", terminal.DetachKeyName)
+	fmt.Fprintf(out, "\x1b[2J\x1b[H\x1b[2m[londok] attached; press %s to detach\x1b[0m\r\n", terminal.DetachKeyName)
 	var err error
 	c.result, err = terminal.Attach(c.ctx, in, out, c.sess)
 	return err

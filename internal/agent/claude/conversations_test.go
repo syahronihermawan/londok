@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 const (
@@ -40,7 +40,7 @@ func TestConversations(t *testing.T) {
 		os.Chtimes(path, now.Add(-age), now.Add(-age))
 	}
 	write(idNamed, time.Hour,
-		`{"type":"custom-title","customTitle":"Devdock"}`,
+		`{"type":"custom-title","customTitle":"Londok"}`,
 		`{"type":"user","message":{"role":"user","content":"Coba kamu pahami codebase ini"}}`)
 	write(idList, 2*time.Hour,
 		`{"type":"mode","mode":"normal"}`,
@@ -69,7 +69,7 @@ func TestConversations(t *testing.T) {
 		t.Fatalf("ids = %q, want %q (newest first, without the empty one)", ids, want)
 	}
 	long := strings.TrimSpace(strings.Repeat("long ", 16))
-	if want := []string{"Devdock", "fix the login redirect [31m", long[:79] + "…", ""}; !slices.Equal(titles, want) {
+	if want := []string{"Londok", "fix the login redirect [31m", long[:79] + "…", ""}; !slices.Equal(titles, want) {
 		t.Errorf("titles = %q\nwant     %q", titles, want)
 	}
 	if got[0].Size == 0 || !got[0].UpdatedAt.Before(now) {
@@ -83,8 +83,8 @@ func TestConversations(t *testing.T) {
 	}
 }
 
-// A resumed session continues the conversation under DevDock's hooks; a
-// fork continues a copy under the ID DevDock chose.
+// A resumed session continues the conversation under Londok's hooks; a
+// fork continues a copy under the ID Londok chose.
 func TestLaunchResume(t *testing.T) {
 	req := app.LaunchRequest{SessionID: "new-id", Hook: []string{"hook"}, Resume: idNamed}
 	launch, err := Provider{}.Launch(domain.AgentDefinition{}, req)

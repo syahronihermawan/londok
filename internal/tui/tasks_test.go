@@ -12,8 +12,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 type fakeTasks struct {
@@ -74,7 +74,7 @@ func (f *fakeTasks) Work(_ context.Context, id domain.TaskID, size domain.Termin
 
 func (f *fakeTasks) PlanWorktree(_ context.Context, id domain.TaskID, base string) (app.WorktreePlan, error) {
 	f.record(fmt.Sprintf("plan %s", id))
-	return app.WorktreePlan{Path: "/r.worktrees/T1-add-login", Branch: "devdock/T1-add-login", BaseRef: "main"}, nil
+	return app.WorktreePlan{Path: "/r.worktrees/T1-add-login", Branch: "londok/T1-add-login", BaseRef: "main"}, nil
 }
 
 func (f *fakeTasks) CreateWorktree(_ context.Context, id domain.TaskID, base string) (domain.Worktree, error) {
@@ -257,13 +257,13 @@ func TestTaskWorktree(t *testing.T) {
 	// g plans, shows the plan, and creates only after y.
 	run(t, m, press(m, char('g')))
 	view := ansi.Strip(m.render())
-	for _, want := range []string{"Create a worktree for T1?", "path:   /r.worktrees/T1-add-login", "branch: devdock/T1-add-login (from main)"} {
+	for _, want := range []string{"Create a worktree for T1?", "path:   /r.worktrees/T1-add-login", "branch: londok/T1-add-login (from main)"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("popup missing %q:\n%s", want, view)
 		}
 	}
 	tasks.reviews = map[domain.TaskID]app.WorktreeReview{1: {
-		Worktree: domain.Worktree{TaskID: 1, Path: "/r.worktrees/T1-add-login", Branch: "devdock/T1-add-login", BaseRef: "main", State: domain.WorktreeActive},
+		Worktree: domain.Worktree{TaskID: 1, Path: "/r.worktrees/T1-add-login", Branch: "londok/T1-add-login", BaseRef: "main", State: domain.WorktreeActive},
 		Changes:  []domain.FileChange{{Code: " M", Path: "app.go"}}, CommitsAhead: 2,
 	}}
 	cmd := press(m, char('y'))
@@ -271,7 +271,7 @@ func TestTaskWorktree(t *testing.T) {
 	_, follow := m.Update(msg)
 	runBatch(t, m, follow)
 	view = ansi.Strip(m.render())
-	for _, want := range []string{"branch devdock/T1-add-login from main", "/r.worktrees/T1-add-login", "2 commits on the branch · 1 uncommitted changes"} {
+	for _, want := range []string{"branch londok/T1-add-login from main", "/r.worktrees/T1-add-login", "2 commits on the branch · 1 uncommitted changes"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}
@@ -349,7 +349,7 @@ func TestTasksHideClosedAndDelete(t *testing.T) {
 
 func TestTaskDiff(t *testing.T) {
 	tasks := &fakeTasks{list: sampleTasks(), diffs: map[domain.TaskID]app.WorktreeDiff{1: {
-		Worktree:  domain.Worktree{Branch: "devdock/T1-add-login", BaseCommit: "0123456789abcdef", Path: "/r.worktrees/T1", State: domain.WorktreeActive},
+		Worktree:  domain.Worktree{Branch: "londok/T1-add-login", BaseCommit: "0123456789abcdef", Path: "/r.worktrees/T1", State: domain.WorktreeActive},
 		Committed: "diff --git a/x b/x\n@@ -1 +1 @@\n-old\n+new\x1b[31m\n",
 		Untracked: []string{"notes.md"},
 		Truncated: true,
@@ -361,7 +361,7 @@ func TestTaskDiff(t *testing.T) {
 	}
 	raw := m.render()
 	view := ansi.Strip(raw)
-	for _, want := range []string{"T1 diff · Add login", "Committed on devdock/T1-add-login since 0123456789", "-old", "+new",
+	for _, want := range []string{"T1 diff · Add login", "Committed on londok/T1-add-login since 0123456789", "-old", "+new",
 		"Not committed yet, in /r.worktrees/T1", "nothing", "New files not added yet", "+ notes.md", "longer than shown"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("diff missing %q:\n%s", want, view)

@@ -12,8 +12,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // TaskEditor creates and edits tasks from the TUI.
@@ -434,7 +434,7 @@ var taskFieldHints = map[int]string{
 	fieldTitle:       "The agent receives the title and the description as its prompt.",
 	fieldDescription: "Say the goal, the limits (what not to change or run), and what you expect back.",
 	fieldCriteria: "Criteria are conditions for done that you check after reviewing the work (1-9 in the Tasks view), " +
-		"not questions for the agent. " + criterionRunPrefix + "<process> <text> has DevDock run a workspace process instead, " +
+		"not questions for the agent. " + criterionRunPrefix + "<process> <text> has Londok run a workspace process instead, " +
 		"passed when it exits 0, for example: " + criterionRunPrefix + "test Tests pass",
 	fieldAssignee: "A headless agent runs without a terminal: give it the tools it needs in advance.",
 	fieldDeps:     "Tasks that must be completed before this one can start, as T1, T2.",

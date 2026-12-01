@@ -88,7 +88,7 @@ const (
 	// ReadyNeedsAttention: starting or running an agent failed; the user
 	// decides what to do. Orchestration never retries.
 	ReadyNeedsAttention Readiness = "needs_attention"
-	// ReadyInProgress: the task is in progress without a DevDock agent
+	// ReadyInProgress: the task is in progress without a Londok agent
 	// session, for example because the user works on it directly.
 	ReadyInProgress Readiness = "in_progress"
 	// ReadyClosed: completed, failed, or cancelled.

@@ -9,12 +9,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // p sends one line to a running agent, pasted and followed by Enter, and
-// every key goes into the line, even DevDock's own.
+// every key goes into the line, even Londok's own.
 func TestPromptSendsALine(t *testing.T) {
 	proc := running("lib", "dev", "claude", 1, domain.ModeInteractive)
 	svc := &fakeService{
@@ -31,7 +31,7 @@ func TestPromptSendsALine(t *testing.T) {
 	}
 	typeText(m, "quit? m")
 	if m.quit != quitNone || m.popup != nil {
-		t.Fatal("a key in the prompt reached DevDock")
+		t.Fatal("a key in the prompt reached Londok")
 	}
 	m.Update(tea.PasteMsg{Content: " now"})
 	press(m, keyEnter)
@@ -90,7 +90,7 @@ func TestPromptNeedsARunningInteractiveProcess(t *testing.T) {
 	}
 }
 
-// Keys DevDock uses everywhere (q, ?, m) can be typed into the filter.
+// Keys Londok uses everywhere (q, ?, m) can be typed into the filter.
 func TestFilterTakesGlobalKeys(t *testing.T) {
 	m := newTestModel(t, &fakeService{})
 	press(m, char('/'))

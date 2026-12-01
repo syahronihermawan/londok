@@ -16,11 +16,11 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
-	"github.com/helloEmsah/devdock/internal/agent"
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/config"
-	"github.com/helloEmsah/devdock/internal/detect"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/agent"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/config"
+	"github.com/syahronihermawan/londok/internal/detect"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // The workspace, process, and agent commands change the config file through
@@ -71,7 +71,7 @@ func (a *program) newWorkspaceAddCommand() *cobra.Command {
 		Long: `Add a workspace to a project. It starts with a shell, the editor nvim and the
 Git tool lazygit as interactive processes if they are installed (unless
 --no-tools), and, unless --no-agent, a Claude Code agent whose permission
-prompts you answer. Add processes with devdock process add.`,
+prompts you answer. Add processes with londok process add.`,
 		Args: usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.withProjects(cmd, func(svc *app.ProjectService, _ *config.Config) error {
@@ -125,7 +125,7 @@ type processFlags struct {
 
 func (f *processFlags) register(cmd *cobra.Command, edit bool) {
 	fl := cmd.Flags()
-	fl.StringVar(&f.mode, "mode", "managed", "managed (output shown by DevDock) or interactive (you attach to it)")
+	fl.StringVar(&f.mode, "mode", "managed", "managed (output shown by Londok) or interactive (you attach to it)")
 	fl.StringVar(&f.dir, "dir", "", "working directory: relative to the project root, absolute, or ~/...")
 	fl.StringArrayVar(&f.env, "env", nil, "set an environment variable, as KEY=VALUE (repeatable)")
 	fl.BoolVar(&f.autoStart, "auto-start", false, "start with the workspace")
@@ -138,7 +138,7 @@ func (f *processFlags) register(cmd *cobra.Command, edit bool) {
 		fl.StringArrayVar(&f.unsetEnv, "unset-env", nil, "remove an environment variable (repeatable)")
 		fl.StringVar(&f.name, "name", "", "rename the process")
 	} else {
-		fl.StringVar(&f.script, "script", "", "start from a script of the project (see devdock process suggest)")
+		fl.StringVar(&f.script, "script", "", "start from a script of the project (see londok process suggest)")
 	}
 }
 
@@ -223,10 +223,10 @@ shell: its words are passed as they are. To use shell features such as && or
 pipes, run a shell explicitly: -- bash -c "pnpm build && pnpm preview".
 
 With --script, the process is made from one of the project's scripts (see
-devdock process suggest); the name defaults to the script's.`,
-		Example: `  devdock process add shop dev web --ready "log ready in" -- pnpm run dev --port 5007
-  devdock process add shop dev api --depends-on db --restart on-failure -- go run ./cmd/api
-  devdock process add shop dev --script test`,
+londok process suggest); the name defaults to the script's.`,
+		Example: `  londok process add shop dev web --ready "log ready in" -- pnpm run dev --port 5007
+  londok process add shop dev api --depends-on db --restart on-failure -- go run ./cmd/api
+  londok process add shop dev --script test`,
 		Args: usageArgs(cobra.MinimumNArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			names, command := dashArgs(cmd, args)
@@ -242,7 +242,7 @@ devdock process suggest); the name defaults to the script's.`,
 						return s.Spec.Name == f.script || (len(s.Spec.Args) > 0 && s.Spec.Args[len(s.Spec.Args)-1] == f.script)
 					})
 					if i < 0 {
-						return fmt.Errorf("no script %q to add in %s/%s (see devdock process suggest %s %s)", f.script, project, ws, project, ws)
+						return fmt.Errorf("no script %q to add in %s/%s (see londok process suggest %s %s)", f.script, project, ws, project, ws)
 					}
 					spec = svc.Suggestions(project, ws)[i].Spec
 				}
@@ -286,8 +286,8 @@ command after --. Clear a list with an empty value, as in --depends-on "".
 
 The process's entry in the config file is rewritten: comments above it are
 kept, comments inside it are dropped.`,
-		Example: `  devdock process edit shop dev web --restart on-failure
-  devdock process edit shop dev web -- pnpm run dev --host`,
+		Example: `  londok process edit shop dev web --restart on-failure
+  londok process edit shop dev web -- pnpm run dev --host`,
 		Args: usageArgs(cobra.MinimumNArgs(3)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			names, command := dashArgs(cmd, args)
@@ -347,7 +347,7 @@ func (a *program) newProcessSuggestCommand() *cobra.Command {
 		Short: "List processes found in the project's scripts",
 		Long: `List processes found in the project's package.json scripts and Makefile
 targets, leaving out commands the workspace already runs. Add one with
-devdock process add <project> <workspace> --script <name>.`,
+londok process add <project> <workspace> --script <name>.`,
 		Args: usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.withProjects(cmd, func(svc *app.ProjectService, _ *config.Config) error {
@@ -586,9 +586,9 @@ advance. Settings that let the agent do more without asking (acceptEdits,
 auto, unrestricted Bash or bash) are confirmed: on a terminal you are asked,
 and scripts must pass --yes. Modes that skip all permission checks are never
 allowed.`,
-		Example: `  devdock agent add shop dev reviewer --permission-mode plan
-  devdock agent add shop dev fixer --headless --tools Read,Grep,Edit --budget 0.50
-  devdock agent add shop dev oc --provider opencode --model opencode/deepseek-v4.1-flash-free --provider-agent plan`,
+		Example: `  londok agent add shop dev reviewer --permission-mode plan
+  londok agent add shop dev fixer --headless --tools Read,Grep,Edit --budget 0.50
+  londok agent add shop dev oc --provider opencode --model opencode/deepseek-v4.1-flash-free --provider-agent plan`,
 		Args: usageArgs(cobra.ExactArgs(3)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.withProjects(cmd, func(svc *app.ProjectService, _ *config.Config) error {
@@ -618,8 +618,8 @@ func (a *program) newAgentEditCommand() *cobra.Command {
 		Short: "Change an agent",
 		Long: `Change an agent. Only the flags you give change anything. Settings that let the
 agent do more without asking than before are confirmed, as for agent add.`,
-		Example: `  devdock agent edit shop dev fixer --budget 2
-  devdock agent edit shop dev claude --permission-mode acceptEdits --yes`,
+		Example: `  londok agent edit shop dev fixer --budget 2
+  londok agent edit shop dev claude --permission-mode acceptEdits --yes`,
 		Args: usageArgs(cobra.ExactArgs(3)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.withProjects(cmd, func(svc *app.ProjectService, _ *config.Config) error {

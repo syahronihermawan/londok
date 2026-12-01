@@ -10,8 +10,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // The prompt composer (p) sends a message to a running shell or agent
@@ -103,7 +103,7 @@ func (m *model) handlePromptMsg(msg tea.Msg) tea.Cmd {
 // openPromptEditor hands the terminal to the user's editor with the message
 // so far; the composer gets the edited text back, to send with enter.
 func (m *model) openPromptEditor() tea.Cmd {
-	f, err := os.CreateTemp("", "devdock-message-*.md")
+	f, err := os.CreateTemp("", "londok-message-*.md")
 	if err != nil {
 		m.setMessage("editor: "+err.Error(), true)
 		return nil

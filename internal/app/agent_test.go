@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // fakeProvider records what it was asked to launch and parses events of the
@@ -148,7 +148,7 @@ func newAgentService(t *testing.T, sup Supervisor, prov *fakeProvider, agents ..
 		StartupGrace: 10 * time.Millisecond,
 		Providers:    map[string]AgentProvider{"fake": prov},
 		AgentDir:     filepath.Join(t.TempDir(), "agents"),
-		HookCommand:  []string{"/bin/devdock", "internal", "agent-hook"},
+		HookCommand:  []string{"/bin/londok", "internal", "agent-hook"},
 		EventPoll:    5 * time.Millisecond,
 	})
 	t.Cleanup(func() { svc.Shutdown(context.Background()) })
@@ -198,7 +198,7 @@ func TestAgentLifecycle(t *testing.T) {
 		t.Errorf("session id %q is not a v4 UUID", sid)
 	}
 	events := prov.eventsPath()
-	if want := []string{"/bin/devdock", "internal", "agent-hook", "--events", events}; !slices.Equal(prov.hook, want) {
+	if want := []string{"/bin/londok", "internal", "agent-hook", "--events", events}; !slices.Equal(prov.hook, want) {
 		t.Errorf("hook = %q", prov.hook)
 	}
 	if spec.Mode != domain.ModeInteractive || spec.Executable != "/usr/bin/fakeagent" || spec.Dir != dir ||
@@ -376,7 +376,7 @@ func TestStartWorkspaceWithAgents(t *testing.T) {
 	svc := NewWorkspaceService(projects, sup, Options{
 		LookPath: lookPath, StartupGrace: 10 * time.Millisecond,
 		Providers: map[string]AgentProvider{"fake": prov},
-		AgentDir:  t.TempDir(), HookCommand: []string{"devdock"}, EventPoll: 5 * time.Millisecond,
+		AgentDir:  t.TempDir(), HookCommand: []string{"londok"}, EventPoll: 5 * time.Millisecond,
 	})
 	defer svc.Shutdown(context.Background())
 
@@ -393,7 +393,7 @@ func TestStartWorkspaceWithAgents(t *testing.T) {
 
 	sup2 := &fakeSupervisor{}
 	svc2 := NewWorkspaceService(projects, sup2, Options{LookPath: lookPath, StartupGrace: 10 * time.Millisecond,
-		Providers: map[string]AgentProvider{"fake": prov}, AgentDir: t.TempDir(), HookCommand: []string{"devdock"}})
+		Providers: map[string]AgentProvider{"fake": prov}, AgentDir: t.TempDir(), HookCommand: []string{"londok"}})
 	defer svc2.Shutdown(context.Background())
 	res, err = svc2.StartWorkspace(context.Background(), "app", "dev", StartOptions{SkipInteractive: true})
 	if err != nil || !slices.Equal(res.SkippedInteractive, []string{"claude"}) || sup2.callLog() != "start web" {
@@ -406,7 +406,7 @@ func TestStartWorkspaceWithAgents(t *testing.T) {
 	projects[0].Workspaces[0].Agents = []domain.AgentDefinition{broken}
 	sup3 := &fakeSupervisor{}
 	svc3 := NewWorkspaceService(projects, sup3, Options{LookPath: lookPath, Providers: map[string]AgentProvider{"fake": prov},
-		AgentDir: t.TempDir(), HookCommand: []string{"devdock"}})
+		AgentDir: t.TempDir(), HookCommand: []string{"londok"}})
 	defer svc3.Shutdown(context.Background())
 	var perr *PreflightError
 	if _, err := svc3.StartWorkspace(context.Background(), "app", "dev", StartOptions{}); !errors.As(err, &perr) || sup3.callLog() != "" {
@@ -651,7 +651,7 @@ func TestAgentEnv(t *testing.T) {
 	sup = &envSupervisor{fakeSupervisor: &fakeSupervisor{}}
 	svc = newAgentService(t, sup, &fakeProvider{}, def)
 	_, err := svc.StartAgent(bg, "app", "dev", "personal", StartOptions{})
-	if err == nil || !strings.Contains(err.Error(), "env A is set by DevDock for the fake provider") {
+	if err == nil || !strings.Contains(err.Error(), "env A is set by Londok for the fake provider") {
 		t.Errorf("err = %v", err)
 	}
 	if len(sup.calls) != 0 {
