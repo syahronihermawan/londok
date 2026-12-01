@@ -9,7 +9,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/helloEmsah/devdock/internal/app"
 	"github.com/helloEmsah/devdock/internal/domain"
 )
 
@@ -172,18 +171,6 @@ func stateLook(st domain.ProcessStatus, started bool) (string, string, color.Col
 	default:
 		return "?", string(st.State), colorMagenta
 	}
-}
-
-func processDetail(st domain.ProcessStatus, started bool) string {
-	switch {
-	case !started:
-		return ""
-	case st.State.Terminal():
-		return app.DescribeExit(st)
-	case st.PID > 0:
-		return fmt.Sprintf("pid %d", st.PID)
-	}
-	return ""
 }
 
 func (m *model) quitDialog() string {

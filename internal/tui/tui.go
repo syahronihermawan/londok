@@ -1093,13 +1093,6 @@ func (m *model) hasWorkspace(row wsRow) bool {
 	return true
 }
 
-func (m *model) configName() string {
-	if m.configPath == "" {
-		return "the config file"
-	}
-	return m.configPath
-}
-
 func clamp(v, lo, hi int) int {
 	return max(lo, min(v, hi))
 }

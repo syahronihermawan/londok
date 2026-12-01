@@ -357,7 +357,7 @@ func TestWorkspaceStartInOrder(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "crashed")
 	cfg := writeWorkspaceConfig(t,
 		helperProc{name: "web", mode: "serve", extra: "            depends_on: [api]\n"},
-		helperProc{name: "api", mode: "crash-once", extra: fmt.Sprintf("            depends_on: [db]\n            ready: {log: ready}\n            restart: on-failure\n")},
+		helperProc{name: "api", mode: "crash-once", extra: "            depends_on: [db]\n            ready: {log: ready}\n            restart: on-failure\n"},
 		helperProc{name: "db", mode: "listen", extra: fmt.Sprintf("            ready: {port: %d, timeout: 10s}\n", port)},
 	)
 	src, _ := os.ReadFile(cfg)
