@@ -16,7 +16,7 @@ import (
 // maxHookPayload bounds one hook event read from stdin.
 const maxHookPayload = 1 << 20
 
-// newInternalCommand returns commands DevDock runs itself; they are hidden
+// newInternalCommand returns commands Londok runs itself; they are hidden
 // from help.
 func newInternalCommand() *cobra.Command {
 	var events string
@@ -28,20 +28,20 @@ func newInternalCommand() *cobra.Command {
 		// always succeeds and only reports problems on stderr.
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := recordHookEvent(cmd.InOrStdin(), events); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "devdock agent-hook: %v\n", err)
+				fmt.Fprintf(cmd.ErrOrStderr(), "londok agent-hook: %v\n", err)
 			}
 			return nil
 		},
 	}
-	hook.Flags().StringVar(&events, "events", "", "event file created by DevDock")
+	hook.Flags().StringVar(&events, "events", "", "event file created by Londok")
 
-	internal := newGroupCommand("internal", "Commands used by DevDock itself", hook)
+	internal := newGroupCommand("internal", "Commands used by Londok itself", hook)
 	internal.Hidden = true
 	return internal
 }
 
 // recordHookEvent appends one JSON object from r as a single line to path.
-// The file must already exist: only DevDock creates event files, so a stale
+// The file must already exist: only Londok creates event files, so a stale
 // or forged hook cannot create files elsewhere.
 func recordHookEvent(r io.Reader, path string) error {
 	if !filepath.IsAbs(path) || !strings.HasSuffix(path, ".events.jsonl") {

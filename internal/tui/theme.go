@@ -14,7 +14,7 @@ type palette struct {
 	accent, green, yellow, red, magenta, cyan, muted, border, selection, base color.Color
 }
 
-// DevDock's palettes: teal on a dark or a light background.
+// Londok's palettes: teal on a dark or a light background.
 var (
 	darkPalette = palette{
 		accent: lipgloss.Color("#2dd4bf"), green: lipgloss.Color("#4ade80"), yellow: lipgloss.Color("#facc15"),
@@ -110,9 +110,9 @@ func selectLine(s string, width int, focused bool) string {
 	return selected.Render(s + strings.Repeat(" ", max(width-lipgloss.Width(s), 0)))
 }
 
-// logo is DevDock's name as the header shows it.
+// logo is Londok's name as the header shows it.
 func logo() string {
-	return lipgloss.NewStyle().Background(colorAccent).Foreground(colorBase).Bold(true).Render(" ◆ devdock ")
+	return lipgloss.NewStyle().Background(colorAccent).Foreground(colorBase).Bold(true).Render(" ◆ londok ")
 }
 
 // tabs renders a row of tabs with the active one highlighted.

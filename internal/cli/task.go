@@ -15,15 +15,16 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/config"
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/git"
-	"github.com/helloEmsah/devdock/internal/storage/sqlite"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/config"
+	"github.com/syahronihermawan/londok/internal/daemon"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/git"
+	"github.com/syahronihermawan/londok/internal/storage/sqlite"
 )
 
 // DatabaseFile is the task database's name inside the data directory.
-const DatabaseFile = "devdock.db"
+const DatabaseFile = "londok.db"
 
 // taskEnv is what task commands need: configuration, the store, and the
 // service over them. close must be called when done.
@@ -31,7 +32,7 @@ type taskEnv struct {
 	cfg   *config.Config
 	store *sqlite.Store
 	svc   *app.TaskService
-	ws    *app.WorkspaceService
+	ws    *daemon.Client
 }
 
 // openTasks opens the task database. With withRuntime, it also starts a
@@ -51,21 +52,23 @@ func (a *program) openTasks(ctx context.Context, withRuntime bool) (*taskEnv, er
 	}
 	env := &taskEnv{cfg: cfg, store: store}
 	if withRuntime {
-		if env.ws, err = a.newService(cfg, store); err != nil {
+		if env.ws, err = a.connect(ctx, cfg.Path); err != nil {
 			store.Close()
 			return nil, err
 		}
 	}
-	env.svc = app.NewTaskService(store, cfg.Projects, env.ws, app.TaskOptions{Git: git.Git{}})
+	var rt app.Runtime // a nil *daemon.Client must not become a non-nil interface
+	if env.ws != nil {
+		rt = env.ws
+	}
+	env.svc = app.NewTaskService(store, cfg.Projects, rt, app.TaskOptions{Git: git.Git{}})
 	return env, nil
 }
 
 func (e *taskEnv) close(ctx context.Context) error {
 	var err error
 	if e.ws != nil {
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-		err = e.ws.Shutdown(sctx)
-		cancel()
+		err = e.ws.Close() // what it started was stopped, or ended
 	}
 	return errors.Join(err, e.store.Close())
 }
@@ -135,7 +138,18 @@ func (a *program) newTaskCommand() *cobra.Command {
 	add := &cobra.Command{
 		Use:   "add <project> <title>",
 		Short: "Create a task",
-		Args:  usageArgs(cobra.ExactArgs(2)),
+		Long: `Create a task. An agent working on it receives the title and the description
+as its prompt: say the goal, the limits (what not to change or run), and what
+you expect back.
+
+Criteria are conditions for done, checked after reviewing the work: a
+--criterion is one you check yourself (londok task check), not a question for
+the agent; a --verify "process=text" is checked by running a workspace
+process, and passes when it exits 0.`,
+		Example: `  londok task add shop "Fix the cart total" --workspace dev \
+    --description "Rounding is off for discounts. Change only cart/; do not run migrations." \
+    --criterion "Reviewed the diff" --verify "test=Tests pass"`,
+		Args: usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			desc, _, err := readDescription(description, descriptionFile, cmd.InOrStdin())
 			if err != nil {
@@ -363,7 +377,7 @@ the results as evidence. Results never complete the task by themselves.`,
 		Long: `Print the prompt an agent receives when it works on the task.
 
 To start the assigned agent with this prompt, select the task in the TUI and
-press w: agent sessions live only as long as the DevDock process that started
+press w: agent sessions live only as long as the Londok process that started
 them, so they are started from the TUI.`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -391,7 +405,47 @@ them, so they are started from the TUI.`,
 			})
 		},
 	}
-	cmds = append(cmds, verify, prompt, export, a.newWorktreeCommand(), a.newReviewCommand(), a.newWorkCommand(),
+	var yes bool
+	del := &cobra.Command{
+		Use:   "delete <task> [--yes]",
+		Short: "Delete a task created by mistake",
+		Long: `Delete a task created by mistake, with its criteria and history. Only a task
+that nothing refers to can be deleted: no agent worked on it, it never had a
+worktree, no task depends on it, and it is not in progress. Cancel other tasks
+instead, which keeps their history. You are asked to confirm; scripts pass
+--yes.`,
+		Args: usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := parseTaskArg(args[0])
+			if err != nil {
+				return err
+			}
+			return a.withTasks(cmd, false, func(e *taskEnv) error {
+				t, err := e.svc.Task(cmd.Context(), id)
+				if err != nil {
+					return err
+				}
+				if !yes {
+					ok, err := confirmPrompt(cmd.ErrOrStderr(), fmt.Sprintf("Delete %s %q? It cannot be undone.", id, t.Title))
+					switch {
+					case errors.Is(err, errNotInteractive):
+						return errors.New("deleting a task cannot be undone; pass --yes to confirm")
+					case err != nil:
+						return err
+					case !ok:
+						return errors.New("not deleted")
+					}
+				}
+				if err := e.svc.Delete(cmd.Context(), id); err != nil {
+					return err
+				}
+				a.done(cmd, "Deleted %s.", id)
+				return nil
+			})
+		},
+	}
+	del.Flags().BoolVar(&yes, "yes", false, "delete without asking")
+	cmds = append(cmds, verify, prompt, export, del, a.newWorktreeCommand(), a.newReviewCommand(), a.newWorkCommand(),
 		a.newDependCommand("depend", "Make a task wait for others to be completed", true),
 		a.newDependCommand("undepend", "Remove dependencies", false),
 		a.newGraphCommand())
@@ -640,7 +694,7 @@ func (a *program) newWorktreeCommand() *cobra.Command {
 		Use:   "add <task>",
 		Short: "Create an isolated Git worktree and branch for a task",
 		Long: `Create an isolated Git worktree for a task, next to the project's repository
-in <repo>.worktrees/, on a new branch devdock/T<n>-<title>. The branch starts
+in <repo>.worktrees/, on a new branch londok/T<n>-<title>. The branch starts
 from the branch checked out in the repository unless --base is given; if it
 exists from an earlier worktree, it is checked out again.
 
@@ -697,12 +751,15 @@ is kept; --delete-branch deletes it only if it is fully merged.`,
 }
 
 func (a *program) newReviewCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "review <task>",
+	var diff bool
+	cmd := &cobra.Command{
+		Use:   "review <task> [--diff]",
 		Short: "Summarize a task's worktree changes for review",
 		Long: `Summarize a task's worktree: uncommitted changes, commits on its branch, and
-the diff since it was created. DevDock never merges; it prints the commands to
-merge the branch yourself after reviewing it.`,
+the diff since it was created. With --diff, print the whole diff after it:
+what the branch committed, then what is not committed yet. Londok never
+merges; it prints the commands to merge the branch yourself after reviewing
+it.`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseTaskArg(args[0])
@@ -715,10 +772,42 @@ merge the branch yourself after reviewing it.`,
 					return err
 				}
 				printReview(cmd.OutOrStdout(), r)
+				if !diff {
+					return nil
+				}
+				d, err := e.svc.Diff(cmd.Context(), id)
+				if err != nil {
+					return err
+				}
+				printDiff(cmd.OutOrStdout(), d)
 				return nil
 			})
 		},
 	}
+	cmd.Flags().BoolVar(&diff, "diff", false, "print the whole diff too")
+	return cmd
+}
+
+func printDiff(w io.Writer, d app.WorktreeDiff) {
+	fmt.Fprintf(w, "\n=== Committed on %s\n", d.Worktree.Branch)
+	fmt.Fprint(w, orNothing(d.Committed))
+	if d.Worktree.State == domain.WorktreeActive && !d.Missing {
+		fmt.Fprintf(w, "\n=== Not committed yet\n")
+		fmt.Fprint(w, orNothing(d.Uncommitted))
+		for _, f := range d.Untracked {
+			fmt.Fprintf(w, "new file, not added: %s\n", f)
+		}
+	}
+	if d.Truncated {
+		fmt.Fprintln(w, "\n(the diff is longer than shown; see it whole with git in the worktree)")
+	}
+}
+
+func orNothing(patch string) string {
+	if strings.TrimSpace(patch) == "" {
+		return "nothing\n"
+	}
+	return strings.TrimRight(patch, "\n") + "\n"
 }
 
 func printReview(w io.Writer, r app.WorktreeReview) {
@@ -728,7 +817,7 @@ func printReview(w io.Writer, r app.WorktreeReview) {
 	case wt.State == domain.WorktreeRemoved:
 		fmt.Fprintf(w, "Worktree removed %s; the branch remains.\n", formatTime(wt.RemovedAt))
 	case r.Missing:
-		fmt.Fprintf(w, "Worktree directory %s is missing; run devdock task worktree remove %s to clean up.\n", wt.Path, wt.TaskID)
+		fmt.Fprintf(w, "Worktree directory %s is missing; run londok task worktree remove %s to clean up.\n", wt.Path, wt.TaskID)
 	default:
 		fmt.Fprintf(w, "Worktree: %s\n", wt.Path)
 	}
@@ -891,7 +980,7 @@ func runHeadless(ctx context.Context, out, errOut io.Writer, e *taskEnv, id doma
 	if def.MaxBudgetUSD > 0 {
 		budget = fmt.Sprintf("budget $%g", def.MaxBudgetUSD)
 	}
-	fmt.Fprintf(errOut, "devdock: %s is working on %s (headless, permission mode %s, %s); Ctrl-C stops it\n", aid, id, def.PermissionMode, budget)
+	fmt.Fprintf(errOut, "londok: %s is working on %s (headless, permission mode %s, %s); Ctrl-C stops it\n", aid, id, def.PermissionMode, budget)
 
 	interrupted := false
 	for done := false; !done; {
@@ -914,7 +1003,7 @@ func runHeadless(ctx context.Context, out, errOut io.Writer, e *taskEnv, id doma
 		case <-ctx.Done():
 			if !interrupted {
 				interrupted = true
-				fmt.Fprintln(errOut, "\ndevdock: stopping the agent")
+				fmt.Fprintln(errOut, "\nlondok: stopping the agent")
 				_ = e.ws.StopProcess(context.WithoutCancel(ctx), pid, app.StopOptions{})
 			}
 		}
@@ -925,14 +1014,14 @@ func runHeadless(ctx context.Context, out, errOut io.Writer, e *taskEnv, id doma
 	if agent.Detail != "" {
 		summary += " (" + agent.Detail + ")"
 	}
-	fmt.Fprintf(errOut, "devdock: agent session %s\n", summary)
+	fmt.Fprintf(errOut, "londok: agent session %s\n", summary)
 
 	if !interrupted {
 		if err := verifyTask(context.WithoutCancel(ctx), errOut, e.svc, id, 0); err != nil {
-			fmt.Fprintf(errOut, "devdock: %v\n", err)
+			fmt.Fprintf(errOut, "londok: %v\n", err)
 		}
 	}
-	fmt.Fprintf(errOut, "devdock: review the work with: devdock task review %s (or task show %s); complete it with: devdock task done %s\n", id, id, id)
+	fmt.Fprintf(errOut, "londok: review the work with: londok task review %s (or task show %s); complete it with: londok task done %s\n", id, id, id)
 	if agent.State != domain.AgentCompleted {
 		return errReported
 	}
@@ -941,7 +1030,7 @@ func runHeadless(ctx context.Context, out, errOut io.Writer, e *taskEnv, id doma
 
 // waitAgentEnd waits briefly for an agent session to be finalized after its
 // process ended: its state is final only once its finish is recorded.
-func waitAgentEnd(ws *app.WorkspaceService, id domain.AgentID) domain.AgentStatus {
+func waitAgentEnd(ws *daemon.Client, id domain.AgentID) domain.AgentStatus {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		for _, a := range ws.Agents() {

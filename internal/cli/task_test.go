@@ -188,7 +188,7 @@ func TestTaskErrors(t *testing.T) {
 }
 
 // TestTUITaskForm creates a task through the TUI form in a real terminal,
-// where ctrl+s must reach DevDock rather than act as flow control.
+// where ctrl+s must reach Londok rather than act as flow control.
 func TestTUITaskForm(t *testing.T) {
 	cfg := writeTaskConfig(t)
 	s := startTUI(t, cfg, 120, 36)
@@ -208,12 +208,32 @@ func TestTUITaskForm(t *testing.T) {
 	select {
 	case <-s.exited:
 	case <-time.After(20 * time.Second):
-		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
 	}
 	out := taskCLI{t, cfg}.ok("show", "T1")
 	for _, want := range []string{"T1  Ship the form", "From the TUI.", "1. [ ] suite passes (runs tests"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("show missing %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestTaskDelete(t *testing.T) {
+	c := taskCLI{t, writeTaskConfig(t)}
+	c.ok("add", "app", "Typo")
+	c.ok("add", "app", "Later")
+	c.ok("depend", "T2", "--on", "T1")
+	if code, _, errOut := c.run("delete", "T1", "--yes"); code != ExitFailure || !strings.Contains(errOut, "T1 cannot be deleted: T2 depend on it; cancel it instead") {
+		t.Errorf("delete with a dependent: %d %q", code, errOut)
+	}
+	if code, _, errOut := c.run("delete", "T2"); code != ExitFailure || !strings.Contains(errOut, "pass --yes to confirm") {
+		t.Errorf("delete without --yes in a script: %d %q", code, errOut)
+	}
+	if out := c.ok("delete", "T2", "--yes"); !strings.Contains(out, "Deleted T2.") {
+		t.Errorf("delete: %q", out)
+	}
+	c.ok("delete", "T1", "--yes")
+	if out := c.ok("list", "--all"); !strings.Contains(out, "No tasks.") {
+		t.Errorf("after delete:\n%s", out)
 	}
 }

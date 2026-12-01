@@ -1,8 +1,8 @@
-// Package claude adapts Claude Code to DevDock's agent model. It is the only
+// Package claude adapts Claude Code to Londok's agent model. It is the only
 // package that knows Claude Code's command-line flags and hook event format.
 //
-// Agent state comes from Claude Code hooks: DevDock passes a --settings JSON
-// object that runs a DevDock command for each hook event, which records the
+// Agent state comes from Claude Code hooks: Londok passes a --settings JSON
+// object that runs a Londok command for each hook event, which records the
 // event's JSON payload. The event names and fields used here were verified
 // against Claude Code VerifiedVersion; see docs/DECISIONS.md (ADR-010).
 package claude
@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Name is the provider name used in configuration.
@@ -29,11 +29,27 @@ const VerifiedVersion = "2.1.311"
 // permission.
 const DefaultPermissionMode = "manual"
 
-// permissionModes lists the --permission-mode values DevDock allows.
-// bypassPermissions is deliberately absent: it disables all permission checks.
-var permissionModes = []string{"manual", "plan", "acceptEdits", "dontAsk", "auto"}
+// modes lists the --permission-mode values Londok allows, in order of how
+// much they allow. bypassPermissions is deliberately absent: it disables all
+// permission checks.
+var modes = []app.PermissionMode{
+	{Name: "manual", Hint: "asks before every action"},
+	{Name: "plan", Hint: "plans without changing anything"},
+	{Name: "dontAsk", Hint: "refuses what is not allowed in advance"},
+	{Name: "acceptEdits", Hint: "edits files without asking"},
+	{Name: "auto", Hint: "decides on its own what runs without asking"},
+}
 
-// hookEvents are the hook events DevDock registers.
+// permissionModes are the names of modes.
+var permissionModes = func() []string {
+	names := make([]string, len(modes))
+	for i, m := range modes {
+		names[i] = m.Name
+	}
+	return names
+}()
+
+// hookEvents are the hook events Londok registers.
 var hookEvents = []string{
 	"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
 	"PermissionRequest", "Notification", "Stop", "SessionEnd",
@@ -42,9 +58,23 @@ var hookEvents = []string{
 // Provider implements app.AgentProvider for Claude Code.
 type Provider struct{}
 
-var _ app.AgentProvider = Provider{}
+var (
+	_ app.AgentProvider      = Provider{}
+	_ app.ConversationLister = Provider{}
+)
 
 func (Provider) Executable() string { return "claude" }
+
+// Info describes Claude Code's options. Permission modes are listed in
+// order of how much they allow; bypassPermissions is never offered.
+func (Provider) Info() app.ProviderInfo {
+	return app.ProviderInfo{
+		PermissionModes: modes,
+		ToolsExample:    "Read, Grep, Edit, Bash(git status:*)",
+		ModelExample:    "haiku, sonnet, opus",
+		Budget:          true,
+	}
+}
 
 // VerifiedVersion reports the Claude Code version the event mapping was
 // checked against.
@@ -95,6 +125,9 @@ func Validate(def domain.AgentDefinition) error {
 	if def.MaxBudgetUSD < 0 {
 		errs = append(errs, errors.New("max_budget_usd must not be negative"))
 	}
+	if def.ProviderAgent != "" {
+		errs = append(errs, errors.New("provider_agent is not supported by claude"))
+	}
 	if strings.HasPrefix(def.Model, "-") {
 		errs = append(errs, fmt.Errorf("invalid model %q", def.Model))
 	}
@@ -108,11 +141,12 @@ func Validate(def domain.AgentDefinition) error {
 
 // Launch builds the arguments for an interactive session. It never passes
 // flags that bypass permissions, and never uses Claude Code's own background
-// session or tmux features: DevDock owns the session's lifecycle.
-func (p Provider) Launch(def domain.AgentDefinition, sessionID string, hook []string, prompt string) (app.AgentLaunch, error) {
+// session or tmux features: Londok owns the session's lifecycle.
+func (p Provider) Launch(def domain.AgentDefinition, req app.LaunchRequest) (app.AgentLaunch, error) {
 	if err := Validate(def); err != nil {
 		return app.AgentLaunch{}, err
 	}
+	hook, sessionID, prompt := req.Hook, req.SessionID, req.Prompt
 	if len(hook) == 0 {
 		return app.AgentLaunch{}, errors.New("no hook command")
 	}
@@ -138,7 +172,22 @@ func (p Provider) Launch(def domain.AgentDefinition, sessionID string, hook []st
 			args = append(args, "--max-budget-usd", strconv.FormatFloat(def.MaxBudgetUSD, 'f', -1, 64))
 		}
 	}
-	args = append(args, "--session-id", sessionID, "--settings", settings, "--permission-mode", mode)
+	// A resumed conversation runs with these settings, so Londok's hooks
+	// record it even if another program started it; a fork gets the ID
+	// Londok chose. Verified with Claude Code 2.1.311 (ADR-030).
+	launched := sessionID
+	switch {
+	case req.Resume == "":
+		args = append(args, "--session-id", sessionID)
+	case !uuidRE.MatchString(req.Resume):
+		return app.AgentLaunch{}, fmt.Errorf("invalid conversation ID %q", req.Resume)
+	case req.Fork:
+		args = append(args, "--resume", req.Resume, "--fork-session", "--session-id", sessionID)
+	default:
+		args = append(args, "--resume", req.Resume)
+		launched = req.Resume
+	}
+	args = append(args, "--settings", settings, "--permission-mode", mode)
 	if def.Model != "" {
 		args = append(args, "--model", def.Model)
 	}
@@ -153,7 +202,7 @@ func (p Provider) Launch(def domain.AgentDefinition, sessionID string, hook []st
 		// Claude Code 2.1.311.
 		args = append(args, "--", prompt)
 	}
-	return app.AgentLaunch{Args: args}, nil
+	return app.AgentLaunch{Args: args, SessionID: launched}, nil
 }
 
 // hookSettings returns a settings object that runs hook for every event in
@@ -181,16 +230,34 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// hookPayload holds the fields DevDock reads from a hook event. Other fields
+// hookPayload holds the fields Londok reads from a hook event. Other fields
 // are ignored, so additions in later Claude Code versions are harmless.
 type hookPayload struct {
-	Event            string `json:"hook_event_name"`
-	SessionID        string `json:"session_id"`
-	AgentID          string `json:"agent_id"`
-	ToolName         string `json:"tool_name"`
+	Event     string `json:"hook_event_name"`
+	SessionID string `json:"session_id"`
+	AgentID   string `json:"agent_id"`
+	ToolName  string `json:"tool_name"`
+	ToolInput struct {
+		Command  string `json:"command"`
+		FilePath string `json:"file_path"`
+	} `json:"tool_input"`
 	NotificationType string `json:"notification_type"`
 	Reason           string `json:"reason"`
 	Source           string `json:"source"`
+}
+
+// target is what a tool acts on: Bash's command or a file tool's path, on
+// one line and bounded.
+func target(command, path string) string {
+	t := command
+	if t == "" {
+		t = path
+	}
+	t = strings.Join(strings.Fields(t), " ")
+	if len(t) > 120 {
+		t = t[:117] + "..."
+	}
+	return t
 }
 
 // ParseEvent maps one hook payload to a normalized event.
@@ -214,6 +281,7 @@ func (Provider) ParseEvent(line []byte) (domain.AgentEvent, error) {
 		ev.Kind = domain.AgentEventToolFinished
 	case "PermissionRequest":
 		ev.Kind = domain.AgentEventPermissionRequired
+		ev.Target = target(p.ToolInput.Command, p.ToolInput.FilePath)
 	case "Stop":
 		ev.Kind = domain.AgentEventTurnFinished
 	case "SessionEnd":

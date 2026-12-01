@@ -10,13 +10,14 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/muesli/cancelreader"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 const (
-	// doubleTapWindow is how long Attach waits after the detach key for a
+	// DoubleTapWindow is how long Attach waits after the detach key for a
 	// second press, which sends the key to the program instead of detaching.
-	doubleTapWindow = 300 * time.Millisecond
+	// The TUI's typing mode uses the same window.
+	DoubleTapWindow = 300 * time.Millisecond
 	// flushDelay is how long an incomplete escape sequence in the input is
 	// held before being sent on as typed.
 	flushDelay = 50 * time.Millisecond
@@ -49,7 +50,7 @@ const (
 // Reads from in are cancelled before Attach returns, so no keystroke meant
 // for the caller is consumed afterwards.
 func Attach(ctx context.Context, in *os.File, out io.Writer, sess Session) (Result, error) {
-	cfg := attachConfig{in: in, out: out, sess: sess, doubleTap: doubleTapWindow, flushDelay: flushDelay}
+	cfg := attachConfig{in: in, out: out, sess: sess, doubleTap: DoubleTapWindow, flushDelay: flushDelay}
 	if term.IsTerminal(in.Fd()) {
 		state, err := term.MakeRaw(in.Fd())
 		if err != nil {
@@ -142,7 +143,7 @@ func attach(ctx context.Context, cfg attachConfig) (result Result, err error) {
 				case ev.Detach && armed != nil:
 					// Second press: the program gets the key.
 					armed = nil
-					_, _ = sess.Write([]byte{detachByte})
+					_, _ = sess.Write([]byte{DetachByte})
 				case ev.Detach:
 					armed = time.After(cfg.doubleTap)
 				case armed != nil:

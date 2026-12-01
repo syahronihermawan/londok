@@ -57,7 +57,7 @@ func TestAgentHookRejects(t *testing.T) {
 func TestAgentHookCommandAlwaysSucceeds(t *testing.T) {
 	// A failing hook would disturb the agent; errors only go to stderr.
 	code, _, errOut := run(t, "internal", "agent-hook", "--events", "/nonexistent/x.events.jsonl")
-	if code != ExitOK || !strings.Contains(errOut, "devdock agent-hook:") {
+	if code != ExitOK || !strings.Contains(errOut, "londok agent-hook:") {
 		t.Errorf("code=%d stderr=%q", code, errOut)
 	}
 	code, out, _ := run(t, "--help")

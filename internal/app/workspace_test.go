@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // fakeSupervisor records calls and keeps statuses in memory.
@@ -32,8 +32,15 @@ func (f *fakeSupervisor) Start(_ context.Context, spec LaunchSpec) (domain.Proce
 	if err := f.startErr[spec.Process]; err != nil {
 		return "", err
 	}
-	id := domain.NewProcessID(spec.Project, spec.Workspace, spec.Process, 1)
-	st := domain.ProcessStatus{ID: id, Project: spec.Project, Workspace: spec.Workspace, Process: spec.Process, State: domain.StateRunning}
+	// Runs are numbered per process, as the supervisor does.
+	run := 1
+	for _, st := range f.statuses {
+		if st.Project == spec.Project && st.Workspace == spec.Workspace && st.Process == spec.Process {
+			run++
+		}
+	}
+	id := domain.NewProcessID(spec.Project, spec.Workspace, spec.Process, run)
+	st := domain.ProcessStatus{ID: id, Project: spec.Project, Workspace: spec.Workspace, Process: spec.Process, Run: run, State: domain.StateRunning}
 	if f.failAfterStart[spec.Process] {
 		code := 1
 		st.State, st.ExitCode = domain.StateFailed, &code
@@ -80,6 +87,13 @@ func (f *fakeSupervisor) Subscribe(int) Subscription                           {
 func (f *fakeSupervisor) Shutdown(context.Context) error                       { return nil }
 func (f *fakeSupervisor) Attach(context.Context, domain.ProcessID, domain.TerminalSize) (TerminalSession, error) {
 	return nil, ErrNotInteractive
+}
+func (f *fakeSupervisor) Screen(domain.ProcessID, int) (TerminalScreen, error) {
+	return TerminalScreen{}, ErrNotInteractive
+}
+func (f *fakeSupervisor) WriteTerminal(domain.ProcessID, []byte) error { return ErrNotInteractive }
+func (f *fakeSupervisor) ResizeTerminal(domain.ProcessID, domain.TerminalSize) error {
+	return ErrNotInteractive
 }
 
 func (f *fakeSupervisor) callLog() string {
@@ -371,5 +385,25 @@ func TestColorEnv(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	if env := colorEnv(domain.ProcessDefinition{Mode: domain.ModeManaged}); env["FORCE_COLOR"] != "" {
 		t.Errorf("user NO_COLOR: env = %v", env)
+	}
+}
+
+// StopAll stops every running process and leaves the service usable.
+func TestStopAll(t *testing.T) {
+	dir := t.TempDir()
+	svc := newService(t, &fakeSupervisor{}, managed("a", dir), managed("b", dir))
+	if _, err := svc.StartWorkspace(context.Background(), "app", "dev", StartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.StopAll(context.Background(), StopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range svc.Processes() {
+		if !st.State.Terminal() {
+			t.Errorf("%s still %s", st.ID, st.State)
+		}
+	}
+	if _, err := svc.StartProcess(context.Background(), "app", "dev", "a", StartOptions{}); err != nil {
+		t.Errorf("start after StopAll: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -81,7 +82,7 @@ func TestProcessCommands(t *testing.T) {
 	out := c.ok("process", "add", "shop", "dev", "web", "--dir", "web", "--env", "PORT=5007", "--depends-on", "db",
 		"--ready", "log ready in", "--ready-timeout", "45s", "--restart", "on-failure", "--auto-start",
 		"--", "pnpm", "run", "dev", "--title", "my shop & co", "$HOME")
-	if !strings.Contains(out, `Added process web to shop/dev: pnpm run dev --title 'my shop & co' '$HOME'`) || !strings.Contains(out, restartNote) {
+	if !strings.Contains(out, `Added process web to shop/dev: pnpm run dev --title 'my shop & co' '$HOME'`) {
 		t.Errorf("add output:\n%s", out)
 	}
 	file := c.file()
@@ -215,5 +216,88 @@ func TestAgentCommands(t *testing.T) {
 	c.ok("agent", "remove", "shop", "dev", "fixer")
 	if strings.Contains(c.file(), "fixer") || !strings.Contains(c.file(), "# Projects I work on.") {
 		t.Errorf("after remove:\n%s", c.file())
+	}
+}
+
+// An agent's env runs a second account of a provider.
+func TestAgentEnvCommands(t *testing.T) {
+	c := newConfigureCLI(t)
+	c.ok("agent", "add", "shop", "dev", "personal", "--env", "CLAUDE_CONFIG_DIR=/home/me/.claude-personal", "--env", "B=1")
+	if file := c.file(); !strings.Contains(file, "env:\n              B: \"1\"\n              CLAUDE_CONFIG_DIR: /home/me/.claude-personal\n") {
+		t.Errorf("add:\n%s", file)
+	}
+	c.ok("agent", "edit", "shop", "dev", "personal", "--unset-env", "B")
+	if file := c.file(); strings.Contains(file, "B: ") || !strings.Contains(file, "CLAUDE_CONFIG_DIR: /home/me/.claude-personal") {
+		t.Errorf("unset:\n%s", file)
+	}
+	c.ok("agent", "edit", "shop", "dev", "personal", "--model", "haiku")
+	if !strings.Contains(c.file(), "CLAUDE_CONFIG_DIR") {
+		t.Errorf("an edit without --env dropped it:\n%s", c.file())
+	}
+	c.fails(ExitUsage, "expected KEY=VALUE", "agent", "edit", "shop", "dev", "personal", "--env", "NOVALUE")
+}
+
+// agent conversations lists what the TUI can resume, from the provider's
+// records in the agent's configuration directory.
+func TestAgentConversationsCommand(t *testing.T) {
+	c := newConfigureCLI(t)
+	home := t.TempDir()
+	c.ok("agent", "add", "shop", "dev", "personal", "--env", "CLAUDE_CONFIG_DIR="+home)
+	if out := c.ok("agent", "conversations", "shop", "dev", "personal"); !strings.Contains(out, "No earlier conversations for personal in shop/dev.") {
+		t.Errorf("none:\n%s", out)
+	}
+	dir := filepath.Join(home, "projects", regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(c.dir, "-"))
+	os.MkdirAll(dir, 0o700)
+	id := "0f0e0d0c-0b0a-4908-8706-050403020100"
+	os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(`{"type":"user","message":{"role":"user","content":"fix the build"}}`+"\n"), 0o600)
+	if out := c.ok("agent", "conversations", "shop", "dev", "personal"); !strings.Contains(out, id) || !strings.Contains(out, "fix the build") {
+		t.Errorf("list:\n%s", out)
+	}
+	c.ok("agent", "add", "shop", "dev", "oc", "--provider", "opencode", "--model", "opencode/free")
+	c.fails(ExitFailure, "the opencode provider cannot resume conversations", "agent", "conversations", "shop", "dev", "oc")
+}
+
+func TestOpencodeAgentCommands(t *testing.T) {
+	c := newConfigureCLI(t)
+	c.fails(ExitFailure, "model is required for opencode", "agent", "add", "shop", "dev", "oc", "--provider", "opencode")
+	out := c.ok("agent", "add", "shop", "dev", "oc", "--provider", "opencode", "--model", "opencode/free", "--provider-agent", "plan", "--headless")
+	if !strings.Contains(out, "Added agent oc to shop/dev (headless, permission mode ask).") {
+		t.Errorf("add:\n%s", out)
+	}
+	file := c.file()
+	if !strings.Contains(file, "provider_agent: plan") || !strings.Contains(file, "permission_mode: ask") || strings.Contains(file, "max_budget_usd") {
+		t.Errorf("config:\n%s", file)
+	}
+	_, _, errOut := c.run("agent", "edit", "shop", "dev", "oc", "--tools", "edit,bash(git status*)", "--yes")
+	if !strings.Contains(errOut, "warning: edit: file edits are made without asking you") || !strings.Contains(c.file(), `allowed_tools: ["edit", "bash(git status*)"]`) {
+		t.Errorf("tools: %q\n%s", errOut, c.file())
+	}
+	c.fails(ExitFailure, "max_budget_usd is not supported by opencode", "agent", "edit", "shop", "dev", "oc", "--budget", "1")
+	// Changing the provider takes the new one's permission mode and drops
+	// the agent, which Claude Code does not have.
+	c.ok("agent", "edit", "shop", "dev", "oc", "--provider", "claude", "--tools", "")
+	if file := c.file(); strings.Contains(file, "provider_agent") || !strings.Contains(file, "permission_mode: manual") {
+		t.Errorf("after switching to claude:\n%s", file)
+	}
+}
+
+func TestWorkspaceAddTools(t *testing.T) {
+	c := newConfigureCLI(t)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "nvim"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	if out := c.ok("workspace", "add", "shop", "review", "--no-agent"); !strings.Contains(out, "Added workspace shop/review with nvim.") {
+		t.Errorf("add:\n%s", out)
+	}
+	file := c.file()
+	if !strings.Contains(file, "      - name: review\n        processes:\n          - name: shell") ||
+		!strings.Contains(file, "          - name: nvim\n            mode: interactive\n            executable: nvim\n            auto_start: false\n") ||
+		strings.Contains(file, "lazygit") {
+		t.Errorf("config:\n%s", file)
+	}
+	if out := c.ok("workspace", "add", "shop", "bare", "--no-agent", "--no-tools"); !strings.Contains(out, "Added workspace shop/bare.") {
+		t.Errorf("add --no-tools:\n%s", out)
 	}
 }

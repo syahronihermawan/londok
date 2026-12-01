@@ -11,10 +11,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/terminal"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/terminal"
 )
 
 type fakeSub struct{ ch chan domain.ProcessEvent }
@@ -28,6 +29,15 @@ type fakeService struct {
 	agents   []domain.AgentStatus
 	logs     map[domain.ProcessID][]domain.LogLine
 	calls    []string
+	// screens are interactive processes' screens; resized records
+	// ResizeTerminal calls, apart from calls since it runs on every refresh.
+	screens map[domain.ProcessID][]string
+	resized []string
+	// screen gives every screen its cursor and input modes; written
+	// records WriteTerminal calls, which fail with writeErr.
+	screen   app.TerminalScreen
+	written  []string
+	writeErr error
 	err      error
 	sub      fakeSub
 	runtime  map[string]domain.ProcessRuntime
@@ -115,8 +125,47 @@ func (f *fakeService) Attach(_ context.Context, id domain.ProcessID, size domain
 
 func (f *fakeService) Subscribe(int) app.Subscription { return f.sub }
 
+func (f *fakeService) Screen(id domain.ProcessID, scroll int) (app.TerminalScreen, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rows, ok := f.screens[id]
+	if !ok {
+		return app.TerminalScreen{}, app.ErrNotInteractive
+	}
+	scr := f.screen
+	scr.Rows = rows
+	if !scr.AltScreen {
+		scr.Scroll = max(0, min(scroll, scr.ScrollbackLen))
+	}
+	return scr, nil
+}
+
+func (f *fakeService) WriteTerminal(id domain.ProcessID, p []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.writeErr != nil {
+		return f.writeErr
+	}
+	f.written = append(f.written, string(id)+" "+fmt.Sprintf("%q", p))
+	return nil
+}
+
+func (f *fakeService) ResizeTerminal(id domain.ProcessID, size domain.TerminalSize) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resized = append(f.resized, string(id)+" "+sizeString(size))
+	return nil
+}
+
 func (f *fakeService) StartAgent(_ context.Context, p, w, a string, opts app.StartOptions) (domain.AgentID, error) {
-	f.record("start-agent " + p + "/" + w + "/" + a + " " + sizeString(opts.TerminalSize))
+	call := "start-agent " + p + "/" + w + "/" + a + " " + sizeString(opts.TerminalSize)
+	if opts.Resume != "" {
+		call += " resume=" + opts.Resume
+	}
+	if opts.Fork {
+		call += " fork"
+	}
+	f.record(call)
 	return "", f.err
 }
 
@@ -151,7 +200,8 @@ var testProjects = []domain.Project{
 		Workspaces: []domain.Workspace{{
 			Name:      "dev",
 			Processes: []domain.ProcessDefinition{{Name: "watch", Mode: domain.ModeManaged}},
-			Agents:    []domain.AgentDefinition{{Name: "claude", Provider: "claude", Mode: domain.ModeInteractive, PermissionMode: "manual"}},
+			Agents: []domain.AgentDefinition{{Name: "claude", Provider: "claude", Mode: domain.ModeInteractive, PermissionMode: "manual",
+				Env: map[string]string{"CLAUDE_CONFIG_DIR": "/home/me/.claude-personal"}}},
 		}},
 	},
 }
@@ -234,7 +284,7 @@ func TestStartAndStopWorkspace(t *testing.T) {
 	m := newTestModel(t, svc)
 	run(t, m, press(m, char('s')))
 	run(t, m, press(m, char('x')))
-	if got := svc.called(); got != "start-ws app/dev 120x40; stop-ws app/dev" {
+	if got := svc.called(); got != "start-ws app/dev 80x36; stop-ws app/dev" {
 		t.Errorf("calls = %q", got)
 	}
 	if m.message != "stopped app/dev" || m.messageIsErr {
@@ -255,13 +305,13 @@ func TestEventsUpdateStateAndLogs(t *testing.T) {
 
 	st := running("app", "dev", "web", 1, domain.ModeManaged)
 	m.Update(eventMsg{Type: domain.EventState, ID: st.ID, Status: st})
-	if m.logID != st.ID || len(m.logs) != 1 || m.logs[0].plain != "listening on :8080" || m.logs[0].text != "\x1b[32mlistening\x1b[0m on :8080\x1b[0m" {
-		t.Fatalf("logs not loaded for the selected run: %+v (id %s)", m.logs, m.logID)
+	if m.cell().logID != st.ID || len(m.cell().logs) != 1 || m.cell().logs[0].plain != "listening on :8080" || m.cell().logs[0].text != "\x1b[32mlistening\x1b[0m on :8080\x1b[0m" {
+		t.Fatalf("logs not loaded for the selected run: %+v (id %s)", m.cell().logs, m.cell().logID)
 	}
 	m.Update(eventMsg{Type: domain.EventOutput, ID: st.ID, Line: domain.LogLine{Text: "GET /\r\x07"}})
 	m.Update(eventMsg{Type: domain.EventOutput, ID: "app/dev/shell#1", Line: domain.LogLine{Text: "other"}})
-	if len(m.logs) != 2 || m.logs[1].plain != "GET /" {
-		t.Errorf("logs = %+v", m.logs)
+	if len(m.cell().logs) != 2 || m.cell().logs[1].plain != "GET /" {
+		t.Errorf("logs = %+v", m.cell().logs)
 	}
 	view := m.render()
 	for _, want := range []string{"running", "pid 4001", "web · run 1", "GET /", "1/2"} {
@@ -317,14 +367,19 @@ func TestProcessActions(t *testing.T) {
 		t.Errorf("stop of stopped process: %q", m.message)
 	}
 
-	// shell is running and interactive: enter attaches, d stops.
+	// shell is running and interactive: enter types into it, a attaches,
+	// d stops.
 	press(m, keyDown)
-	msg := run(t, m, press(m, keyEnter))
+	if cmd := press(m, keyEnter); cmd != nil || m.typing != "app/dev/shell#2" {
+		t.Fatalf("enter on running interactive: cmd=%v typing=%q", cmd, m.typing)
+	}
+	m.stopTyping()
+	msg := run(t, m, press(m, char('a')))
 	if _, ok := msg.(attachReadyMsg); !ok {
 		t.Fatalf("enter on running interactive = %T, want attachReadyMsg", msg)
 	}
 	run(t, m, press(m, char('d')))
-	want := "start app/dev/web 120x40; attach app/dev/shell#2 120x40; stop app/dev/shell#2"
+	want := "start app/dev/web 80x36; attach app/dev/shell#2 120x40; stop app/dev/shell#2"
 	if got := svc.called(); got != want {
 		t.Errorf("calls = %q, want %q", got, want)
 	}
@@ -365,7 +420,8 @@ func TestQuitDialog(t *testing.T) {
 	m := newTestModel(t, svc)
 
 	press(m, keyCtrlC)
-	if m.quit != quitConfirm || !strings.Contains(m.render(), "Quit DevDock?") || !strings.Contains(m.render(), "[y] Stop all and quit") {
+	if m.quit != quitConfirm || !strings.Contains(m.render(), "Quit Londok?") || !strings.Contains(m.render(), "[enter] Leave running and quit") ||
+		!strings.Contains(m.render(), "[s] Stop all and quit") {
 		t.Fatalf("dialog not shown:\n%s", m.render())
 	}
 	press(m, char('n'))
@@ -373,8 +429,17 @@ func TestQuitDialog(t *testing.T) {
 		t.Fatal("n should cancel")
 	}
 
+	// Enter leaves the processes running: the daemon keeps them.
 	press(m, char('q'))
-	cmd := press(m, char('y'))
+	if quit := press(m, keyEnter); quit == nil {
+		t.Fatal("enter should quit")
+	} else if _, ok := quit().(tea.QuitMsg); !ok || svc.called() != "" {
+		t.Errorf("leaving them running: quit=%v calls=%q", ok, svc.called())
+	}
+
+	m.quit = quitNone
+	press(m, char('q'))
+	cmd := press(m, char('s'))
 	if m.quit != quitStopping || !strings.Contains(m.render(), "Stopping processes") {
 		t.Fatalf("stopping not shown:\n%s", m.render())
 	}
@@ -437,8 +502,14 @@ func TestAgentRows(t *testing.T) {
 	if !strings.Contains(m.render(), "claude  not started") {
 		t.Errorf("agent row missing:\n%s", m.render())
 	}
+	// Info names the agent's env, not its values.
+	press(m, char('i'))
+	if view := ansi.Strip(m.render()); !strings.Contains(view, "CLAUDE_CONFIG_DIR (values hidden)") || strings.Contains(view, ".claude-personal") {
+		t.Errorf("agent info env:\n%s", view)
+	}
+	press(m, char('i'))
 	run(t, m, press(m, keyEnter))
-	if got := svc.called(); got != "start-agent lib/dev/claude 120x40" {
+	if got := svc.called(); got != "start-agent lib/dev/claude 80x36" {
 		t.Errorf("calls = %q", got)
 	}
 
@@ -461,8 +532,8 @@ func TestAgentRows(t *testing.T) {
 		}
 	}
 
-	// Running interactive agent: enter attaches.
-	if msg := run(t, m, press(m, keyEnter)); msg == nil {
+	// Running interactive agent: a attaches.
+	if msg := run(t, m, press(m, char('a'))); msg == nil {
 		t.Fatal("no attach")
 	}
 	if got := svc.called(); !strings.HasSuffix(got, "attach lib/dev/claude#1 120x40") {
@@ -505,7 +576,11 @@ func TestAgentTaskInstance(t *testing.T) {
 	if !strings.Contains(view, "running") || !strings.Contains(view, "idle") {
 		t.Errorf("agent row does not show the task session:\n%s", view)
 	}
-	run(t, m, press(m, keyEnter))
+	if press(m, keyEnter); m.typing != proc.ID {
+		t.Errorf("enter types into %q, want the task session", m.typing)
+	}
+	m.stopTyping()
+	run(t, m, press(m, char('a')))
 	if got := svc.called(); got != "attach lib/dev/claude.t1#1 120x40" {
 		t.Errorf("calls = %q, want an attach to the task session", got)
 	}

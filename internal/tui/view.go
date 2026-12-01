@@ -9,8 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 const (
@@ -19,7 +18,14 @@ const (
 )
 
 func (m *model) View() tea.View {
-	v := tea.NewView(m.render())
+	// Nothing is drawn before the terminal's size is known: a first frame
+	// at a guessed size would flash a different layout (and put things
+	// where a click on that frame no longer lands).
+	content := ""
+	if m.width > 0 && m.height > 0 {
+		content = m.render()
+	}
+	v := tea.NewView(content)
 	v.AltScreen = true
 	v.ReportFocus = true
 	if m.mouse {
@@ -37,8 +43,14 @@ func (m *model) render() string {
 		return fmt.Sprintf("Terminal too small: need at least %dx%d.", minWidth, minHeight)
 	}
 	base := m.renderView(w, h)
+	if m.prompting && m.view == viewWorkspaces && m.quit == quitNone && m.popup == nil && m.menu == nil {
+		base = m.renderComposer(base, w, h)
+	}
 	if m.popup != nil && m.quit == quitNone {
 		return overlay(base, m.renderPopup(), w, h)
+	}
+	if m.resume != nil && m.quit == quitNone {
+		return overlay(base, m.renderResume(), w, h)
 	}
 	if m.menu != nil && m.quit == quitNone {
 		return overlay(base, m.renderMenu(), w, h)
@@ -161,18 +173,6 @@ func stateLook(st domain.ProcessStatus, started bool) (string, string, color.Col
 	}
 }
 
-func processDetail(st domain.ProcessStatus, started bool) string {
-	switch {
-	case !started:
-		return ""
-	case st.State.Terminal():
-		return app.DescribeExit(st)
-	case st.PID > 0:
-		return fmt.Sprintf("pid %d", st.PID)
-	}
-	return ""
-}
-
 func (m *model) quitDialog() string {
 	var b strings.Builder
 	if m.quit == quitStopping {
@@ -189,16 +189,16 @@ func (m *model) quitDialog() string {
 			names[i] = st.Process
 		}
 		fmt.Fprintf(&b, "%d processes are still running:\n  %s\n\n", len(running), strings.Join(names, ", "))
-		b.WriteString("They will be stopped (SIGTERM, or SIGHUP for\ninteractive processes; SIGKILL after 10s).\n")
+		b.WriteString("Left running, the Londok daemon keeps them going;\nopen Londok again to see them. Stopped, they get\nSIGTERM (SIGHUP if interactive), SIGKILL after 10s.\n")
 		if m.runActive {
-			b.WriteString("The multi-agent run stops too; it resumes where it\nleft off when you start it again.\n")
+			b.WriteString("The multi-agent run pauses until you open Londok\nand start it again; it resumes where it left off.\n")
 		}
 		b.WriteString("\n")
-		b.WriteString("[y] Stop all and quit   [n] Cancel")
+		b.WriteString("[enter] Leave running and quit   [s] Stop all and quit   [esc] Cancel")
 	}
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(colorYellow).
 		Padding(1, 2).
-		Render(bold.Render("Quit DevDock?") + "\n\n" + b.String())
+		Render(bold.Render("Quit Londok?") + "\n\n" + b.String())
 }

@@ -8,10 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/preflight"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/preflight"
 )
 
 // DefaultStartupGrace is how long StartWorkspace watches newly started
@@ -121,6 +122,10 @@ type StartOptions struct {
 	Prompt string
 	// TaskID links an agent session to the task it was started for.
 	TaskID domain.TaskID
+	// Resume continues an earlier conversation of an interactive agent,
+	// by its ID from ProjectService.Conversations; with Fork, a copy of it.
+	Resume string
+	Fork   bool
 	// WorkDir, if set, replaces the configured working directory, for
 	// example to run in a task's worktree.
 	WorkDir string
@@ -252,7 +257,7 @@ func (s *WorkspaceService) StartWorkspace(ctx context.Context, project, workspac
 		case opts.SkipInteractive:
 			result.SkippedInteractive = append(result.SkippedInteractive, def.Name)
 		default:
-			p, err := s.prepareAgent(project, workspace, def, StartOptions{TerminalSize: opts.TerminalSize})
+			p, err := s.prepareAgent(ctx, project, workspace, def, StartOptions{TerminalSize: opts.TerminalSize})
 			if err != nil {
 				problems = append(problems, ProcessProblem{def.Name, err})
 				continue
@@ -400,6 +405,41 @@ func (s *WorkspaceService) StopProcess(ctx context.Context, id domain.ProcessID,
 	return s.sup.Stop(ctx, id, opts)
 }
 
+// StopAll stops every running process and agent session at once, as quitting
+// does, but leaves the service usable. Pending restarts are cancelled first,
+// and a stopped process is not restarted.
+func (s *WorkspaceService) StopAll(ctx context.Context, opts StopOptions) error {
+	s.rt.mu.Lock()
+	for _, ps := range s.rt.procs {
+		if ps.timer != nil {
+			ps.timer.Stop()
+			ps.timer = nil
+			ps.rt.RestartAt = time.Time{}
+		}
+	}
+	s.rt.notify()
+	s.rt.mu.Unlock()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var errs []error
+	for _, st := range s.sup.List() {
+		if st.State.Terminal() {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := s.sup.Stop(ctx, st.ID, opts); err != nil {
+				mu.Lock()
+				errs = append(errs, err)
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
 // Processes returns all known runs in start order.
 func (s *WorkspaceService) Processes() []domain.ProcessStatus { return s.sup.List() }
 
@@ -416,6 +456,23 @@ func (s *WorkspaceService) Logs(id domain.ProcessID, maxLines int) ([]domain.Log
 // Attach connects to a running interactive process; see Supervisor.Attach.
 func (s *WorkspaceService) Attach(ctx context.Context, id domain.ProcessID, size domain.TerminalSize) (TerminalSession, error) {
 	return s.sup.Attach(ctx, id, size)
+}
+
+// Screen returns what an interactive process shows; see Supervisor.Screen.
+func (s *WorkspaceService) Screen(id domain.ProcessID, scroll int) (TerminalScreen, error) {
+	return s.sup.Screen(id, scroll)
+}
+
+// WriteTerminal types into an interactive process; see
+// Supervisor.WriteTerminal.
+func (s *WorkspaceService) WriteTerminal(id domain.ProcessID, p []byte) error {
+	return s.sup.WriteTerminal(id, p)
+}
+
+// ResizeTerminal resizes an interactive process's terminal; see
+// Supervisor.ResizeTerminal.
+func (s *WorkspaceService) ResizeTerminal(id domain.ProcessID, size domain.TerminalSize) error {
+	return s.sup.ResizeTerminal(id, size)
 }
 
 // Subscribe delivers process events; see Supervisor.Subscribe.
@@ -547,7 +604,7 @@ func (s *WorkspaceService) startWorkspaceOrdered(ctx context.Context, project st
 		if !def.AutoStart || opts.SkipInteractive {
 			continue
 		}
-		p, err := s.prepareAgent(project, ws.Name, def, StartOptions{TerminalSize: opts.TerminalSize})
+		p, err := s.prepareAgent(ctx, project, ws.Name, def, StartOptions{TerminalSize: opts.TerminalSize})
 		if err == nil {
 			var id domain.AgentID
 			if id, err = s.launchAgent(ctx, p); err == nil {

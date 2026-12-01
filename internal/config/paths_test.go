@@ -22,9 +22,9 @@ func TestLocate(t *testing.T) {
 	}{
 		{
 			name: "flag wins over everything",
-			flag: "/etc/devdock.yaml",
+			flag: "/etc/londok.yaml",
 			env:  map[string]string{EnvConfigPath: "/env.yaml", "XDG_CONFIG_HOME": "/xdg"},
-			want: "/etc/devdock.yaml",
+			want: "/etc/londok.yaml",
 		},
 		{
 			name: "relative flag resolves against cwd",
@@ -44,21 +44,21 @@ func TestLocate(t *testing.T) {
 		{
 			name: "XDG config home",
 			env:  map[string]string{"XDG_CONFIG_HOME": "/xdg"},
-			want: "/xdg/devdock/config.yaml",
+			want: "/xdg/londok/config.yaml",
 		},
 		{
 			name: "relative XDG ignored",
 			env:  map[string]string{"XDG_CONFIG_HOME": "xdg"},
-			want: "/home/test/.config/devdock/config.yaml",
+			want: "/home/test/.config/londok/config.yaml",
 		},
 		{
 			name: "default",
-			want: "/home/test/.config/devdock/config.yaml",
+			want: "/home/test/.config/londok/config.yaml",
 		},
 		{
 			name:    "no home",
 			home:    noHome,
-			wantErr: "use --config or DEVDOCK_CONFIG",
+			wantErr: "use --config or LONDOK_CONFIG",
 		},
 		{
 			name:    "relative home",
@@ -117,9 +117,9 @@ func TestStateDir(t *testing.T) {
 		want    string
 		wantErr bool
 	}{
-		{name: "XDG state home", env: map[string]string{"XDG_STATE_HOME": "/xdg/state"}, want: "/xdg/state/devdock"},
-		{name: "relative XDG ignored", env: map[string]string{"XDG_STATE_HOME": "state"}, want: "/home/test/.local/state/devdock"},
-		{name: "default", want: "/home/test/.local/state/devdock"},
+		{name: "XDG state home", env: map[string]string{"XDG_STATE_HOME": "/xdg/state"}, want: "/xdg/state/londok"},
+		{name: "relative XDG ignored", env: map[string]string{"XDG_STATE_HOME": "state"}, want: "/home/test/.local/state/londok"},
+		{name: "default", want: "/home/test/.local/state/londok"},
 		{name: "no home", home: noHome, wantErr: true},
 	}
 	for _, tt := range tests {
@@ -138,10 +138,10 @@ func TestStateDir(t *testing.T) {
 
 func TestDataDir(t *testing.T) {
 	env := map[string]string{"XDG_DATA_HOME": "/xdg/data"}
-	if got, _ := DataDir(func(k string) string { return env[k] }, fakeHome); got != "/xdg/data/devdock" {
+	if got, _ := DataDir(func(k string) string { return env[k] }, fakeHome); got != "/xdg/data/londok" {
 		t.Errorf("XDG: %s", got)
 	}
-	if got, _ := DataDir(func(string) string { return "" }, fakeHome); got != "/home/test/.local/share/devdock" {
+	if got, _ := DataDir(func(string) string { return "" }, fakeHome); got != "/home/test/.local/share/londok" {
 		t.Errorf("default: %s", got)
 	}
 	if _, err := DataDir(func(string) string { return "" }, noHome); err == nil {

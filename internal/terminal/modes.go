@@ -157,6 +157,31 @@ func (t *ModeTracker) csi(params string, final byte) {
 	}
 }
 
+// CursorKeys reports whether the program asked for application cursor keys,
+// which change how arrow keys are sent.
+func (t *ModeTracker) CursorKeys() bool { return t.set[1] }
+
+// BracketedPaste reports whether the program asked for pasted text to be
+// marked.
+func (t *ModeTracker) BracketedPaste() bool { return t.set[2004] }
+
+// MouseTracking reports whether the program asked for mouse events (button,
+// drag, or all motion).
+func (t *ModeTracker) MouseTracking() bool { return t.set[1000] || t.set[1002] || t.set[1003] }
+
+// MouseSGR reports whether the program asked for mouse events in the SGR
+// encoding, rather than the original one limited to 223 columns and rows.
+func (t *ModeTracker) MouseSGR() bool { return t.set[1006] }
+
+// KittyFlags returns the kitty keyboard protocol flags in effect, 0 if the
+// program did not enable the protocol.
+func (t *ModeTracker) KittyFlags() int {
+	if len(t.kitty) == 0 {
+		return 0
+	}
+	return t.kitty[len(t.kitty)-1]
+}
+
 // AltScreen reports whether the program is using the alternate screen.
 func (t *ModeTracker) AltScreen() bool {
 	return t.altMode() != 0

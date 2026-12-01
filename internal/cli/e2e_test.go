@@ -22,9 +22,9 @@ import (
 	"github.com/creack/pty"
 )
 
-// The test binary can run as the devdock CLI itself (mainEnv) so the TUI can
+// The test binary can run as the londok CLI itself (mainEnv) so the TUI can
 // be driven end to end through a real PTY.
-const mainEnv = "DEVDOCK_CLI_MAIN"
+const mainEnv = "LONDOK_CLI_MAIN"
 
 func runMain() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -239,37 +239,76 @@ projects:
 	s.send("\t")
 	s.send("\x1b[B")
 	s.send("\r")
-	s.waitFor("started shell")
+	// It starts at the main pane's size, and the pane shows its screen.
+	s.waitFor("started shell", "enter: type", "tty=true size=66x26")
+
+	// Type into it from the pane: every key goes to the program; Ctrl-]
+	// leaves, and q is Londok's again afterwards.
 	s.send("\r")
-	s.waitFor("[devdock] attached; press Ctrl-] to detach", "tty=true size=100x30")
+	s.waitFor("TYPING · shell", "TYPING into shell")
 	s.send("hello\r")
 	s.waitFor("got: hello")
-
-	// Detach: back to the TUI, the process keeps running.
+	s.send("q\r")
+	s.waitFor("got: q", "TYPING · shell")
 	s.send("\x1d")
-	s.waitFor("detached from shell; it is still running", "Workspaces")
+	s.waitFor("enter start/type")
+
+	// Attach with the whole terminal.
+	s.send("a")
+	s.waitFor("[londok] attached; press Ctrl-] to detach", "got: hello")
+	s.send("again\r")
+	s.waitFor("got: again")
+
+	// Detach: back to the TUI, the process keeps running, and the pane
+	// shows what it printed while attached.
+	s.send("\x1d")
+	s.waitFor("detached from shell; it is still running", "Workspaces", "got: again")
 	screen = s.waitFor("shell")
 	if !strings.Contains(screen, "shell  running") || !strings.Contains(screen, "tty") {
 		t.Errorf("process list missing:\n%s", screen)
 	}
 
-	// Reattach: recent output is replayed.
+	// Paste many lines into it, then scroll back through its scrollback to
+	// its first line, and return to the bottom.
 	s.send("\r")
-	s.waitFor("[devdock] attached", "got: hello")
+	s.waitFor("TYPING · shell")
+	var pasted strings.Builder
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&pasted, "l%d\n", i)
+	}
+	s.send("\x1b[200~" + pasted.String() + "\x1b[201~")
+	s.waitFor("got: l40")
+	s.send("\x1d")
+	s.waitFor("enter start/type")
+	s.send("\x1b[H") // home
+	s.waitFor("· scrolled ", "tty=true size=66x26")
+	s.send("G")
+	s.waitFor("got: l40")
+
+	// p sends one line without typing mode.
+	s.send("p")
+	s.waitFor("shell> ", "enter send · ctrl+j new line")
+	s.send("hi\r")
+	s.waitFor("sent to shell", "got: hi")
+
+	// Reattach: recent output is replayed (the banner has scrolled off
+	// behind it).
+	s.send("a")
+	s.waitFor("got: hi")
 	s.send("exit 0\r")
 	s.waitFor("shell exited", "Workspaces")
 
-	// Quit with web still running: confirm, then everything stops.
+	// Quit with web still running: choose to stop everything.
 	s.send("q")
-	s.waitFor("Quit DevDock?", "web", "[y] Stop all and quit")
-	s.send("y")
+	s.waitFor("Quit Londok?", "web", "[enter] Leave running and quit", "[s] Stop all and quit")
+	s.send("s")
 	select {
 	case <-s.exited:
 		if s.exitErr != nil {
-			t.Fatalf("devdock exited with %v\n%s", s.exitErr, s.screen.text())
+			t.Fatalf("londok exited with %v\n%s", s.exitErr, s.screen.text())
 		}
 	case <-time.After(20 * time.Second):
-		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
 	}
 	s.screen.mu.Lock()
 	alt, hidden := s.screen.emu.IsAltScreen(), s.screen.emu.CursorHidden()
@@ -282,7 +321,10 @@ projects:
 	}
 }
 
-func TestTUIStopsProcessesOnHangup(t *testing.T) {
+// Closing the terminal leaves the processes to the daemon, as quitting with
+// "leave running" does; opening Londok again shows them, and stopping the
+// daemon stops them.
+func TestTUILeavesProcessesRunningOnHangup(t *testing.T) {
 	cfg := writeWorkspaceConfig(t, helperProc{name: "web", mode: "serve"})
 	s := startTUI(t, cfg, 100, 30)
 	s.waitFor("Workspaces")
@@ -294,14 +336,102 @@ func TestTUIStopsProcessesOnHangup(t *testing.T) {
 	}
 	webPID, _ := strconv.Atoi(m[1])
 
-	// Closing the terminal hangs up devdock, which must stop its processes.
 	s.pty.Close()
 	select {
 	case <-s.exited:
 	case <-time.After(20 * time.Second):
-		t.Fatal("devdock did not exit after hangup")
+		t.Fatal("londok did not exit after hangup")
+	}
+	if err := syscall.Kill(webPID, 0); err != nil {
+		t.Fatalf("web (pid %d) did not keep running: %v", webPID, err)
+	}
+
+	again := startTUI(t, cfg, 100, 30)
+	again.waitFor("web", fmt.Sprintf("pid %d", webPID))
+	again.send("q")
+	again.waitFor("Quit Londok?")
+	again.send("\r")
+	<-again.exited
+
+	if code, out, errOut := run(t, "--config", cfg, "daemon", "stop", "--yes"); code != 0 || !strings.Contains(out, "Stopped the Londok daemon") {
+		t.Fatalf("daemon stop: %d\n%s%s", code, out, errOut)
 	}
 	if !errors.Is(syscall.Kill(webPID, 0), syscall.ESRCH) {
-		t.Errorf("web (pid %d) still running after hangup", webPID)
+		t.Errorf("web (pid %d) still running after the daemon stopped", webPID)
 	}
+}
+
+// The Workbench: two cells show a managed process and an interactive one at
+// once, typing goes to the focused cell, and the layout comes back when the
+// TUI is opened again (ADR-027).
+func TestTUIWorkbenchEndToEnd(t *testing.T) {
+	if _, err := exec.LookPath("stty"); err != nil {
+		t.Skip("needs a Unix PTY environment")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.yaml")
+	src := fmt.Sprintf(`version: 1
+projects:
+  - name: app
+    path: %[1]s
+    workspaces:
+      - name: dev
+        processes:
+          - name: web
+            mode: managed
+            executable: %[2]s
+            env: {%[3]s: serve}
+          - name: shell
+            mode: interactive
+            executable: %[2]s
+            env: {%[3]s: tty}
+`, dir, exe, helperEnv)
+	if err := os.WriteFile(cfg, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { run(t, "--config", cfg, "daemon", "stop", "--yes") })
+
+	s := startTUI(t, cfg, 120, 36)
+	s.waitFor("Workspaces", "web", "shell")
+	s.send("s")
+	s.waitFor("started app/dev (2 processes)", "ready")
+
+	// Side by side: web in the first cell, shell in the second.
+	s.send("\t")
+	s.send("L")
+	s.waitFor("layout: side by side")
+	s.send("]")
+	s.send("\x1b[B")
+	s.waitFor("ready", "tty=true")
+
+	// Typing goes to the focused cell; the other keeps showing web.
+	s.send("\r")
+	s.waitFor("TYPING · shell")
+	s.send("hello\r")
+	s.waitFor("got: hello", "ready")
+	s.send("\x1d")
+	time.Sleep(500 * time.Millisecond) // Ctrl-] waits for a second press
+
+	// Leave both running; the layout is saved and comes back.
+	s.send("q")
+	s.waitFor("Quit Londok?")
+	s.send("\r")
+	select {
+	case <-s.exited:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
+	}
+	again := startTUI(t, cfg, 120, 36)
+	again.waitFor("ready", "got: hello")
+	if screen := again.screen.text(); !strings.Contains(screen, "╮╭─ web · run 1") || !strings.Contains(screen, "╮╭─ shell · run 1") {
+		t.Errorf("the two cells did not come back side by side:\n%s", screen)
+	}
+	again.send("q")
+	again.waitFor("Quit Londok?")
+	again.send("s")
+	<-again.exited
 }

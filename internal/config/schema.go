@@ -12,9 +12,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/helloEmsah/devdock/internal/agent"
-	"github.com/helloEmsah/devdock/internal/agent/claude"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/agent"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Raw types mirror the YAML schema (version 1). They are decoded strictly and
@@ -50,15 +49,17 @@ type rawWorkspace struct {
 }
 
 type rawAgent struct {
-	Name           string   `yaml:"name"`
-	Provider       string   `yaml:"provider"`
-	Mode           string   `yaml:"mode"`
-	WorkingDir     string   `yaml:"working_dir"`
-	Model          string   `yaml:"model"`
-	PermissionMode string   `yaml:"permission_mode"`
-	AllowedTools   []string `yaml:"allowed_tools"`
-	MaxBudgetUSD   float64  `yaml:"max_budget_usd"`
-	AutoStart      *bool    `yaml:"auto_start"`
+	Name           string            `yaml:"name"`
+	Provider       string            `yaml:"provider"`
+	Mode           string            `yaml:"mode"`
+	WorkingDir     string            `yaml:"working_dir"`
+	Env            map[string]string `yaml:"env"`
+	Model          string            `yaml:"model"`
+	PermissionMode string            `yaml:"permission_mode"`
+	AllowedTools   []string          `yaml:"allowed_tools"`
+	ProviderAgent  string            `yaml:"provider_agent"`
+	MaxBudgetUSD   float64           `yaml:"max_budget_usd"`
+	AutoStart      *bool             `yaml:"auto_start"`
 }
 
 type rawProcess struct {
@@ -255,12 +256,7 @@ func (b *builder) processes(workspace fieldPath, root string, raw []rawProcess, 
 			b.checkNoNUL(at.with("args", j), arg)
 		}
 
-		for _, key := range slices.Sorted(maps.Keys(rp.Env)) {
-			if key == "" || strings.ContainsAny(key, "=\x00") {
-				b.addf(at.with("env", key), "invalid environment variable name %q", key)
-			}
-			b.checkNoNUL(at.with("env", key), rp.Env[key])
-		}
+		b.checkEnv(at, rp.Env)
 
 		autoStart := true
 		if rp.AutoStart != nil {
@@ -282,6 +278,16 @@ func (b *builder) processes(workspace fieldPath, root string, raw []rawProcess, 
 		})
 	}
 	return defs
+}
+
+// checkEnv checks the names and values of an env map.
+func (b *builder) checkEnv(at fieldPath, env map[string]string) {
+	for _, key := range slices.Sorted(maps.Keys(env)) {
+		if key == "" || strings.ContainsAny(key, "=\x00") {
+			b.addf(at.with("env", key), "invalid environment variable name %q", key)
+		}
+		b.checkNoNUL(at.with("env", key), env[key])
+	}
 }
 
 func (b *builder) agents(workspace fieldPath, root string, raw []rawAgent, seen map[string]fieldPath) []domain.AgentDefinition {
@@ -315,17 +321,19 @@ func (b *builder) agents(workspace fieldPath, root string, raw []rawAgent, seen 
 			Provider:       ra.Provider,
 			Mode:           mode,
 			WorkingDir:     b.workingDir(at.with("working_dir"), root, ra.WorkingDir),
+			Env:            maps.Clone(ra.Env),
 			Model:          ra.Model,
 			PermissionMode: ra.PermissionMode,
 			AllowedTools:   ra.AllowedTools,
+			ProviderAgent:  ra.ProviderAgent,
 			MaxBudgetUSD:   ra.MaxBudgetUSD,
 			AutoStart:      ra.AutoStart != nil && *ra.AutoStart,
 		}
-		if def.PermissionMode == "" {
-			def.PermissionMode = claude.DefaultPermissionMode
-		}
 		providers := agent.Providers()
 		provider, ok := providers[ra.Provider]
+		if ok && def.PermissionMode == "" {
+			def.PermissionMode = provider.Info().DefaultPermissionMode()
+		}
 		switch {
 		case ra.Provider == "":
 			b.addf(at.with("provider"), "provider is required (supported: %s)", providerNames(providers))
@@ -336,13 +344,24 @@ func (b *builder) agents(workspace fieldPath, root string, raw []rawAgent, seen 
 				b.addf(at, "%v", err)
 			}
 		}
+		b.checkEnv(at, ra.Env)
 		b.checkNoNUL(at.with("model"), ra.Model)
+		b.checkNoNUL(at.with("provider_agent"), ra.ProviderAgent)
 		for j, tool := range ra.AllowedTools {
 			b.checkNoNUL(at.with("allowed_tools", j), tool)
 		}
 		defs = append(defs, def)
 	}
 	return defs
+}
+
+// defaultPermissionMode is the permission mode of an agent that names none:
+// its provider's most conservative one.
+func defaultPermissionMode(provider string) string {
+	if p, ok := agent.Providers()[provider]; ok {
+		return p.Info().DefaultPermissionMode()
+	}
+	return ""
 }
 
 func providerNames[V any](m map[string]V) string {

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // NewProject describes a project to register.
@@ -61,14 +63,38 @@ type ProjectOptions struct {
 	HomeDir func() (string, error)
 	Getwd   func() (string, error)
 	// Workspaces and Tasks, if set, are given the new projects after each
-	// change, so a running DevDock uses them at once. Projects with running
+	// change, so a running Londok uses them at once. Projects with running
 	// processes are then not removed.
-	Workspaces *WorkspaceService
+	Workspaces Runtime
 	Tasks      *TaskService
 	// Suggest finds processes in a project's own scripts.
 	Suggest func(dir string) []ProcessSuggestion
 	// Providers are the agent providers, by configuration name.
 	Providers map[string]AgentProvider
+	// Layouts, if set, has the TUI's layouts follow removed and renamed
+	// workspaces and projects.
+	Layouts LayoutStore
+	// LookPath finds executables; nil means exec.LookPath.
+	LookPath func(string) (string, error)
+}
+
+// Layout is the TUI's layout document for a workspace (ADR-027); only the
+// TUI reads its contents.
+type Layout struct {
+	Project, Workspace string
+	Document           string
+	// ChangedAt is when the layout changed; an older change never replaces
+	// a newer one.
+	ChangedAt time.Time
+}
+
+// LayoutStore keeps layouts. ProjectService keeps them in step with the
+// configuration, best effort: a layout left behind is harmless.
+type LayoutStore interface {
+	// DeleteLayouts removes a workspace's layout, or all of a project's
+	// when workspace is empty.
+	DeleteLayouts(ctx context.Context, project, workspace string) error
+	RenameLayouts(ctx context.Context, from, to string) error
 }
 
 // ProjectService registers, changes, and removes projects. It refuses
@@ -80,17 +106,23 @@ type ProjectService struct {
 	store     TaskStore // needed to update or remove projects
 	homeDir   func() (string, error)
 	getwd     func() (string, error)
-	ws        *WorkspaceService
+	ws        Runtime
 	tasks     *TaskService
 	suggest   func(dir string) []ProcessSuggestion
 	providers map[string]AgentProvider
+	layouts   LayoutStore
+	lookPath  func(string) (string, error)
 }
 
 // NewProjectService returns a service for the given registered projects.
 // store may be nil when only adding projects.
 func NewProjectService(projects []domain.Project, config ProjectConfig, store TaskStore, opts ProjectOptions) *ProjectService {
 	s := &ProjectService{projects: projectList{list: projects}, config: config, store: store,
-		homeDir: opts.HomeDir, getwd: opts.Getwd, ws: opts.Workspaces, tasks: opts.Tasks, suggest: opts.Suggest, providers: opts.Providers}
+		homeDir: opts.HomeDir, getwd: opts.Getwd, ws: opts.Workspaces, tasks: opts.Tasks, suggest: opts.Suggest, providers: opts.Providers,
+		layouts: opts.Layouts, lookPath: opts.LookPath}
+	if s.lookPath == nil {
+		s.lookPath = exec.LookPath
+	}
 	if s.homeDir == nil {
 		s.homeDir = os.UserHomeDir
 	}
@@ -180,7 +212,7 @@ func (s *ProjectService) Update(ctx context.Context, name string, c ProjectChang
 			return c, err
 		}
 		if len(active) > 0 {
-			return c, fmt.Errorf("project %s has active worktrees for %s; remove them (devdock task worktree remove) before moving it", name, joinIDs(active))
+			return c, fmt.Errorf("project %s has active worktrees for %s; remove them (londok task worktree remove) before moving it", name, joinIDs(active))
 		}
 		c.Path = &path
 	}
@@ -189,6 +221,9 @@ func (s *ProjectService) Update(ctx context.Context, name string, c ProjectChang
 	}
 	if err := s.config.UpdateProject(name, c); err != nil {
 		return c, err
+	}
+	if c.Name != nil && s.layouts != nil {
+		s.layouts.RenameLayouts(ctx, name, *c.Name)
 	}
 	return c, s.reload()
 }
@@ -214,13 +249,16 @@ func (s *ProjectService) Remove(ctx context.Context, name string) (int, error) {
 		return 0, fmt.Errorf("project %s has open tasks %s; complete or cancel them first", name, joinIDs(open))
 	}
 	if len(active) > 0 {
-		return 0, fmt.Errorf("project %s has active worktrees for %s; remove them (devdock task worktree remove) first", name, joinIDs(active))
+		return 0, fmt.Errorf("project %s has active worktrees for %s; remove them (londok task worktree remove) first", name, joinIDs(active))
 	}
 	if running := s.running(name); len(running) > 0 {
 		return 0, fmt.Errorf("project %s has running processes (%s); stop them first", name, strings.Join(running, ", "))
 	}
 	if err := s.config.RemoveProject(name); err != nil {
 		return 0, err
+	}
+	if s.layouts != nil {
+		s.layouts.DeleteLayouts(ctx, name, "")
 	}
 	return len(tasks), s.reload()
 }

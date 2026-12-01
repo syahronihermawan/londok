@@ -39,8 +39,8 @@ projects:
 	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	// DevDock runs in this test process here, so the hook commands it gives
-	// the agent run this test binary: make them act as devdock, not as tests.
+	// Londok runs in this test process here, so the hook commands it gives
+	// the agent run this test binary: make them act as londok, not as tests.
 	t.Setenv(mainEnv, "1")
 
 	c := taskCLI{t, cfg}
@@ -57,7 +57,7 @@ projects:
 		"app/dev/bot.t1#1 is working on T1 (headless, permission mode manual, budget $0.25)",
 		"agent session completed (denied: Bash)",
 		"1. checks pass: running check…", "passed",
-		"review the work with: devdock task review T1",
+		"review the work with: londok task review T1",
 	} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("stderr missing %q:\n%s", want, errOut)

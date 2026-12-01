@@ -2,7 +2,7 @@
 
 package procstat
 
-import "github.com/helloEmsah/devdock/internal/domain"
+import "github.com/syahronihermawan/londok/internal/domain"
 
 // Sampler reports ErrUnsupported on this platform.
 type Sampler struct{}

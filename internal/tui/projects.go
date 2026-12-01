@@ -13,8 +13,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // ProjectManager changes projects, workspaces, and processes in the
@@ -34,6 +34,11 @@ type ProjectManager interface {
 	Agent(project, workspace, agent string) (app.AgentSpec, bool, error)
 	AgentRisks(a app.AgentSpec) []domain.AgentRisk
 	AgentProviders() []string
+	AgentProviderInfo(provider string) app.ProviderInfo
+	// Conversations lists an agent's earlier conversations (ADR-030).
+	Conversations(ctx context.Context, project, workspace, agent string) ([]app.Conversation, error)
+	// InstalledTools lists the tools a new workspace offers.
+	InstalledTools() []string
 }
 
 // configChangedMsg reports a change to the configuration, and what to
@@ -172,7 +177,7 @@ func (m *model) addMenu() tea.Cmd {
 	if row, ok := m.selectedRow(); ok {
 		project := row.project.Name
 		items = append(items, menuItem{"w", "workspace in " + project, func() tea.Cmd {
-			m.cform = newWorkspaceForm(project, m.shell, m.width)
+			m.cform = newWorkspaceForm(project, m.shell, m.projectMgr.InstalledTools(), m.width)
 			return nil
 		}})
 		if row.workspace.Name != "" {
@@ -297,23 +302,36 @@ func (m *model) openProcessForm(project, ws, original string) tea.Cmd {
 }
 
 // formStyle draws a form's box.
+// formWidth is a form's width, whatever its fields show, so choosing a
+// value or showing a warning does not resize it; longer lines wrap. Inputs
+// are at most 60 columns, after a 13-column label.
+const formWidth = 92
+
+// formInner is the width inside a form's box on a w-column screen.
+func formInner(w int) int { return min(formWidth, w) - 4 }
+
 func formBox(title string, lines []string, w, h int) string {
 	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(colorCyan).
 		Padding(0, 1).
-		MaxWidth(w).
+		Width(min(formWidth, w)).
 		MaxHeight(h).
 		Render(bold.Render(title) + "\n\n" + strings.Join(lines, "\n"))
 	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, box)
 }
+
+// labelWidth is a field label's width, its value starting after it.
+const labelWidth = 13
 
 func fieldLabel(label string, focused bool) string {
 	style := faint
 	if focused {
 		style = lipgloss.NewStyle().Foreground(colorCyan).Bold(true)
 	}
-	return style.Render(fmt.Sprintf("%-12s", label))
+	// The label is padded, and always followed by a space: "Claude agent"
+	// fills the 12 columns.
+	return style.Render(fmt.Sprintf("%-*s", labelWidth-1, label)) + " "
 }
 
 func errorLines(err string) []string {
@@ -333,7 +351,7 @@ type projectForm struct {
 
 var projectFieldLabels = [3]string{"Name", "Path", "Workspace"}
 
-// newProjectForm starts with the directory DevDock was opened in, a likely
+// newProjectForm starts with the directory Londok was opened in, a likely
 // project.
 func newProjectForm(workDir string, width int) *projectForm {
 	f := &projectForm{}
@@ -436,13 +454,19 @@ type workspaceForm struct {
 	name    textinput.Model
 	agent   bool
 	shell   string
-	focus   int // 0 name, 1 agent
-	err     string
-	saving  bool
+	// tools are the installed WorkspaceTools, each added if its use is set.
+	tools  []string
+	use    []bool
+	focus  int // 0 name, 1 agent, then the tools
+	err    string
+	saving bool
 }
 
-func newWorkspaceForm(project, shell string, width int) *workspaceForm {
-	f := &workspaceForm{project: project, agent: true, shell: shell}
+func newWorkspaceForm(project, shell string, tools []string, width int) *workspaceForm {
+	f := &workspaceForm{project: project, agent: true, shell: shell, tools: tools, use: make([]bool, len(tools))}
+	for i := range f.use {
+		f.use[i] = true
+	}
 	f.name = textinput.New()
 	f.name.Placeholder = "dev"
 	f.name.CharLimit = 63
@@ -453,29 +477,41 @@ func newWorkspaceForm(project, shell string, width int) *workspaceForm {
 
 func (f *workspaceForm) failed(err string) { f.err, f.saving = err, false }
 
+func (f *workspaceForm) fields() int { return 2 + len(f.tools) }
+
+func (f *workspaceForm) move(delta int) {
+	f.focus = (f.focus + delta + f.fields()) % f.fields()
+	if f.focus == 0 {
+		f.name.Focus()
+	} else {
+		f.name.Blur()
+	}
+}
+
 func (f *workspaceForm) update(m *model, msg tea.Msg) tea.Cmd {
 	if key, ok := msg.(tea.KeyPressMsg); ok {
 		switch key.String() {
 		case "ctrl+s":
 			return f.save(m)
-		case "tab", "down", "shift+tab", "up":
-			f.focus = 1 - f.focus
-			if f.focus == 0 {
-				f.name.Focus()
-			} else {
-				f.name.Blur()
-			}
+		case "tab", "down":
+			f.move(1)
+			return nil
+		case "shift+tab", "up":
+			f.move(-1)
 			return nil
 		case "enter":
-			if f.focus == 1 {
+			if f.focus == f.fields()-1 {
 				return f.save(m)
 			}
-			f.focus = 1
-			f.name.Blur()
+			f.move(1)
 			return nil
 		case "left", "right", "space":
-			if f.focus == 1 {
+			switch {
+			case f.focus == 1:
 				f.agent = !f.agent
+				return nil
+			case f.focus > 1:
+				f.use[f.focus-2] = !f.use[f.focus-2]
 				return nil
 			}
 		}
@@ -494,6 +530,11 @@ func (f *workspaceForm) save(m *model) tea.Cmd {
 	}
 	f.err, f.saving = "", true
 	w := app.NewWorkspace{Name: strings.TrimSpace(f.name.Value()), Shell: f.shell, NoAgent: !f.agent}
+	for i, t := range f.tools {
+		if f.use[i] {
+			w.Tools = append(w.Tools, t)
+		}
+	}
 	ctx, mgr, project := m.ctx, m.projectMgr, f.project
 	return func() tea.Msg {
 		if err := mgr.AddWorkspace(ctx, project, w); err != nil {
@@ -506,10 +547,17 @@ func (f *workspaceForm) save(m *model) tea.Cmd {
 func (f *workspaceForm) render(_ *model, w, h int) string {
 	lines := []string{
 		fieldLabel("Name", f.focus == 0) + f.name.View(),
-		fieldLabel("Claude agent", f.focus == 1) + choiceText(yesNo(f.agent), f.focus == 1),
-		"",
+		fieldLabel("Claude agent", f.focus == 1) + choiceText(yesNo(f.agent), f.focus == 1, 3),
+	}
+	for i, t := range f.tools {
+		lines = append(lines, fieldLabel(t, f.focus == i+2)+choiceText(yesNo(f.use[i]), f.focus == i+2, 3))
+	}
+	lines = append(lines, "",
 		faint.Render("The workspace starts with a shell, and optionally a Claude Code"),
-		faint.Render("agent whose permission prompts you answer."),
+		faint.Render("agent whose permission prompts you answer."))
+	if len(f.tools) > 0 {
+		lines = append(lines, faint.Render("Installed tools are added as interactive processes, to review"),
+			faint.Render("an agent's work beside it in the Workbench."))
 	}
 	lines = append(lines, errorLines(f.err)...)
 	lines = append(lines, "", faint.Render("tab move · ←/→ choose · enter next/save · ctrl+s save · esc cancel"))
@@ -523,11 +571,25 @@ func yesNo(b bool) string {
 	return "no"
 }
 
-func choiceText(value string, focused bool) string {
+// choiceText shows a choice's value, padded to width (its longest option),
+// between the arrows that mark it focused; unfocused, spaces take their
+// place, so neither the line nor what follows moves when the value or the
+// focus changes. The two leading columns line up with a text input's prompt.
+func choiceText(value string, focused bool, width int) string {
+	value += strings.Repeat(" ", max(width-lipgloss.Width(value), 0))
 	if focused {
 		return "‹ " + value + " ›"
 	}
-	return value
+	return "  " + value + "  "
+}
+
+// choiceWidth is the width of the longest option.
+func choiceWidth(options ...string) int {
+	w := 0
+	for _, o := range options {
+		w = max(w, lipgloss.Width(o))
+	}
+	return w
 }
 
 // Process form fields, in tab order.
@@ -589,16 +651,7 @@ func newProcessForm(project, ws, original string, spec app.ProcessSpec, comments
 	f.dir.Placeholder = "the project root"
 	f.dir.SetWidth(w)
 	f.dir.SetValue(spec.WorkingDir)
-	f.env = textarea.New()
-	f.env.Placeholder = "KEY=VALUE, one per line"
-	f.env.ShowLineNumbers = false
-	f.env.SetWidth(w)
-	f.env.SetHeight(3)
-	var env []string
-	for _, k := range slices.Sorted(maps.Keys(spec.Env)) {
-		env = append(env, k+"="+spec.Env[k])
-	}
-	f.env.SetValue(strings.Join(env, "\n"))
+	f.env = envInput(spec.Env, w)
 	f.deps = textinput.New()
 	f.deps.Placeholder = "none: names of processes to start first"
 	f.deps.SetWidth(w)
@@ -734,22 +787,46 @@ func (f *processForm) update(m *model, msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
+// envInput is a form's env field: KEY=VALUE lines, sorted by name.
+func envInput(env map[string]string, w int) textarea.Model {
+	in := textarea.New()
+	in.Placeholder = "KEY=VALUE, one per line"
+	in.ShowLineNumbers = false
+	in.SetWidth(w)
+	in.SetHeight(3)
+	var lines []string
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		lines = append(lines, k+"="+env[k])
+	}
+	in.SetValue(strings.Join(lines, "\n"))
+	return in
+}
+
+// parseEnv reads an env field's KEY=VALUE lines, skipping blank ones.
+func parseEnv(text string) (map[string]string, error) {
+	env := map[string]string{}
+	for i, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(k) == "" {
+			return nil, fmt.Errorf("env line %d: expected KEY=VALUE", i+1)
+		}
+		env[strings.TrimSpace(k)] = v
+	}
+	return env, nil
+}
+
 // spec reads the form into a process.
 func (f *processForm) spec() (app.ProcessSpec, error) {
 	words, err := app.SplitCommand(f.command.Value())
 	if err != nil {
 		return app.ProcessSpec{}, fmt.Errorf("command: %w", err)
 	}
-	env := map[string]string{}
-	for i, line := range strings.Split(f.env.Value(), "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		k, v, ok := strings.Cut(line, "=")
-		if !ok || strings.TrimSpace(k) == "" {
-			return app.ProcessSpec{}, fmt.Errorf("env line %d: expected KEY=VALUE", i+1)
-		}
-		env[strings.TrimSpace(k)] = v
+	env, err := parseEnv(f.env.Value())
+	if err != nil {
+		return app.ProcessSpec{}, err
 	}
 	ready, err := app.ParseReadyCheck(f.ready.Value())
 	if err != nil {
@@ -830,10 +907,10 @@ func (f *processForm) render(_ *model, w, h int) string {
 			value = app.JoinCommand(append([]string{s.Spec.Executable}, s.Spec.Args...))
 			detail = s.Source + ": " + s.Detail
 		}
-		lines = append(lines, fieldLabel("Suggestion", f.focus == pfSuggestion)+choiceText(value, f.focus == pfSuggestion)+
+		lines = append(lines, fieldLabel("Suggestion", f.focus == pfSuggestion)+choiceText(value, f.focus == pfSuggestion, 0)+
 			faint.Render(fmt.Sprintf("  %d/%d", f.suggestion, len(f.suggestions))))
 		if detail != "" {
-			lines = append(lines, strings.Repeat(" ", 12)+faint.Render(detail))
+			lines = append(lines, strings.Repeat(" ", labelWidth+2)+faint.Render(detail))
 		}
 		lines = append(lines, "")
 	}
@@ -842,25 +919,29 @@ func (f *processForm) render(_ *model, w, h int) string {
 		fieldLabel("Command", f.focus == pfCommand)+f.command.View(),
 	)
 	if hint := app.ShellHint(f.command.Value()); hint != "" {
-		lines = append(lines, lipgloss.NewStyle().Foreground(colorYellow).Width(max(w-8, 20)).Render("! "+hint))
+		lines = append(lines, lipgloss.NewStyle().Foreground(colorYellow).Width(formInner(w)).Render("! "+hint))
 	}
 	lines = append(lines,
-		fieldLabel("Mode", f.focus == pfMode)+choiceText(string(f.mode), f.focus == pfMode)+faint.Render("   (managed: output shown here · interactive: you attach to it)"),
+		fieldLabel("Mode", f.focus == pfMode)+choiceText(string(f.mode), f.focus == pfMode, choiceWidth("managed", "interactive"))+faint.Render("   (managed: output shown here · interactive: you attach to it)"),
 		fieldLabel("Working dir", f.focus == pfDir)+f.dir.View(),
 		fieldLabel("Env", f.focus == pfEnv),
 		f.env.View(),
-		fieldLabel("Auto start", f.focus == pfAutoStart)+choiceText(yesNo(f.autoStart), f.focus == pfAutoStart)+faint.Render("   (start with the workspace: s)"),
-		fieldLabel("Color", f.focus == pfColor)+choiceText(yesNo(f.color), f.focus == pfColor)+faint.Render("   (ask the program for colored output)"),
+		fieldLabel("Auto start", f.focus == pfAutoStart)+choiceText(yesNo(f.autoStart), f.focus == pfAutoStart, 3)+faint.Render("   (start with the workspace: s)"),
+		fieldLabel("Color", f.focus == pfColor)+choiceText(yesNo(f.color), f.focus == pfColor, 3)+faint.Render("   (ask the program for colored output)"),
 		fieldLabel("Depends on", f.focus == pfDeps)+f.deps.View(),
 		fieldLabel("Ready check", f.focus == pfReady)+f.ready.View(),
 	)
+	// The restart line is always there, so changing the mode does not
+	// change the form's height.
 	if f.mode == domain.ModeManaged {
 		policy := string(restartChoices[f.restart])
 		if policy == "" {
 			policy = "never"
 		}
-		lines = append(lines, fieldLabel("Restart", f.focus == pfRestart)+choiceText(policy, f.focus == pfRestart)+
-			faint.Render(fmt.Sprintf("   (on-failure: after a crash · always: whenever it ends; up to %d times in 10 min)", app.RestartLimit)))
+		lines = append(lines, fieldLabel("Restart", f.focus == pfRestart)+choiceText(policy, f.focus == pfRestart, choiceWidth("never", "on-failure", "always"))+
+			faint.Render("   (on-failure: after a crash · always: whenever it ends)"))
+	} else {
+		lines = append(lines, fieldLabel("Restart", false)+faint.Render("  never: interactive processes are not restarted"))
 	}
 	lines = append(lines,
 		"",

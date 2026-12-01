@@ -10,8 +10,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Orchestrator is the part of the orchestrator the TUI uses.
@@ -19,6 +19,15 @@ type Orchestrator interface {
 	Plan(ctx context.Context) (app.RunPlan, error)
 	Step(ctx context.Context, size domain.TerminalSize) ([]domain.TaskID, error)
 	ClearErrors()
+}
+
+// RunGuard, if an Orchestrator implements it, lets one multi-agent run go at
+// a time among the TUIs sharing a daemon: two runs could start an agent on
+// the same ready task. BeginRun fails while another run goes on; EndRun
+// lets another start.
+type RunGuard interface {
+	BeginRun() error
+	EndRun()
 }
 
 const viewRun = 2
@@ -56,7 +65,7 @@ func (m *model) step() tea.Cmd {
 		return nil
 	}
 	m.stepping = true
-	ctx, orch, size := m.ctx, m.orch, m.terminalSize()
+	ctx, orch, size := m.ctx, m.orch, m.screenSize()
 	return func() tea.Msg {
 		started, err := orch.Step(ctx, size)
 		return stepMsg{started: started, err: err}
@@ -198,6 +207,9 @@ func (m *model) handleRunKey(key string) (tea.Model, tea.Cmd) {
 	case "R":
 		if m.runActive {
 			m.runActive = false
+			if g, ok := m.orch.(RunGuard); ok {
+				g.EndRun()
+			}
 			m.setMessage("run paused; agents already running keep running", false)
 			return m, nil
 		}
@@ -342,7 +354,7 @@ func (m *model) runFooter(w int) string {
 	msg, style := m.message, lipgloss.NewStyle().Foreground(colorGreen)
 	switch {
 	case msg == "":
-		msg, style = "Add dependencies with: devdock task depend <task> --on <task>", faint
+		msg, style = "Add dependencies with: londok task depend <task> --on <task>", faint
 	case m.messageIsErr:
 		style = lipgloss.NewStyle().Foreground(colorRed)
 	}

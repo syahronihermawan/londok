@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 var ctx = context.Background()
@@ -31,7 +31,7 @@ func newTask(title string) domain.Task {
 }
 
 func TestCreateAndRead(t *testing.T) {
-	s := openStore(t, filepath.Join(t.TempDir(), "devdock.db"))
+	s := openStore(t, filepath.Join(t.TempDir(), "londok.db"))
 	in := newTask("first")
 	in.Description = "details"
 	in.Criteria = []domain.Criterion{{Text: "has tests"}, {Text: "suite passes", Process: "tests"}}
@@ -60,7 +60,7 @@ func TestCreateAndRead(t *testing.T) {
 }
 
 func TestFilter(t *testing.T) {
-	s := openStore(t, filepath.Join(t.TempDir(), "devdock.db"))
+	s := openStore(t, filepath.Join(t.TempDir(), "londok.db"))
 	a := newTask("a")
 	b := newTask("b")
 	b.Project = "lib"
@@ -92,7 +92,7 @@ func TestFilter(t *testing.T) {
 }
 
 func TestUpdateWithEventsAndConflict(t *testing.T) {
-	s := openStore(t, filepath.Join(t.TempDir(), "devdock.db"))
+	s := openStore(t, filepath.Join(t.TempDir(), "londok.db"))
 	task, _ := s.CreateTask(ctx, newTask("t"))
 	code := 0
 	task.State = domain.TaskInProgress
@@ -130,7 +130,7 @@ func TestUpdateWithEventsAndConflict(t *testing.T) {
 }
 
 func TestPersistsAcrossReopenAndProcesses(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "data", "devdock.db")
+	path := filepath.Join(t.TempDir(), "data", "londok.db")
 	first := openStore(t, path)
 	task, _ := first.CreateTask(ctx, newTask("survives"))
 
@@ -165,7 +165,7 @@ func TestPersistsAcrossReopenAndProcesses(t *testing.T) {
 }
 
 func TestAgentSessions(t *testing.T) {
-	s := openStore(t, filepath.Join(t.TempDir(), "devdock.db"))
+	s := openStore(t, filepath.Join(t.TempDir(), "londok.db"))
 	task, _ := s.CreateTask(ctx, newTask("t"))
 	rec := domain.AgentSessionRecord{ProviderSessionID: "uuid-1", AgentID: "app/dev/claude#1", Provider: "claude",
 		Project: "app", Workspace: "dev", Agent: "claude", TaskID: task.ID, StartedAt: at(1), State: domain.AgentStarting}
@@ -190,19 +190,19 @@ func TestAgentSessions(t *testing.T) {
 }
 
 func TestRefusesNewerSchema(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "devdock.db")
+	path := filepath.Join(t.TempDir(), "londok.db")
 	s := openStore(t, path)
 	if _, err := s.db.Exec(`UPDATE schema_version SET version = 99`); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
 	if _, err := Open(ctx, path); err == nil {
-		t.Fatal("opened a database from a newer DevDock")
+		t.Fatal("opened a database from a newer Londok")
 	}
 }
 
 func TestMigrationIsIdempotent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "devdock.db")
+	path := filepath.Join(t.TempDir(), "londok.db")
 	openStore(t, path).Close()
 	s := openStore(t, path)
 	var version int
@@ -212,13 +212,13 @@ func TestMigrationIsIdempotent(t *testing.T) {
 }
 
 func TestWorktrees(t *testing.T) {
-	s := openStore(t, filepath.Join(t.TempDir(), "devdock.db"))
+	s := openStore(t, filepath.Join(t.TempDir(), "londok.db"))
 	task, _ := s.CreateTask(ctx, newTask("t"))
 	if _, err := s.Worktree(ctx, task.ID); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("missing worktree = %v", err)
 	}
 	w := domain.Worktree{TaskID: task.ID, Project: "app", Repo: "/r", Path: "/r.worktrees/T1-t", ProjectDir: "/r.worktrees/T1-t/app",
-		Branch: "devdock/T1-t", BaseRef: "main", BaseCommit: "abc", State: domain.WorktreeActive, CreatedAt: at(1)}
+		Branch: "londok/T1-t", BaseRef: "main", BaseCommit: "abc", State: domain.WorktreeActive, CreatedAt: at(1)}
 	if err := s.SaveWorktree(ctx, w, domain.TaskEvent{TaskID: task.ID, At: at(1), Kind: "worktree_created", Note: w.Path}); err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestWorktrees(t *testing.T) {
 // TestMigratesVersion1 opens a database created by the M5 schema (version 1)
 // and checks it is upgraded in place with its data intact.
 func TestMigratesVersion1(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "devdock.db")
+	path := filepath.Join(t.TempDir(), "londok.db")
 	all := migrations
 	migrations = all[:1]
 	old := openStore(t, path)
@@ -259,7 +259,7 @@ func TestMigratesVersion1(t *testing.T) {
 }
 
 func TestDependencies(t *testing.T) {
-	s := openStore(t, filepath.Join(t.TempDir(), "devdock.db"))
+	s := openStore(t, filepath.Join(t.TempDir(), "londok.db"))
 	for _, title := range []string{"a", "b", "c"} {
 		s.CreateTask(ctx, newTask(title))
 	}
@@ -293,5 +293,105 @@ func TestDependencies(t *testing.T) {
 	}
 	if err := s.SetDependency(ctx, 2, 99, true); err == nil {
 		t.Error("depended on a missing task")
+	}
+}
+
+// A database at migration 3 gets the layouts table; layouts are saved,
+// replaced only by newer changes, renamed, and removed.
+func TestLayouts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "londok.db")
+	all := migrations
+	migrations = all[:3]
+	openStore(t, path).Close()
+	migrations = all
+
+	s := openStore(t, path)
+	t0 := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	save := func(project, workspace, doc string, at time.Time) {
+		t.Helper()
+		if err := s.SaveLayout(ctx, app.Layout{Project: project, Workspace: workspace, Document: doc, ChangedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	docs := func() map[string]string {
+		list, err := s.Layouts(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, l := range list {
+			out[l.Project+"/"+l.Workspace] = l.Document
+		}
+		return out
+	}
+	save("shop", "dev", "a", t0)
+	save("shop", "ci", "b", t0)
+	save("blog", "dev", "c", t0)
+	save("shop", "dev", "newer", t0.Add(time.Second))
+	save("shop", "dev", "older", t0.Add(time.Millisecond)) // a slow save must not win
+	if got := docs(); got["shop/dev"] != "newer" || got["shop/ci"] != "b" || len(got) != 3 {
+		t.Fatalf("layouts = %v", got)
+	}
+
+	if err := s.RenameLayouts(ctx, "shop", "store"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteLayouts(ctx, "store", "ci"); err != nil {
+		t.Fatal(err)
+	}
+	if got := docs(); got["store/dev"] != "newer" || got["store/ci"] != "" || got["blog/dev"] != "c" || len(got) != 2 {
+		t.Fatalf("after rename and delete: %v", got)
+	}
+	if err := s.DeleteLayouts(ctx, "store", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := docs(); len(got) != 1 {
+		t.Errorf("after deleting a project's: %v", got)
+	}
+}
+
+func TestDeleteTask(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "londok.db"))
+	a, _ := s.CreateTask(ctx, newTask("a"))
+	b, _ := s.CreateTask(ctx, newTask("b"))
+	c, _ := s.CreateTask(ctx, newTask("c"))
+	if err := s.SetDependency(ctx, a.ID, b.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveAgentSession(ctx, domain.AgentSessionRecord{ProviderSessionID: "s", AgentID: "x", Provider: "claude", TaskID: c.ID, StartedAt: at(1), State: domain.AgentIdle}); err != nil {
+		t.Fatal(err)
+	}
+	// b has a dependent and c an agent session: neither goes.
+	for _, task := range []domain.Task{b, c} {
+		if err := s.DeleteTask(ctx, task.ID, task.Version); !errors.Is(err, app.ErrConflict) {
+			t.Errorf("delete %s = %v, want a conflict", task.ID, err)
+		}
+	}
+	if err := s.DeleteTask(ctx, a.ID, a.Version+1); !errors.Is(err, app.ErrConflict) {
+		t.Errorf("delete with a stale version = %v", err)
+	}
+	if err := s.DeleteTask(ctx, a.ID, a.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Task(ctx, a.ID); !errors.Is(err, app.ErrNotFound) {
+		t.Errorf("deleted task still read: %v", err)
+	}
+	// Its history and dependencies went with it; b can go now.
+	if events, _ := s.TaskEvents(ctx, a.ID); len(events) != 0 {
+		t.Errorf("events left: %v", events)
+	}
+	if deps, _ := s.Dependencies(ctx); len(deps) != 0 {
+		t.Errorf("dependencies left: %v", deps)
+	}
+	if err := s.DeleteTask(ctx, b.ID, b.Version); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteTask(ctx, a.ID, a.Version); !errors.Is(err, app.ErrNotFound) {
+		t.Errorf("deleting twice = %v", err)
+	}
+	// IDs are never reused.
+	d, _ := s.CreateTask(ctx, newTask("d"))
+	if d.ID <= c.ID {
+		t.Errorf("new task got %s after deleting", d.ID)
 	}
 }

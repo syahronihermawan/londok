@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -11,8 +12,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 type fakeTasks struct {
@@ -21,6 +22,7 @@ type fakeTasks struct {
 	calls   []string
 	unmet   bool // Complete without force fails with unmet criteria
 	reviews map[domain.TaskID]app.WorktreeReview
+	diffs   map[domain.TaskID]app.WorktreeDiff
 }
 
 func (f *fakeTasks) record(s string) {
@@ -72,7 +74,7 @@ func (f *fakeTasks) Work(_ context.Context, id domain.TaskID, size domain.Termin
 
 func (f *fakeTasks) PlanWorktree(_ context.Context, id domain.TaskID, base string) (app.WorktreePlan, error) {
 	f.record(fmt.Sprintf("plan %s", id))
-	return app.WorktreePlan{Path: "/r.worktrees/T1-add-login", Branch: "devdock/T1-add-login", BaseRef: "main"}, nil
+	return app.WorktreePlan{Path: "/r.worktrees/T1-add-login", Branch: "londok/T1-add-login", BaseRef: "main"}, nil
 }
 
 func (f *fakeTasks) CreateWorktree(_ context.Context, id domain.TaskID, base string) (domain.Worktree, error) {
@@ -93,6 +95,24 @@ func (f *fakeTasks) Review(_ context.Context, id domain.TaskID) (app.WorktreeRev
 func (f *fakeTasks) RemoveWorktree(_ context.Context, id domain.TaskID, force, deleteBranch bool) (domain.Worktree, error) {
 	f.record(fmt.Sprintf("remove-worktree %s force=%v", id, force))
 	return domain.Worktree{}, nil
+}
+
+func (f *fakeTasks) Delete(_ context.Context, id domain.TaskID) error {
+	f.record(fmt.Sprintf("delete %s", id))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.list = slices.DeleteFunc(f.list, func(t domain.Task) bool { return t.ID == id })
+	return nil
+}
+
+func (f *fakeTasks) Diff(_ context.Context, id domain.TaskID) (app.WorktreeDiff, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d, ok := f.diffs[id]
+	if !ok {
+		return app.WorktreeDiff{}, app.ErrNotFound
+	}
+	return d, nil
 }
 
 func taskModel(t *testing.T, tasks *fakeTasks) *model {
@@ -194,7 +214,7 @@ func TestTaskConfirmations(t *testing.T) {
 		}
 	}
 	run(t, m, press(m, char('y')))
-	if got := tasks.called(); got != "complete T1 force=false; complete T1 force=true; work T1 120x40" {
+	if got := tasks.called(); got != "complete T1 force=false; complete T1 force=true; work T1 80x36" {
 		t.Errorf("calls = %q", got)
 	}
 	if !strings.Contains(m.message, "started dev/claude for T1") {
@@ -237,13 +257,13 @@ func TestTaskWorktree(t *testing.T) {
 	// g plans, shows the plan, and creates only after y.
 	run(t, m, press(m, char('g')))
 	view := ansi.Strip(m.render())
-	for _, want := range []string{"Create a worktree for T1?", "path:   /r.worktrees/T1-add-login", "branch: devdock/T1-add-login (from main)"} {
+	for _, want := range []string{"Create a worktree for T1?", "path:   /r.worktrees/T1-add-login", "branch: londok/T1-add-login (from main)"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("popup missing %q:\n%s", want, view)
 		}
 	}
 	tasks.reviews = map[domain.TaskID]app.WorktreeReview{1: {
-		Worktree: domain.Worktree{TaskID: 1, Path: "/r.worktrees/T1-add-login", Branch: "devdock/T1-add-login", BaseRef: "main", State: domain.WorktreeActive},
+		Worktree: domain.Worktree{TaskID: 1, Path: "/r.worktrees/T1-add-login", Branch: "londok/T1-add-login", BaseRef: "main", State: domain.WorktreeActive},
 		Changes:  []domain.FileChange{{Code: " M", Path: "app.go"}}, CommitsAhead: 2,
 	}}
 	cmd := press(m, char('y'))
@@ -251,7 +271,7 @@ func TestTaskWorktree(t *testing.T) {
 	_, follow := m.Update(msg)
 	runBatch(t, m, follow)
 	view = ansi.Strip(m.render())
-	for _, want := range []string{"branch devdock/T1-add-login from main", "/r.worktrees/T1-add-login", "2 commits on the branch · 1 uncommitted changes"} {
+	for _, want := range []string{"branch londok/T1-add-login from main", "/r.worktrees/T1-add-login", "2 commits on the branch · 1 uncommitted changes"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}
@@ -291,5 +311,73 @@ func runBatch(t *testing.T, m *model, cmd tea.Cmd) {
 	case nil:
 	default:
 		m.Update(msg)
+	}
+}
+
+func TestTasksHideClosedAndDelete(t *testing.T) {
+	list := append(sampleTasks(),
+		domain.Task{ID: 3, Project: "app", Title: "Old work", State: domain.TaskCompleted},
+		domain.Task{ID: 4, Project: "app", Title: "Mistake", State: domain.TaskCancelled})
+	tasks := &fakeTasks{list: list}
+	m := taskModel(t, tasks)
+	view := ansi.Strip(m.render())
+	if !strings.Contains(view, "Tasks (2 · 2 closed hidden, a shows)") || strings.Contains(view, "Old work") {
+		t.Errorf("closed tasks shown by default:\n%s", view)
+	}
+	press(m, keyDown) // T2
+	press(m, char('a'))
+	view = ansi.Strip(m.render())
+	if !strings.Contains(view, "Tasks (4)") || !strings.Contains(view, "Old work") || m.taskCursor != 1 {
+		t.Errorf("a did not show closed tasks, or lost the selection (%d):\n%s", m.taskCursor, view)
+	}
+	press(m, keyDown, keyDown) // T4
+	press(m, char('D'))
+	if m.confirm == nil || !strings.Contains(m.confirm.title, "Delete T4?") {
+		t.Fatalf("no confirmation: %+v", m.confirm)
+	}
+	runBatch(t, m, press(m, char('y')))
+	runBatch(t, m, m.loadTasks())
+	if got := tasks.called(); got != "delete T4" {
+		t.Errorf("calls = %q", got)
+	}
+	// Hiding again keeps the selection on an open task.
+	press(m, char('a'))
+	if view := ansi.Strip(m.render()); !strings.Contains(view, "Tasks (2 · 1 closed hidden, a shows)") {
+		t.Errorf("after delete and hiding:\n%s", view)
+	}
+}
+
+func TestTaskDiff(t *testing.T) {
+	tasks := &fakeTasks{list: sampleTasks(), diffs: map[domain.TaskID]app.WorktreeDiff{1: {
+		Worktree:  domain.Worktree{Branch: "londok/T1-add-login", BaseCommit: "0123456789abcdef", Path: "/r.worktrees/T1", State: domain.WorktreeActive},
+		Committed: "diff --git a/x b/x\n@@ -1 +1 @@\n-old\n+new\x1b[31m\n",
+		Untracked: []string{"notes.md"},
+		Truncated: true,
+	}}}
+	m := taskModel(t, tasks)
+	runBatch(t, m, press(m, keyEnter))
+	if m.popup == nil {
+		t.Fatalf("enter did not open the diff: %q", m.message)
+	}
+	raw := m.render()
+	view := ansi.Strip(raw)
+	for _, want := range []string{"T1 diff · Add login", "Committed on londok/T1-add-login since 0123456789", "-old", "+new",
+		"Not committed yet, in /r.worktrees/T1", "nothing", "New files not added yet", "+ notes.md", "longer than shown"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("diff missing %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(raw, "new\x1b[31m") {
+		t.Error("escape codes from the diff reached the screen")
+	}
+	press(m, keyEnter)
+	if m.popup != nil {
+		t.Error("enter did not close the diff")
+	}
+	// A task without a worktree says how to get one.
+	press(m, keyDown)
+	runBatch(t, m, press(m, keyEnter))
+	if m.popup != nil || !strings.Contains(m.message, "T2 has no worktree") {
+		t.Errorf("no worktree: popup=%v %q", m.popup != nil, m.message)
 	}
 }

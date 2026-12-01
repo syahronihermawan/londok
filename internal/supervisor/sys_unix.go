@@ -11,14 +11,14 @@ import (
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 const groupsSupported = true
 
 // procAttr puts the child in a new process group whose ID equals its PID, so
 // the whole tree it spawns can be signalled together, and so terminal
-// signals such as Ctrl-C reach DevDock rather than the child directly.
+// signals such as Ctrl-C reach Londok rather than the child directly.
 func procAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setpgid: true}
 }

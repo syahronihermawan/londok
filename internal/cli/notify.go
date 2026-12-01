@@ -41,7 +41,7 @@ func (n desktopNotifier) Notify(ctx context.Context, title, body string) error {
 func (n desktopNotifier) command(title, body string) (string, []string) {
 	switch n.goos {
 	case "linux", "freebsd", "openbsd", "netbsd":
-		return "notify-send", []string{"--app-name=DevDock", "--", title, body}
+		return "notify-send", []string{"--app-name=Londok", "--", title, body}
 	case "darwin":
 		// The text is read from argv inside the script, so it is never
 		// parsed as AppleScript.

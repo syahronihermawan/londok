@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 func TestExitStatus(t *testing.T) {
@@ -209,9 +209,13 @@ func TestLeftoverGroupCleanedUpAfterLeaderExits(t *testing.T) {
 }
 
 func TestEnvironmentAndWorkingDir(t *testing.T) {
+	// The daemon runs in "/"; PWD must name the process's own directory, as
+	// programs such as opencode trust it over the real working directory.
+	t.Setenv("PWD", "/")
 	s := newSupervisor(t, testOptions(t))
 	spec := helperSpec(t, "env", "env")
 	spec.Env["DD_TEST_VAR"] = "hello"
+	spec.Env["PWD"] = "/elsewhere"
 	id := mustStart(t, s, spec)
 	waitFinished(t, s, id)
 	lines, _ := s.Logs(id, -1)
@@ -219,7 +223,7 @@ func TestEnvironmentAndWorkingDir(t *testing.T) {
 	for _, l := range lines {
 		got = append(got, l.Text)
 	}
-	if want := []string{"var=hello", "dir=" + spec.Dir}; strings.Join(got, "\n") != strings.Join(want, "\n") {
+	if want := []string{"var=hello", "dir=" + spec.Dir, "pwd=" + spec.Dir}; strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("output = %q, want %q", got, want)
 	}
 }

@@ -1,0 +1,44 @@
+# Checks every push and pull request (ADR-031): formatting, go vet, the
+# tests with the race detector, staticcheck, and known vulnerabilities in
+# the code Londok calls. Tests that need tools the runner lacks (a real
+# Claude Code or opencode) skip themselves.
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Format and vet
+        run: make lint
+      - name: Test with the race detector
+        run: make race
+
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: staticcheck
+        run: make staticcheck
+      - name: govulncheck
+        run: make vulncheck

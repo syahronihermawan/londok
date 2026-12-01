@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // lineWriter splits a byte stream into lines and passes each to emit. Lines
@@ -158,7 +158,7 @@ const logExt = ".log"
 
 // openLog creates the log file for a run in dir, first deleting the oldest
 // log files so that at most keep remain including the new one. File names
-// start with a UTC timestamp so they sort chronologically across DevDock
+// start with a UTC timestamp so they sort chronologically across Londok
 // restarts; only files with that shape are ever deleted.
 func openLog(dir string, run int, now time.Time, keep int, max int64) (*logSink, string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {

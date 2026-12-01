@@ -12,7 +12,7 @@ import (
 
 func TestProjectRegistration(t *testing.T) {
 	dir := t.TempDir()
-	cfg := filepath.Join(dir, "devdock", "config.yaml") // does not exist yet
+	cfg := filepath.Join(dir, "londok", "config.yaml") // does not exist yet
 	shop := filepath.Join(dir, "shop")
 	os.MkdirAll(shop, 0o755)
 	os.WriteFile(filepath.Join(shop, "keep.txt"), []byte("mine"), 0o644)
@@ -31,7 +31,7 @@ func TestProjectRegistration(t *testing.T) {
 	}
 
 	out := ok("add", "shop", shop, "--workspace", "dev")
-	for _, want := range []string{"Added project shop (" + shop + ")", "Workspace dev has a shell (zsh) and a Claude Code agent", "restarted"} {
+	for _, want := range []string{"Added project shop (" + shop + ")", "Workspace dev has a shell (zsh) and a Claude Code agent"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("add output missing %q:\n%s", want, out)
 		}
@@ -98,7 +98,7 @@ func TestProjectRegistration(t *testing.T) {
 	}
 }
 
-// TestTUIProjects starts DevDock without a config, adds a project from the
+// TestTUIProjects starts Londok without a config, adds a project from the
 // TUI, and removes it again.
 func TestTUIProjects(t *testing.T) {
 	dir := t.TempDir()
@@ -106,7 +106,7 @@ func TestTUIProjects(t *testing.T) {
 	shop := filepath.Join(dir, "shop")
 	os.MkdirAll(shop, 0o755)
 	s := startTUIIn(t, cfg, shop, 120, 36)
-	s.waitFor("No projects yet.", "Press n to add your first project.")
+	s.waitFor("No projects yet.", "Press n to add your first project")
 	s.send("n")
 	s.waitFor("Add project", shop)
 	s.send("\r\r\r") // name and path as suggested, workspace dev: save
@@ -124,7 +124,7 @@ func TestTUIProjects(t *testing.T) {
 	select {
 	case <-s.exited:
 	case <-time.After(20 * time.Second):
-		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
 	}
 	data, err := os.ReadFile(cfg)
 	if err != nil || strings.Contains(string(data), "shop") || !strings.HasPrefix(string(data), "version: 1\n") {
@@ -187,7 +187,7 @@ projects:
 	select {
 	case <-s.exited:
 	case <-time.After(20 * time.Second):
-		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
 	}
 	if data, _ := os.ReadFile(cfg); string(data) != base {
 		t.Errorf("config after add, edit, and remove:\n%s", data)
@@ -241,7 +241,7 @@ projects:
 	select {
 	case <-s.exited:
 	case <-time.After(20 * time.Second):
-		t.Fatalf("devdock did not exit:\n%s", s.screen.text())
+		t.Fatalf("londok did not exit:\n%s", s.screen.text())
 	}
 	data, _ := os.ReadFile(cfg)
 	want := base + "          - name: reviewer\n            provider: claude\n            permission_mode: manual\n"

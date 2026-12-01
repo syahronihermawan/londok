@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -11,8 +12,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/agent"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // fakeProjects adds and removes projects in memory.
@@ -23,11 +25,20 @@ type fakeProjects struct {
 	closed int
 
 	calls       []string
+	tools       []string // installed workspace tools
 	restart     bool
 	spec        app.ProcessSpec
 	comments    bool
 	suggestions []app.ProcessSuggestion
 	agent       app.AgentSpec
+	// conversations are what Conversations returns, with convErr.
+	conversations []app.Conversation
+	convErr       error
+}
+
+func (f *fakeProjects) Conversations(_ context.Context, project, ws, agent string) ([]app.Conversation, error) {
+	f.record("conversations " + project + "/" + ws + "/" + agent)
+	return f.conversations, f.convErr
 }
 
 func (f *fakeProjects) Add(_ context.Context, p app.NewProject) (app.NewProject, []string, error) {
@@ -77,7 +88,11 @@ func (f *fakeProjects) AddWorkspace(_ context.Context, project string, w app.New
 	if f.err != nil {
 		return f.err
 	}
-	f.record(fmt.Sprintf("add workspace %s/%s agent=%v shell=%s", project, w.Name, !w.NoAgent, w.Shell))
+	call := fmt.Sprintf("add workspace %s/%s agent=%v shell=%s", project, w.Name, !w.NoAgent, w.Shell)
+	if len(w.Tools) > 0 {
+		call += " tools=" + strings.Join(w.Tools, ",")
+	}
+	f.record(call)
 	f.list = slices.Clone(f.list)
 	for i, p := range f.list {
 		if p.Name == project {
@@ -146,8 +161,15 @@ func (f *fakeProjects) SaveAgent(_ context.Context, project, ws, original string
 	if f.err != nil {
 		return false, f.err
 	}
-	f.record(fmt.Sprintf("save agent %s/%s %q: %s %s %s tools=%q budget=%g model=%q auto=%v", project, ws, original, a.Name, a.Mode,
-		a.PermissionMode, a.AllowedTools, a.MaxBudgetUSD, a.Model, a.AutoStart))
+	call := fmt.Sprintf("save agent %s/%s %q: %s %s %s tools=%q budget=%g model=%q auto=%v", project, ws, original, a.Name, a.Mode,
+		a.PermissionMode, a.AllowedTools, a.MaxBudgetUSD, a.Model, a.AutoStart)
+	if a.ProviderAgent != "" {
+		call += fmt.Sprintf(" agent=%q", a.ProviderAgent)
+	}
+	for _, k := range slices.Sorted(maps.Keys(a.Env)) {
+		call += fmt.Sprintf(" env:%s=%q", k, a.Env[k])
+	}
+	f.record(call)
 	def := a.Definition()
 	f.changeWorkspace(project, ws, func(w *domain.Workspace) {
 		w.Agents = slices.Clone(w.Agents)
@@ -192,11 +214,20 @@ func (f *fakeProjects) AgentRisks(a app.AgentSpec) []domain.AgentRisk {
 
 func (f *fakeProjects) AgentProviders() []string { return []string{"claude"} }
 
+func (f *fakeProjects) InstalledTools() []string { return f.tools }
+
+func (f *fakeProjects) AgentProviderInfo(provider string) app.ProviderInfo {
+	if p, ok := agent.Providers()[provider]; ok {
+		return p.Info()
+	}
+	return app.ProviderInfo{}
+}
+
 func projectModel(t *testing.T) (*model, *fakeProjects) {
 	t.Helper()
 	m := newTestModel(t, &fakeService{})
 	pm := &fakeProjects{list: testProjects}
-	m.projectMgr, m.workDir, m.shell, m.configPath = pm, "/home/me/code/shop", "zsh", "/home/me/.config/devdock/config.yaml"
+	m.projectMgr, m.workDir, m.shell, m.configPath = pm, "/home/me/code/shop", "zsh", "/home/me/.config/londok/config.yaml"
 	return m, pm
 }
 
@@ -225,7 +256,7 @@ func TestAddProjectForm(t *testing.T) {
 			t.Errorf("form missing %q:\n%s", want, view)
 		}
 	}
-	// The name and path are prefilled from where DevDock was opened.
+	// The name and path are prefilled from where Londok was opened.
 	clearField(m)
 	typeInto(m, "store")
 	press(m, keyEnter, keyEnter) // to workspace
@@ -324,7 +355,7 @@ func TestNoProjects(t *testing.T) {
 	m := newModel(context.Background(), svc, nil, svc.sub)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	view := ansi.Strip(m.render())
-	for _, want := range []string{"No projects yet.", "Press n to add one.", "Press n to add your first project."} {
+	for _, want := range []string{"No projects yet.", "Press n to add one.", "Press n to add your first project"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("missing %q:\n%s", want, view)
 		}

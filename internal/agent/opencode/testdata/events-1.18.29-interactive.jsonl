@@ -1,0 +1,10 @@
+{"v":1,"event":"ready"}
+{"v":1,"session":"ses_de1fe32bbffe2W0wyGptYmf8Sw","subagent":false,"event":"session.created"}
+{"v":1,"session":"ses_de1fe32bbffe2W0wyGptYmf8Sw","subagent":false,"event":"prompt"}
+{"v":1,"session":"ses_de1fe32bbffe2W0wyGptYmf8Sw","subagent":false,"event":"session.status","status":"busy"}
+{"v":1,"session":"ses_de1fe32bbffe2W0wyGptYmf8Sw","subagent":false,"event":"session.status","status":"busy"}
+{"v":1,"session":"ses_de1fe32bbffe2W0wyGptYmf8Sw","subagent":false,"event":"tool.before","tool":"bash"}
+{"v":1,"session":"ses_de1fe32bbffe2W0wyGptYmf8Sw","subagent":false,"event":"permission.asked","permission":"bash"}
+{"v":1,"session":"ses_de1fe32bbffe2W0wyGptYmf8Sw","subagent":false,"event":"session.error","error":"MessageAbortedError"}
+{"v":1,"session":"ses_de1fe32bbffe2W0wyGptYmf8Sw","subagent":false,"event":"session.status","status":"idle"}
+{"v":1,"session":"ses_de1fe32bbffe2W0wyGptYmf8Sw","subagent":false,"event":"session.idle"}

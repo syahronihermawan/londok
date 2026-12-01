@@ -3,7 +3,7 @@ package supervisor
 import (
 	"sync"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // broker fans events out to subscribers without ever blocking the publisher.

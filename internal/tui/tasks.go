@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Tasks is the part of the task service the TUI uses. Tasks are created and
@@ -27,6 +28,8 @@ type Tasks interface {
 	CreateWorktree(ctx context.Context, id domain.TaskID, base string) (domain.Worktree, error)
 	Review(ctx context.Context, id domain.TaskID) (app.WorktreeReview, error)
 	RemoveWorktree(ctx context.Context, id domain.TaskID, force, deleteBranch bool) (domain.Worktree, error)
+	Delete(ctx context.Context, id domain.TaskID) error
+	Diff(ctx context.Context, id domain.TaskID) (app.WorktreeDiff, error)
 }
 
 const (
@@ -60,6 +63,11 @@ type (
 		id     domain.TaskID
 		review *app.WorktreeReview // nil when the task has no worktree
 		err    error
+	}
+	diffMsg struct {
+		task domain.Task
+		diff app.WorktreeDiff
+		err  error
 	}
 	worktreePlanMsg struct {
 		task domain.Task
@@ -103,6 +111,93 @@ func (m *model) loadTasks() tea.Cmd {
 		list, err := tasks.Tasks(ctx, app.TaskFilter{})
 		return tasksLoadedMsg{tasks: list, err: err}
 	}
+}
+
+// showDiff opens a task's changes in a wide popup, read only.
+func (m *model) showDiff(msg diffMsg) {
+	switch {
+	case errors.Is(msg.err, app.ErrNotFound):
+		m.setMessage(msg.task.ID.String()+" has no worktree, so there is no diff; create one with g", true)
+		return
+	case msg.err != nil:
+		m.setMessage(msg.err.Error(), true)
+		return
+	}
+	d := msg.diff
+	var lines []string
+	section := func(title, patch string) {
+		lines = append(lines, bold.Render(title))
+		if strings.TrimSpace(patch) == "" {
+			lines = append(lines, faint.Render("  nothing"), "")
+			return
+		}
+		for _, l := range strings.Split(strings.TrimRight(patch, "\n"), "\n") {
+			lines = append(lines, diffLine(cleanLine(l)))
+		}
+		lines = append(lines, "")
+	}
+	section(fmt.Sprintf("Committed on %s since %s", d.Worktree.Branch, shortCommit(d.Worktree.BaseCommit)), d.Committed)
+	switch {
+	case d.Worktree.State != domain.WorktreeActive:
+		lines = append(lines, faint.Render("The worktree was removed; only its branch is left."))
+	case d.Missing:
+		lines = append(lines, lipgloss.NewStyle().Foreground(colorRed).Render("The worktree's directory no longer exists: "+d.Worktree.Path))
+	default:
+		section("Not committed yet, in "+d.Worktree.Path, d.Uncommitted)
+		if len(d.Untracked) > 0 {
+			lines = append(lines, bold.Render("New files not added yet"))
+			for _, f := range d.Untracked {
+				lines = append(lines, lipgloss.NewStyle().Foreground(colorGreen).Render("  + "+cleanLine(f)))
+			}
+		}
+	}
+	if d.Truncated {
+		lines = append(lines, "", lipgloss.NewStyle().Foreground(colorYellow).Render("The diff is longer than shown; see it whole with git in the worktree."))
+	}
+	m.popup = &popup{title: msg.task.ID.String() + " diff · " + msg.task.Title, lines: lines, wide: true}
+}
+
+// diffLine colors one line of a patch.
+func diffLine(l string) string {
+	switch {
+	case strings.HasPrefix(l, "diff --git"), strings.HasPrefix(l, "+++ "), strings.HasPrefix(l, "--- "):
+		return bold.Render(l)
+	case strings.HasPrefix(l, "@@"):
+		return lipgloss.NewStyle().Foreground(colorCyan).Render(l)
+	case strings.HasPrefix(l, "+"):
+		return lipgloss.NewStyle().Foreground(colorGreen).Render(l)
+	case strings.HasPrefix(l, "-"):
+		return lipgloss.NewStyle().Foreground(colorRed).Render(l)
+	}
+	return l
+}
+
+func shortCommit(c string) string {
+	if len(c) > 10 {
+		return c[:10]
+	}
+	return c
+}
+
+// filterTasks shows every loaded task, or only open ones unless closed
+// tasks are shown, keeping the selection on the same task.
+func (m *model) filterTasks() {
+	var keep domain.TaskID
+	if t, ok := m.selectedTask(); ok {
+		keep = t.ID
+	}
+	m.taskList, m.closedHidden = nil, 0
+	for _, t := range m.allTasks {
+		if t.State.Closed() && !m.showClosed {
+			m.closedHidden++
+			continue
+		}
+		m.taskList = append(m.taskList, t)
+	}
+	if i := slices.IndexFunc(m.taskList, func(t domain.Task) bool { return t.ID == keep }); i >= 0 {
+		m.taskCursor = i
+	}
+	m.taskCursor = clamp(m.taskCursor, 0, len(m.taskList)-1)
 }
 
 func (m *model) selectedTask() (domain.Task, bool) {
@@ -176,6 +271,32 @@ func (m *model) handleTaskKey(key string) (tea.Model, tea.Cmd) {
 		return m, m.loadReview()
 	case "r":
 		return m, m.loadReview()
+	case "enter":
+		if ok {
+			ctx, tasks := m.ctx, m.tasks
+			return m, func() tea.Msg {
+				d, err := tasks.Diff(ctx, t.ID)
+				return diffMsg{task: t, diff: d, err: err}
+			}
+		}
+	case "a":
+		m.showClosed = !m.showClosed
+		m.filterTasks()
+		if m.showClosed {
+			m.setMessage("showing closed tasks", false)
+		} else {
+			m.setMessage("closed tasks hidden", false)
+		}
+		return m, m.loadReview()
+	case "D":
+		if ok {
+			m.confirm = &confirm{
+				title: "Delete " + t.ID.String() + "?",
+				body: t.Title + "\n\nIts criteria and history are deleted too, and this cannot be undone. Only a task no agent worked on, " +
+					"without a worktree, and that no task depends on can be deleted; cancel (c) keeps the history.",
+				cmd: m.taskOp("deleted "+t.ID.String(), func(ctx context.Context) error { return m.tasks.Delete(ctx, t.ID) }),
+			}
+		}
 	case "g":
 		if ok {
 			ctx, tasks := m.ctx, m.tasks
@@ -191,7 +312,7 @@ func (m *model) handleTaskKey(key string) (tea.Model, tea.Cmd) {
 			case r == nil || r.Worktree.State != domain.WorktreeActive:
 				m.setMessage(t.ID.String()+" has no worktree", true)
 			case len(r.Changes) > 0:
-				m.setMessage(fmt.Sprintf("%s's worktree has %d uncommitted changes; commit them, or use devdock task worktree remove %s --force", t.ID, len(r.Changes), t.ID), true)
+				m.setMessage(fmt.Sprintf("%s's worktree has %d uncommitted changes; commit them, or use londok task worktree remove %s --force", t.ID, len(r.Changes), t.ID), true)
 			default:
 				m.confirm = &confirm{
 					title: "Remove the worktree of " + t.ID.String() + "?",
@@ -293,14 +414,14 @@ func (m *model) verifyTask(t domain.Task) tea.Cmd {
 // it only after the user confirms.
 func (m *model) confirmWork(t domain.Task) tea.Cmd {
 	if t.Assignee == "" {
-		m.setMessage(t.ID.String()+" has no assigned agent; assign one with devdock task assign", true)
+		m.setMessage(t.ID.String()+" has no assigned agent; assign one with londok task assign", true)
 		return nil
 	}
 	lines := strings.Split(app.WorkPrompt(t), "\n")
 	if len(lines) > promptPreviewLines {
 		lines = append(lines[:promptPreviewLines], "…")
 	}
-	size := m.terminalSize()
+	size := m.screenSize()
 	m.confirm = &confirm{
 		title: fmt.Sprintf("Start %s on %s?", t.Assignee, t.ID),
 		body:  "It will receive this prompt:\n\n" + strings.Join(lines, "\n"),
@@ -354,10 +475,17 @@ func (m *model) taskListPane(w, h int) string {
 			lines = append(lines, fmt.Sprintf("%-4s ", t.ID)+taskStateColor(t.State).Render(fmt.Sprintf("%-11s", t.State))+" "+t.Title)
 		}
 	}
-	if len(lines) == 0 {
+	switch {
+	case len(lines) == 0 && m.closedHidden > 0:
+		lines = []string{faint.Render(fmt.Sprintf("No open tasks. Press n to create one, or a to show %d closed.", m.closedHidden))}
+	case len(lines) == 0:
 		lines = []string{faint.Render("No tasks yet. Press n to create one.")}
 	}
-	return pane(fmt.Sprintf("Tasks (%d)", len(m.taskList)), window(lines, m.taskCursor, h-2), w, h, true)
+	title := fmt.Sprintf("Tasks (%d)", len(m.taskList))
+	if m.closedHidden > 0 {
+		title = fmt.Sprintf("Tasks (%d · %d closed hidden, a shows)", len(m.taskList), m.closedHidden)
+	}
+	return pane(title, window(lines, m.taskCursor, h-2), w, h, true)
 }
 
 func (m *model) taskDetailPane(w, h int) string {

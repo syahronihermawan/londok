@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // eventSupervisor is a fake supervisor that numbers runs and publishes
@@ -114,6 +114,13 @@ func (f *eventSupervisor) Subscribe(int) Subscription     { return eventSub{f.ch
 func (f *eventSupervisor) Shutdown(context.Context) error { return nil }
 func (f *eventSupervisor) Attach(context.Context, domain.ProcessID, domain.TerminalSize) (TerminalSession, error) {
 	return nil, ErrNotInteractive
+}
+func (f *eventSupervisor) Screen(domain.ProcessID, int) (TerminalScreen, error) {
+	return TerminalScreen{}, ErrNotInteractive
+}
+func (f *eventSupervisor) WriteTerminal(domain.ProcessID, []byte) error { return ErrNotInteractive }
+func (f *eventSupervisor) ResizeTerminal(domain.ProcessID, domain.TerminalSize) error {
+	return ErrNotInteractive
 }
 
 func (f *eventSupervisor) started() string {

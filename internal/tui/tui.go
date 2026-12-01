@@ -1,4 +1,4 @@
-// Package tui implements DevDock's interactive terminal UI with Bubble Tea.
+// Package tui implements Londok's interactive terminal UI with Bubble Tea.
 //
 // All state lives in the model and changes only in Update. Blocking work
 // (starting and stopping processes) runs in tea.Cmds, and supervisor events
@@ -17,12 +17,14 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/terminal"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/terminal"
 )
 
 // Service is the part of the application layer the TUI uses.
@@ -34,9 +36,12 @@ type Service interface {
 	StopProcess(ctx context.Context, id domain.ProcessID, opts app.StopOptions) error
 	Logs(id domain.ProcessID, maxLines int) ([]domain.LogLine, error)
 	Attach(ctx context.Context, id domain.ProcessID, size domain.TerminalSize) (app.TerminalSession, error)
+	Screen(id domain.ProcessID, scroll int) (app.TerminalScreen, error)
+	ResizeTerminal(id domain.ProcessID, size domain.TerminalSize) error
+	WriteTerminal(id domain.ProcessID, p []byte) error
 	StartAgent(ctx context.Context, project, workspace, agent string, opts app.StartOptions) (domain.AgentID, error)
 	Agents() []domain.AgentStatus
-	// Runtime is what DevDock does around each process (readiness,
+	// Runtime is what Londok does around each process (readiness,
 	// restarts), keyed by "project/workspace/process".
 	Runtime() map[string]domain.ProcessRuntime
 	CancelRestart(project, workspace, process string) bool
@@ -56,7 +61,7 @@ type Options struct {
 	ProjectManager ProjectManager
 	// ConfigPath is the configuration file, named in hints.
 	ConfigPath string
-	// WorkDir is where DevDock was opened, suggested for a new project.
+	// WorkDir is where Londok was opened, suggested for a new project.
 	WorkDir string
 	// Shell is the starter workspace's shell for new projects.
 	Shell string
@@ -72,6 +77,15 @@ type Options struct {
 	Notify string
 	// Notifier shows desktop notifications; nil disables them.
 	Notifier Notifier
+	// Notice is shown as the first message, for example about processes a
+	// daemon that ended left running.
+	Notice string
+	// Layouts keeps the Workbench layouts; nil keeps them for the session.
+	Layouts Layouts
+	// TrueColor uses 24-bit color whatever the terminal's name suggests;
+	// without it, the profile is detected from the environment, which
+	// takes tmux for 256 colors even when it passes 24-bit color on.
+	TrueColor bool
 }
 
 // Run shows the TUI until the user quits or ctx is cancelled. When the user
@@ -93,11 +107,28 @@ func Run(ctx context.Context, svc Service, opts Options, in *os.File, out *os.Fi
 	m.configPath, m.workDir, m.shell = opts.ConfigPath, opts.WorkDir, opts.Shell
 	m.sampler, m.gitInfo = opts.Sampler, opts.GitInfo
 	m.theme, m.mouse, m.notify, m.notifier = opts.Theme, opts.Mouse, opts.Notify, opts.Notifier
+	if opts.Notice != "" {
+		m.setMessage(opts.Notice, true)
+	}
+	if opts.Layouts != nil {
+		m.layouts = opts.Layouts
+		if err := m.loadLayouts(ctx); err != nil {
+			m.setMessage("layouts are kept for this session only: "+err.Error(), true)
+		}
+	}
 	if m.theme == "light" {
 		applyTheme(false)
 	}
-	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out))
+	progOpts := []tea.ProgramOption{tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out)}
+	if opts.TrueColor {
+		progOpts = append(progOpts, tea.WithColorProfile(colorprofile.TrueColor))
+	}
+	p := tea.NewProgram(m, progOpts...)
 	_, err := p.Run()
+	// Changes not saved yet are saved now.
+	for _, l := range m.saveLayouts(time.Time{}) {
+		m.layouts.SaveLayout(context.WithoutCancel(ctx), l)
+	}
 	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
 		return nil
 	}
@@ -219,10 +250,14 @@ type model struct {
 	ticks     int
 
 	zoom      bool
-	showInfo  bool
-	out       outputView
 	searching bool
 	search    textinput.Model
+	// prompting is set while a one-line prompt for promptID is typed
+	// (prompt.go).
+	prompting  bool
+	prompt     textarea.Model
+	promptID   domain.ProcessID
+	promptName string
 
 	// statuses holds the latest run of each process definition, keyed by
 	// "project/workspace/process".
@@ -232,17 +267,27 @@ type model struct {
 	// statuses.
 	agents map[string]domain.AgentStatus
 	now    func() time.Time
-	logID  domain.ProcessID
-	logs   []logLine
-	// logScroll is how many lines the output is scrolled up from the
-	// newest; 0 follows new output.
-	logScroll int
+	// benches are each workspace's Workbench layout and cells, by
+	// "project/workspace/" (workbench.go).
+	benches map[string]*workbench
+	// sidebarHidden hides the left panes, giving the cells the width.
+	sidebarHidden bool
+	// layouts keeps the workbenches across sessions; nil keeps them for the
+	// session only.
+	layouts Layouts
+	// typing is the process keys are sent to, in typing mode (typing.go);
+	// typeArmed marks a single Ctrl-] press, the armSeq-th.
+	typing    domain.ProcessID
+	typeArmed bool
+	armSeq    int
 
 	width, height int
 	message       string
 	messageIsErr  bool
+	messageAt     time.Time
 	quit          int
 	popup         *popup
+	resume        *resumePicker // r: an agent's conversations
 	// unhandledKey is the last key no view used; tests check that every
 	// key in the help is handled.
 	unhandledKey string
@@ -257,12 +302,17 @@ type model struct {
 	workDir    string
 	shell      string
 
-	view       int
-	tasks      Tasks
-	taskErr    string
-	taskList   []domain.Task
-	taskCursor int
-	confirm    *confirm
+	view     int
+	tasks    Tasks
+	taskErr  string
+	taskList []domain.Task
+	// allTasks are the loaded tasks; taskList shows them, without closed
+	// ones unless showClosed (closedHidden counts those left out).
+	allTasks     []domain.Task
+	showClosed   bool
+	closedHidden int
+	taskCursor   int
+	confirm      *confirm
 	// reviews caches each task's worktree summary; a nil entry means the
 	// task has no worktree.
 	reviews   map[domain.TaskID]*app.WorktreeReview
@@ -287,10 +337,15 @@ func newModel(ctx context.Context, svc Service, projects []domain.Project, sub a
 		subject: paneProcesses, collapsed: map[string]bool{}, focused: true,
 		lastAgents: map[domain.AgentID]domain.AgentStatus{}, runtime: map[string]domain.ProcessRuntime{},
 		usage: map[domain.ProcessID]*usageHistory{}, git: map[string]gitStatus{},
-		reviews: map[domain.TaskID]*app.WorktreeReview{}, reviewErr: map[domain.TaskID]string{}}
+		reviews: map[domain.TaskID]*app.WorktreeReview{}, reviewErr: map[domain.TaskID]string{},
+		benches: map[string]*workbench{}}
 	m.rows = buildRows(projects, m.collapsed)
 	m.search = textinput.New()
 	m.search.Prompt = "/"
+	m.prompt = textarea.New()
+	m.prompt.ShowLineNumbers = false
+	m.prompt.CharLimit = 0 // the service bounds a message
+	m.prompt.MaxHeight = 0
 	m.refreshStatuses()
 	m.refreshAgents()
 	m.loadLogs()
@@ -298,7 +353,7 @@ func newModel(ctx context.Context, svc Service, projects []domain.Project, sub a
 }
 
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.waitEvent(), agentTick(), tea.RequestBackgroundColor, m.refreshGit(), m.loadTasks())
+	return tea.Batch(m.waitEvent(), agentTick(), screenTick(), tea.RequestBackgroundColor, m.refreshGit(), m.loadTasks())
 }
 
 func agentTick() tea.Cmd {
@@ -401,21 +456,39 @@ func (m *model) entryStatus(row wsRow, e entry) (domain.ProcessStatus, bool) {
 	return st, ok
 }
 
+// loadLogs shows the selection in the focused cell (workbench.go).
 func (m *model) loadLogs() {
-	m.logs, m.logScroll = nil, 0
-	_, _, st, ok := m.selectedProcess()
+	c := m.cell()
+	c.logs, c.logScroll, c.screenScroll = nil, 0, 0
+	defer m.refreshScreen()
+	_, def, st, ok := m.selectedProcess()
+	if e := (cellEntry{Name: def.Name, Agent: def.Agent}); e != c.entry {
+		c.entry = e
+		m.markChanged()
+	}
 	if !ok {
-		m.logID = ""
+		c.logID = ""
 		return
 	}
-	m.logID = st.ID
+	c.logID = st.ID
 	lines, err := m.svc.Logs(st.ID, logLines)
 	if err != nil {
 		return
 	}
 	for _, l := range lines {
-		m.logs = append(m.logs, newLogLine(l))
+		c.logs = append(c.logs, newLogLine(l))
 	}
+}
+
+// workspaceChanged shows the newly selected workspace's workbench: its
+// focused cell's process is selected again, and its other cells loaded.
+func (m *model) workspaceChanged() {
+	m.stopTyping()
+	m.procCursor, m.agentCursor = 0, 0
+	b := m.bench()
+	m.selectEntry(b.cells[b.focus].entry)
+	m.loadLogs()
+	m.loadCells()
 }
 
 func (m *model) running() []domain.ProcessStatus {
@@ -438,12 +511,35 @@ func (m *model) terminalSize() domain.TerminalSize {
 }
 
 func (m *model) setMessage(text string, isErr bool) {
-	m.message, m.messageIsErr = text, isErr
+	m.message, m.messageIsErr, m.messageAt = text, isErr, m.now()
+}
+
+// messageShown is how long the Workspaces view's status line shows a
+// message before the keys come back; m shows the last message later.
+const messageShown = 8 * time.Second
+
+// recentMessage reports whether the status message is recent enough to
+// show in place of the keys.
+func (m *model) recentMessage() bool {
+	return m.message != "" && m.now().Sub(m.messageAt) < messageShown
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cmd, ok := m.handleRunMsg(msg); ok {
 		return m, cmd
+	}
+	if m.typing != "" {
+		switch msg := msg.(type) {
+		case tea.KeyPressMsg:
+			return m.typeKey(msg)
+		case tea.PasteMsg:
+			return m, m.typePaste(msg.Content)
+		case typeArmedMsg:
+			if m.typeArmed && msg.seq == m.armSeq {
+				m.stopTyping()
+			}
+			return m, nil
+		}
 	}
 	if m.cform != nil {
 		switch msg := msg.(type) {
@@ -463,6 +559,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.cform.update(m, msg)
 		}
 	}
+	if paste, ok := msg.(tea.PasteMsg); ok && m.prompting {
+		return m, m.handlePromptMsg(paste)
+	}
 	if m.form != nil {
 		switch msg := msg.(type) {
 		case formSavedMsg:
@@ -480,6 +579,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	switch msg := msg.(type) {
 	case runStartMsg:
+		if g, ok := m.orch.(RunGuard); ok {
+			if err := g.BeginRun(); err != nil {
+				m.setMessage(err.Error(), true)
+				return m, nil
+			}
+		}
 		m.orch.ClearErrors()
 		m.runActive = true
 		m.setMessage("run started", false)
@@ -498,10 +603,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.waitEvent(), notice)
 
 	case eventsClosed:
-		// The supervisor shut down; nothing more will happen.
+		// The daemon went away (or shut down while stopping everything);
+		// nothing more will happen.
 		if m.quit == quitStopping {
 			return m, nil
 		}
+		m.setMessage("lost the connection to the Londok daemon; quit and open Londok again", true)
 
 	case depsNeededMsg:
 		row, e := msg.row, msg.entry
@@ -527,6 +634,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return attachDoneMsg{name: msg.name, result: cmd.result, err: err}
 		})
 
+	case conversationsMsg:
+		m.conversationsLoaded(msg)
+
+	case editorDoneMsg:
+		m.editorDone(msg)
+
 	case attachDoneMsg:
 		m.attachedNow = false
 		switch {
@@ -545,7 +658,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case agentTickMsg:
 		m.ticks++
-		cmds := []tea.Cmd{agentTick(), m.runTick(), m.refreshAgents(), m.refreshRuntime()}
+		cmds := []tea.Cmd{agentTick(), m.runTick(), m.refreshAgents(), m.refreshRuntime(), m.saveLayoutsCmd()}
 		// Every tick (500ms) in the Tasks view, every 2s for the Tasks
 		// pane; usage every second; Git every 10s.
 		if m.view == viewTasks || m.ticks%4 == 0 {
@@ -558,6 +671,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.refreshGit())
 		}
 		return m, tea.Batch(cmds...)
+
+	case screenTickMsg:
+		m.refreshScreen()
+		return m, screenTick()
+
+	case typeRefreshMsg:
+		m.refreshScreen()
+
+	case layoutSaveFailedMsg:
+		m.setMessage("could not save the layout: "+msg.err.Error(), true)
 
 	case usageMsg:
 		m.recordUsage(msg)
@@ -580,14 +703,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			applyTheme(msg.IsDark())
 		}
 
+	case diffMsg:
+		m.showDiff(msg)
+
 	case tasksLoadedMsg:
 		if msg.err != nil {
 			m.setMessage(msg.err.Error(), true)
 			return m, nil
 		}
-		first := len(m.taskList) == 0
-		m.taskList = msg.tasks
-		m.taskCursor = clamp(m.taskCursor, 0, len(m.taskList)-1)
+		first := len(m.allTasks) == 0
+		m.allTasks = msg.tasks
+		m.filterTasks()
 		if first {
 			return m, m.loadReview()
 		}
@@ -682,22 +808,34 @@ func (m *model) handleEvent(ev domain.ProcessEvent) tea.Cmd {
 		prev, known := m.procByID[ev.Status.ID]
 		cmd = m.noticeProcess(prev, known, ev.Status)
 		m.recordStatus(ev.Status)
-		if _, _, st, ok := m.selectedProcess(); ok && st.ID != m.logID {
-			m.loadLogs()
+		b := m.bench()
+		for i := range m.cellRects() {
+			// A new run of what a cell shows replaces the one it showed.
+			if _, _, st, ok := m.target(i); ok && st.ID != b.cells[i].logID {
+				if i == b.focus {
+					m.loadLogs()
+				} else {
+					m.loadCell(i)
+				}
+			}
 		}
 	case domain.EventOutput:
-		if ev.ID == m.logID {
-			if m.logScroll > 0 {
-				m.logScroll++ // keep the scrolled view where it is
-			}
-			m.logs = append(m.logs, newLogLine(ev.Line))
-			if len(m.logs) > logLines {
-				m.logs = slices.Delete(m.logs, 0, len(m.logs)-logLines)
+		b := m.bench()
+		for i := range m.cellRects() {
+			if c := &b.cells[i]; ev.ID == c.logID {
+				if c.logScroll > 0 {
+					c.logScroll++ // keep the scrolled view where it is
+				}
+				c.logs = append(c.logs, newLogLine(ev.Line))
+				if len(c.logs) > logLines {
+					c.logs = slices.Delete(c.logs, 0, len(c.logs)-logLines)
+				}
 			}
 		}
 	case domain.EventLagged:
 		m.refreshStatuses()
 		m.loadLogs()
+		m.loadCells()
 	}
 	return cmd
 }
@@ -707,6 +845,9 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.unhandledKey = ""
 	if m.popup != nil && m.quit == quitNone {
 		return m, m.handlePopupKey(key)
+	}
+	if m.resume != nil && m.quit == quitNone {
+		return m, m.handleResumeKey(key)
 	}
 	if m.menu != nil && m.quit == quitNone {
 		return m, m.handleMenuKey(key)
@@ -725,7 +866,9 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch m.quit {
 	case quitConfirm:
 		switch key {
-		case "y", "Y", "enter":
+		case "enter", "l":
+			return m, tea.Quit // the daemon keeps them running
+		case "s", "S":
 			m.quit = quitStopping
 			return m, m.shutdown()
 		case "n", "N", "esc", "q":
@@ -738,6 +881,13 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.forceStopAll()
 		}
 		return m, nil
+	}
+	// Text inputs take every key, including the global ones below.
+	if m.searching && m.view == viewWorkspaces {
+		return m, m.handleSearchKey(msg)
+	}
+	if m.prompting && m.view == viewWorkspaces {
+		return m, m.handlePromptMsg(msg)
 	}
 
 	switch key {
@@ -763,9 +913,6 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.view == viewRun {
 		return m.handleRunKey(key)
-	}
-	if m.searching {
-		return m, m.handleSearchKey(msg)
 	}
 	switch key {
 	case "t":
@@ -803,24 +950,45 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		m.move(1)
 	case "pgup":
-		m.scrollLogs(m.logHeight() - 1)
+		if !m.scrollScreen(m.logHeight() - 1) {
+			m.scrollLogs(m.logHeight() - 1)
+		}
 	case "pgdown":
-		m.scrollLogs(-(m.logHeight() - 1))
+		if !m.scrollScreen(-(m.logHeight() - 1)) {
+			m.scrollLogs(-(m.logHeight() - 1))
+		}
 	case "home":
-		m.scrollLogs(m.outputCount())
+		if !m.scrollScreen(scrollbackTop) {
+			m.scrollLogs(m.outputCount())
+		}
 	case "end", "G":
-		m.logScroll = 0
+		m.cell().logScroll, m.cell().screenScroll = 0, 0
+		m.refreshScreen()
 	case "z":
 		m.zoom = !m.zoom
+		m.refreshScreen()
+	case "L":
+		m.cycleLayout()
+	case "=":
+		m.cycleRatio()
+	case "]":
+		m.cycleCell(1)
+	case "[":
+		m.cycleCell(-1)
+	case "b":
+		m.sidebarHidden = !m.sidebarHidden
+		m.refreshScreen()
+	case "r":
+		return m, m.openResume()
 	case "i":
-		m.showInfo = !m.showInfo
+		m.cell().showInfo = !m.cell().showInfo
 	case "w":
-		m.out.wrap = !m.out.wrap
-		m.logScroll = 0
+		m.cell().out.wrap = !m.cell().out.wrap
+		m.cell().logScroll = 0
 	case "/":
 		m.startSearch()
 	case "esc":
-		m.out.filter, m.zoom, m.logScroll = "", false, 0
+		m.cell().out.filter, m.zoom, m.cell().logScroll, m.cell().screenScroll = "", false, 0, 0
 	case "s":
 		return m, m.startWorkspace()
 	case "x":
@@ -840,6 +1008,8 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.activate()
 	case "a":
 		return m, m.attach()
+	case "p":
+		m.openPrompt()
 	case "d":
 		return m, m.stopProcess()
 	default:
@@ -850,15 +1020,18 @@ func (m *model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // scrollLogs scrolls the output up by n lines (down if negative).
 func (m *model) scrollLogs(n int) {
-	m.logScroll = clamp(m.logScroll+n, 0, max(m.outputCount()-m.logHeight(), 0))
+	m.cell().logScroll = clamp(m.cell().logScroll+n, 0, max(m.outputCount()-m.logHeight(), 0))
 }
 
 func (m *model) move(delta int) {
 	row, ok := m.selectedRow()
 	switch m.focus {
 	case paneWorkspaces:
-		m.wsCursor = clamp(m.wsCursor+delta, 0, len(m.rows)-1)
-		m.procCursor, m.agentCursor = 0, 0
+		if ws := clamp(m.wsCursor+delta, 0, len(m.rows)-1); ws != m.wsCursor {
+			m.wsCursor = ws
+			m.workspaceChanged()
+		}
+		return
 	case paneProcesses:
 		if ok {
 			m.procCursor = clamp(m.procCursor+delta, 0, len(row.processEntries())-1)
@@ -920,13 +1093,6 @@ func (m *model) hasWorkspace(row wsRow) bool {
 	return true
 }
 
-func (m *model) configName() string {
-	if m.configPath == "" {
-		return "the config file"
-	}
-	return m.configPath
-}
-
 func clamp(v, lo, hi int) int {
 	return max(lo, min(v, hi))
 }
@@ -938,7 +1104,7 @@ func (m *model) startWorkspace() tea.Cmd {
 	}
 	name := row.project.Name + "/" + row.workspace.Name
 	m.setMessage("starting "+name+"…", false)
-	ctx, svc, size := m.ctx, m.svc, m.terminalSize()
+	ctx, svc, size := m.ctx, m.svc, m.screenSize()
 	return func() tea.Msg {
 		res, err := svc.StartWorkspace(ctx, row.project.Name, row.workspace.Name, app.StartOptions{TerminalSize: size})
 		if err != nil {
@@ -978,7 +1144,7 @@ func (m *model) stopWorkspace() tea.Cmd {
 	}
 }
 
-// activate starts the selected process, or attaches to it if it is a
+// activate starts the selected process, or types into it if it is a
 // running interactive process.
 func (m *model) activate() tea.Cmd {
 	row, def, st, started := m.selectedProcess()
@@ -987,9 +1153,17 @@ func (m *model) activate() tea.Cmd {
 	}
 	if started && !st.State.Terminal() {
 		if def.Mode == domain.ModeInteractive {
+			if m.startTyping() {
+				return nil
+			}
 			return m.attach()
 		}
-		m.setMessage(def.Name+" is running; its output is shown below", false)
+		if def.Mode == domain.ModeHeadless {
+			m.setMessage(def.Name+" is headless: it runs without a terminal; its output is shown", false)
+		} else {
+			m.setMessage(def.Name+" is running as a managed process, with no terminal to type into; "+
+				"its output is shown. To type into it, make it interactive (e).", false)
+		}
 		return nil
 	}
 	m.setMessage("starting "+def.Name+"…", false)
@@ -1000,7 +1174,7 @@ func (m *model) activate() tea.Cmd {
 // not running asks first whether to start them too.
 func (m *model) startEntry(row wsRow, def entry, withDeps bool) tea.Cmd {
 	ctx, svc := m.ctx, m.svc
-	opts := app.StartOptions{TerminalSize: m.terminalSize(), WithDependencies: withDeps}
+	opts := app.StartOptions{TerminalSize: m.screenSize(), WithDependencies: withDeps}
 	return func() tea.Msg {
 		var err error
 		if def.Agent {
@@ -1117,7 +1291,7 @@ func (c *attachCommand) Run() error {
 	}
 	// Start from a clean screen; full-screen programs switch to the
 	// alternate screen themselves via the session's initial bytes.
-	fmt.Fprintf(out, "\x1b[2J\x1b[H\x1b[2m[devdock] attached; press %s to detach\x1b[0m\r\n", terminal.DetachKeyName)
+	fmt.Fprintf(out, "\x1b[2J\x1b[H\x1b[2m[londok] attached; press %s to detach\x1b[0m\r\n", terminal.DetachKeyName)
 	var err error
 	c.result, err = terminal.Attach(c.ctx, in, out, c.sess)
 	return err

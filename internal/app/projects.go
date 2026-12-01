@@ -3,7 +3,7 @@ package app
 import (
 	"sync"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // projectList holds the configured projects, which can be replaced while

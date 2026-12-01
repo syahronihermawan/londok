@@ -9,12 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
-func interactiveSpec(t *testing.T, name, mode string, size domain.TerminalSize) app.LaunchSpec {
-	spec := helperSpec(t, name, mode)
+func interactiveSpec(t *testing.T, name, mode string, size domain.TerminalSize, args ...string) app.LaunchSpec {
+	spec := helperSpec(t, name, mode, args...)
 	spec.Mode = domain.ModeInteractive
 	spec.TerminalSize = size
 	return spec
@@ -83,6 +85,164 @@ func TestInteractiveDefaultSize(t *testing.T) {
 	s := newSupervisor(t, testOptions(t))
 	id := mustStart(t, s, interactiveSpec(t, "shell", "tty", domain.TerminalSize{}))
 	waitOutput(t, s, id, "tty=true size=80x24")
+}
+
+// waitScreen waits until the screen satisfies ok.
+func waitScreen(t *testing.T, s *Supervisor, id domain.ProcessID, what string, ok func([]string) bool) []string {
+	t.Helper()
+	var rows []string
+	waitFor(t, what, 10*time.Second, func() bool {
+		scr, err := s.Screen(id, 0)
+		rows = scr.Rows
+		return err == nil && ok(rows)
+	})
+	return rows
+}
+
+func screenHas(row int, text string) func([]string) bool {
+	return func(rows []string) bool { return row < len(rows) && strings.Contains(ansi.Strip(rows[row]), text) }
+}
+
+// The screen shows what the program drew, including text written without
+// newlines, and the emulator answers the program's queries while no client
+// is attached.
+func TestScreen(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "screen", domain.TerminalSize{Cols: 40, Rows: 10}))
+	rows := waitScreen(t, s, id, "the cursor position reply", screenHas(0, "reply=3;10"))
+	if len(rows) != 10 || ansi.StringWidth(rows[0]) != 40 {
+		t.Errorf("screen is %d rows, the first %d wide; want 10 rows of 40", len(rows), ansi.StringWidth(rows[0]))
+	}
+	if got := ansi.Strip(rows[2]); !strings.HasPrefix(got, "    drawn") {
+		t.Errorf("row 3 = %q", got)
+	}
+	scr, _ := s.Screen(id, 0)
+	if scr.CursorX != 0 || scr.CursorY != 4 || !scr.CursorVisible {
+		t.Errorf("cursor at %d,%d visible=%v; want 0,4 visible", scr.CursorX, scr.CursorY, scr.CursorVisible)
+	}
+	if want := (app.TerminalInputModes{CursorKeys: true, BracketedPaste: true, KittyFlags: 1, Mouse: true, MouseSGR: true}); scr.Input != want {
+		t.Errorf("input modes = %+v, want %+v", scr.Input, want)
+	}
+
+	if err := s.ResizeTerminal(id, domain.TerminalSize{Cols: 50, Rows: 12}); err != nil {
+		t.Fatal(err)
+	}
+	rows = waitScreen(t, s, id, "the resize", screenHas(4, "winch 50x12"))
+	if len(rows) != 12 || ansi.StringWidth(rows[0]) != 50 {
+		t.Errorf("after resize: %d rows, the first %d wide", len(rows), ansi.StringWidth(rows[0]))
+	}
+	if err := s.ResizeTerminal(id, domain.TerminalSize{}); err == nil {
+		t.Error("ResizeTerminal accepted an invalid size")
+	}
+
+	c := mustAttach(t, s, id, domain.TerminalSize{Cols: 60, Rows: 20})
+	if err := s.ResizeTerminal(id, domain.TerminalSize{Cols: 30, Rows: 10}); !errors.Is(err, app.ErrAlreadyAttached) {
+		t.Errorf("ResizeTerminal while attached = %v, want ErrAlreadyAttached", err)
+	}
+	// The emulator follows the attached terminal's size.
+	waitScreen(t, s, id, "the attached size", func(rows []string) bool { return len(rows) == 20 })
+	c.sess.Close()
+
+	if err := s.Stop(context.Background(), id, app.StopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResizeTerminal(id, domain.TerminalSize{Cols: 30, Rows: 10}); !errors.Is(err, app.ErrNotRunning) {
+		t.Errorf("ResizeTerminal after exit = %v, want ErrNotRunning", err)
+	}
+	if scr, err := s.Screen(id, 0); err != nil || !screenHas(0, "reply=")(scr.Rows) {
+		t.Errorf("Screen after exit = %q, %v; want the last screen", scr.Rows, err)
+	}
+}
+
+// Lines that scrolled off the screen are kept, and the screen can be read
+// scrolled back into them; the alternate screen has no scrollback.
+func TestScreenScrollback(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "flood", domain.TerminalSize{Cols: 40, Rows: 10}, "100"))
+	waitScreen(t, s, id, "the last line", screenHas(8, "line 99"))
+	row := func(scr app.TerminalScreen, i int) string { return strings.TrimSpace(ansi.Strip(scr.Rows[i])) }
+
+	scr, _ := s.Screen(id, 0)
+	if scr.ScrollbackLen != 91 || scr.Scroll != 0 || scr.AltScreen || row(scr, 0) != "line 91" {
+		t.Errorf("not scrolled: scrollback %d, scroll %d, alt %v, first row %q", scr.ScrollbackLen, scr.Scroll, scr.AltScreen, row(scr, 0))
+	}
+	scr, _ = s.Screen(id, 5)
+	if scr.Scroll != 5 || len(scr.Rows) != 10 || row(scr, 0) != "line 86" || row(scr, 5) != "line 91" {
+		t.Errorf("scrolled 5: scroll %d, %d rows, rows 0 and 5: %q, %q", scr.Scroll, len(scr.Rows), row(scr, 0), row(scr, 5))
+	}
+	scr, _ = s.Screen(id, 1000)
+	if scr.Scroll != 91 || row(scr, 0) != "line 0" {
+		t.Errorf("scrolled to the top: scroll %d, first row %q", scr.Scroll, row(scr, 0))
+	}
+	if scr, _ = s.Screen(id, -3); scr.Scroll != 0 {
+		t.Errorf("negative scroll = %d", scr.Scroll)
+	}
+
+	full := mustStart(t, s, interactiveSpec(t, "editor", "fullscreen", domain.TerminalSize{Cols: 40, Rows: 10}))
+	waitScreen(t, s, full, "the full-screen program", screenHas(0, "screen"))
+	if scr, _ := s.Screen(full, 5); !scr.AltScreen || scr.ScrollbackLen != 0 || scr.Scroll != 0 {
+		t.Errorf("alternate screen: alt %v, scrollback %d, scroll %d", scr.AltScreen, scr.ScrollbackLen, scr.Scroll)
+	}
+}
+
+func TestScreenErrors(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, helperSpec(t, "web", "sleep"))
+	if _, err := s.Screen(id, 0); !errors.Is(err, app.ErrNotInteractive) {
+		t.Errorf("Screen of a managed process = %v", err)
+	}
+	if err := s.ResizeTerminal(id, domain.TerminalSize{Cols: 80, Rows: 24}); !errors.Is(err, app.ErrNotInteractive) {
+		t.Errorf("ResizeTerminal of a managed process = %v", err)
+	}
+	if _, err := s.Screen("app/dev/none#1", 0); !errors.Is(err, app.ErrNotFound) {
+		t.Errorf("Screen of an unknown process = %v", err)
+	}
+}
+
+// Typing into a program that no client is attached to.
+func TestWriteTerminal(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "tty", domain.TerminalSize{Cols: 80, Rows: 24}))
+	waitOutput(t, s, id, "tty=true")
+	if err := s.WriteTerminal(id, []byte("hello\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitOutput(t, s, id, "got: hello")
+
+	c := mustAttach(t, s, id, domain.TerminalSize{Cols: 80, Rows: 24})
+	if err := s.WriteTerminal(id, []byte("x")); !errors.Is(err, app.ErrAlreadyAttached) {
+		t.Errorf("WriteTerminal while attached = %v, want ErrAlreadyAttached", err)
+	}
+	c.sess.Close()
+
+	if err := s.Stop(context.Background(), id, app.StopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTerminal(id, []byte("x")); !errors.Is(err, app.ErrNotRunning) {
+		t.Errorf("WriteTerminal after exit = %v, want ErrNotRunning", err)
+	}
+	web := mustStart(t, s, helperSpec(t, "web", "sleep"))
+	if err := s.WriteTerminal(web, []byte("x")); !errors.Is(err, app.ErrNotInteractive) {
+		t.Errorf("WriteTerminal to a managed process = %v, want ErrNotInteractive", err)
+	}
+}
+
+// A program that does not read its input makes typing fail, not hang.
+func TestWriteTerminalNotReading(t *testing.T) {
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "raw-sleep", domain.TerminalSize{Cols: 80, Rows: 24}))
+	waitOutput(t, s, id, "raw")
+	start := time.Now()
+	var err error
+	for i := 0; i < 1024 && err == nil; i++ {
+		err = s.WriteTerminal(id, []byte(strings.Repeat("x", 1024)))
+	}
+	if err == nil || !strings.Contains(err.Error(), "not reading") {
+		t.Fatalf("WriteTerminal = %v, want an error saying the program is not reading", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %v", d)
+	}
 }
 
 func TestAttachDetachReattach(t *testing.T) {
@@ -256,4 +416,21 @@ func TestPTYReaderStopsWhenDescendantHoldsTerminal(t *testing.T) {
 		t.Errorf("status = %+v", st)
 	}
 	waitFor(t, "grandchild to be cleaned up", 5*time.Second, func() bool { return processGone(grandchild) })
+}
+
+// Interactive programs are told the terminal they talk to is Londok's
+// emulator, an xterm with 24-bit color, unless their definition says
+// otherwise; managed processes keep the environment.
+func TestInteractiveTerminalEnvironment(t *testing.T) {
+	t.Setenv("TERM", "tmux-256color")
+	t.Setenv("COLORTERM", "")
+	s := newSupervisor(t, testOptions(t))
+	id := mustStart(t, s, interactiveSpec(t, "shell", "termenv", domain.TerminalSize{Cols: 80, Rows: 24}))
+	waitOutput(t, s, id, "TERM=xterm-256color COLORTERM=truecolor")
+
+	own := interactiveSpec(t, "own", "termenv", domain.TerminalSize{Cols: 80, Rows: 24})
+	own.Env["TERM"] = "screen-256color"
+	waitOutput(t, s, mustStart(t, s, own), "TERM=screen-256color COLORTERM=truecolor")
+
+	waitOutput(t, s, mustStart(t, s, helperSpec(t, "web", "termenv")), "TERM=tmux-256color COLORTERM=")
 }

@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // ProcessSpec is a process as written in the configuration.
@@ -37,9 +37,11 @@ type AgentSpec struct {
 	Mode     domain.Mode
 	// WorkingDir is as written; empty means the project root.
 	WorkingDir     string
+	Env            map[string]string
 	Model          string
 	PermissionMode string
 	AllowedTools   []string
+	ProviderAgent  string
 	MaxBudgetUSD   float64
 	AutoStart      bool
 }
@@ -47,8 +49,9 @@ type AgentSpec struct {
 // Definition returns the agent definition the spec describes, with the
 // working directory as written.
 func (a AgentSpec) Definition() domain.AgentDefinition {
-	return domain.AgentDefinition{Name: a.Name, Provider: a.Provider, Mode: a.Mode, WorkingDir: a.WorkingDir, Model: a.Model,
-		PermissionMode: a.PermissionMode, AllowedTools: a.AllowedTools, MaxBudgetUSD: a.MaxBudgetUSD, AutoStart: a.AutoStart}
+	return domain.AgentDefinition{Name: a.Name, Provider: a.Provider, Mode: a.Mode, WorkingDir: a.WorkingDir, Env: a.Env, Model: a.Model,
+		PermissionMode: a.PermissionMode, AllowedTools: a.AllowedTools, ProviderAgent: a.ProviderAgent, MaxBudgetUSD: a.MaxBudgetUSD,
+		AutoStart: a.AutoStart}
 }
 
 // ProcessSuggestion is a process found in a project's own scripts.
@@ -66,6 +69,25 @@ type NewWorkspace struct {
 	Name    string
 	Shell   string
 	NoAgent bool
+	// Tools are programs from WorkspaceTools to add as interactive
+	// processes, each named after its program.
+	Tools []string
+}
+
+// WorkspaceTools are the programs a new workspace offers as interactive
+// processes, for reviewing an agent's work beside it: an editor and a Git
+// tool.
+var WorkspaceTools = []string{"nvim", "lazygit"}
+
+// InstalledTools lists the WorkspaceTools found on PATH.
+func (s *ProjectService) InstalledTools() []string {
+	var found []string
+	for _, t := range WorkspaceTools {
+		if _, err := s.lookPath(t); err == nil {
+			found = append(found, t)
+		}
+	}
+	return found
 }
 
 // workspace finds a project and one of its workspaces.
@@ -95,6 +117,11 @@ func (s *ProjectService) AddWorkspace(_ context.Context, project string, w NewWo
 	}
 	if w.Shell == "" {
 		w.Shell = "bash"
+	}
+	for _, t := range w.Tools {
+		if !slices.Contains(WorkspaceTools, t) {
+			return fmt.Errorf("unknown tool %q (expected one of %s)", t, strings.Join(WorkspaceTools, ", "))
+		}
 	}
 	if err := s.config.AddWorkspace(project, w); err != nil {
 		return err
@@ -132,6 +159,9 @@ func (s *ProjectService) RemoveWorkspace(ctx context.Context, project, workspace
 	}
 	if err := s.config.RemoveWorkspace(project, workspace); err != nil {
 		return err
+	}
+	if s.layouts != nil {
+		s.layouts.DeleteLayouts(ctx, project, workspace)
 	}
 	return s.reload()
 }

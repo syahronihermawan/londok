@@ -10,8 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 func TestAddAgentForm(t *testing.T) {
@@ -22,7 +22,7 @@ func TestAddAgentForm(t *testing.T) {
 	}
 	openForm(t, m, press(m, char('a')))
 	view := ansi.Strip(m.render())
-	for _, want := range []string{"Add agent to app/dev", "interactive", "manual", "asks before every action", "bypassPermissions is never offered", "Auto start"} {
+	for _, want := range []string{"Add agent to app/dev", "interactive", "manual", "asks before every action", "Tools are allowed without asking", "Auto start"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("form missing %q:\n%s", want, view)
 		}
@@ -48,6 +48,40 @@ func TestAddAgentForm(t *testing.T) {
 	}
 	if m.subject != paneAgents && m.message != "added agent fixer" {
 		t.Errorf("message = %q", m.message)
+	}
+}
+
+// The agent form edits the agent's env, one KEY=VALUE per line.
+func TestAgentFormEnv(t *testing.T) {
+	proc := running("lib", "dev", "claude", 1, domain.ModeInteractive)
+	m := newTestModel(t, &fakeService{statuses: []domain.ProcessStatus{proc}})
+	pm := &fakeProjects{list: testProjects, agent: app.AgentSpec{Name: "claude", Provider: "claude", Mode: domain.ModeInteractive,
+		PermissionMode: "manual", Env: map[string]string{"CLAUDE_CONFIG_DIR": "/home/me/.claude-personal"}}}
+	m.projectMgr = pm
+	press(m, keyDown, keyDown, char('3'))
+	openForm(t, m, press(m, char('e')))
+	if view := ansi.Strip(m.render()); !strings.Contains(view, "CLAUDE_CONFIG_DIR=/home/me/.claude-personal") {
+		t.Fatalf("env not shown:\n%s", view)
+	}
+	f := m.cform.(*agentForm)
+	for f.focus != afEnv {
+		press(m, keyTab)
+	}
+	f.env.CursorEnd()
+	press(m, keyFor("enter")) // a new line, not the next field
+	typeInto(m, "B=1")
+	if f.focus != afEnv || f.env.Value() != "CLAUDE_CONFIG_DIR=/home/me/.claude-personal\nB=1" {
+		t.Fatalf("focus %d, env %q", f.focus, f.env.Value())
+	}
+	f.env.SetValue("NOVALUE")
+	saveForm(t, m)
+	if len(pm.calls) != 0 || !strings.Contains(f.err, "env line 1: expected KEY=VALUE") {
+		t.Fatalf("calls %v, err %q", pm.calls, f.err)
+	}
+	f.env.SetValue("CLAUDE_CONFIG_DIR=/home/me/.claude-personal\nB=1")
+	saveForm(t, m)
+	if len(pm.calls) != 1 || !strings.HasSuffix(pm.calls[0], ` env:B="1" env:CLAUDE_CONFIG_DIR="/home/me/.claude-personal"`) {
+		t.Errorf("calls = %q", pm.calls)
 	}
 }
 
@@ -167,7 +201,7 @@ func TestNotifications(t *testing.T) {
 	collect(m.refreshAgents())
 	svc.agents = []domain.AgentStatus{waiting}
 	collect(m.refreshAgents())
-	if len(n.got) != 1 || n.got[0] != "DevDock: claude is waiting for input: lib/dev: Bash needs permission" {
+	if len(n.got) != 1 || n.got[0] != "Londok: claude is waiting for input: lib/dev: Bash needs permission" {
 		t.Errorf("desktop = %v", n.got)
 	}
 	// A headless session ends.
@@ -188,7 +222,7 @@ func TestNotifications(t *testing.T) {
 	crashed.State, crashed.ExitCode = domain.StateFailed, new(int)
 	*crashed.ExitCode = 2
 	collect(m.handleEvent(domain.ProcessEvent{Type: domain.EventState, ID: web.ID, Status: crashed}))
-	if len(n.got) != 3 || n.got[2] != "DevDock: web crashed: app/dev: exit 2" {
+	if len(n.got) != 3 || n.got[2] != "Londok: web crashed: app/dev: exit 2" {
 		t.Errorf("crash = %v", n.got)
 	}
 	stopped := running("app", "dev", "web", 2, domain.ModeManaged)
@@ -262,12 +296,16 @@ func TestMouse(t *testing.T) {
 	if m.focus != paneProcesses || m.procCursor != 1 {
 		t.Errorf("click on shell: focus %d cursor %d", m.focus, m.procCursor)
 	}
+	// The panes stay put when the focus moves: the same spot is shell.
+	if g2 := m.geometry(); g2.heights != g.heights {
+		t.Errorf("pane heights moved with the focus: %v, were %v", g2.heights, g)
+	}
 	_, cmd := m.Update(click(4, procTop+1+1))
 	if cmd == nil {
 		t.Fatal("double click did nothing")
 	}
 	m.Update(cmd())
-	if got := svc.called(); got != "start app/dev/shell 120x40" {
+	if got := svc.called(); got != "start app/dev/shell 80x36" {
 		t.Errorf("calls = %q", got)
 	}
 	m.procCursor = 0
@@ -275,24 +313,24 @@ func TestMouse(t *testing.T) {
 
 	// The wheel over the main pane scrolls the output.
 	m.Update(tea.MouseWheelMsg{X: g.leftW + 10, Y: 10, Button: tea.MouseWheelUp})
-	if m.logScroll != 3 {
-		t.Errorf("wheel up: scroll %d", m.logScroll)
+	if m.cell().logScroll != 3 {
+		t.Errorf("wheel up: scroll %d", m.cell().logScroll)
 	}
 	m.Update(tea.MouseWheelMsg{X: g.leftW + 10, Y: 10, Button: tea.MouseWheelDown})
-	if m.logScroll != 0 {
-		t.Errorf("wheel down: scroll %d", m.logScroll)
+	if m.cell().logScroll != 0 {
+		t.Errorf("wheel down: scroll %d", m.cell().logScroll)
 	}
 	// The Info tab, at the right of the main pane's border.
 	m.Update(click(g.leftW+g.mainW-4, 1))
-	if !m.showInfo {
+	if !m.cell().showInfo {
 		t.Error("click on Info did not switch")
 	}
 	m.Update(click(g.leftW+g.mainW-10, 1))
-	if m.showInfo {
+	if m.cell().showInfo {
 		t.Error("click on Output did not switch")
 	}
 	// Header tabs switch views.
-	tasksX := len(" ◆ devdock ") + 1 + len(" Workspaces ") + 1
+	tasksX := len(" ◆ londok ") + 1 + len(" Workspaces ") + 1
 	m.Update(click(tasksX, 0))
 	if m.view != viewTasks {
 		t.Errorf("click on Tasks: view %d", m.view)
@@ -340,7 +378,63 @@ func TestThemeSetting(t *testing.T) {
 	if colorAccent != darkPalette.accent {
 		t.Error("a fixed dark theme followed the terminal")
 	}
-	if darkPalette.accent != lightPalette.accent && !strings.HasPrefix(ansi.Strip(logo()), " ◆ devdock") {
+	if darkPalette.accent != lightPalette.accent && !strings.HasPrefix(ansi.Strip(logo()), " ◆ londok") {
 		t.Errorf("logo = %q", ansi.Strip(logo()))
+	}
+}
+
+// Before the terminal's size is known nothing is drawn, so no frame shows a
+// layout for a guessed size.
+func TestNoFrameBeforeSize(t *testing.T) {
+	svc := &fakeService{}
+	svc.sub = fakeSub{ch: make(chan domain.ProcessEvent, 1)}
+	m := newModel(context.Background(), svc, testProjects, svc.sub)
+	if v := m.View(); v.Content != "" || !v.AltScreen {
+		t.Errorf("drew %q before the first WindowSizeMsg", v.Content)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	if v := m.View(); !strings.Contains(v.Content, "Workspaces") {
+		t.Error("nothing drawn once the size is known")
+	}
+}
+
+func TestAgentFormProviderOptions(t *testing.T) {
+	m, pm := projectModel(t)
+	press(m, char('n'))
+	openForm(t, m, press(m, char('a')))
+	typeInto(m, "oc")
+	f := m.cform.(*agentForm)
+	f.providers = []string{"claude", "opencode"}
+	f.focus = afPermission
+	press(m, keyFor("right")) // plan, a Claude mode
+	f.focus = afProvider
+	press(m, keyFor("right"))
+	view := ansi.Strip(m.render())
+	for _, want := range []string{"opencode", "Agent", "build (the default)", "ask", "asks before edits", "required: provider/model", "none: edit, bash(git status*)"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("opencode form missing %q:\n%s", want, view)
+		}
+	}
+	f.focus = afMode
+	press(m, keyFor("right")) // headless: opencode has no budget
+	if view := ansi.Strip(m.render()); strings.Contains(view, "Budget (USD)") || f.budget.Value() != "" {
+		t.Errorf("budget offered for opencode:\n%s", view)
+	}
+	f.agent.SetValue("plan")
+	f.model.SetValue("opencode/free")
+	saveForm(t, m)
+	if len(pm.calls) != 1 || !strings.Contains(pm.calls[0], "oc headless ask") || !strings.Contains(pm.calls[0], `agent="plan"`) {
+		t.Errorf("calls = %q (form error %q)", pm.calls, f.err)
+	}
+	// Back to Claude: its own modes, and no agent field.
+	m, _ = projectModel(t)
+	press(m, char('n'))
+	openForm(t, m, press(m, char('a')))
+	f = m.cform.(*agentForm)
+	f.providers = []string{"claude", "opencode"}
+	f.focus = afProvider
+	press(m, keyFor("right"), keyFor("right"))
+	if view := ansi.Strip(m.render()); strings.Contains(view, "Agent ") || !strings.Contains(view, "manual") {
+		t.Errorf("claude form:\n%s", view)
 	}
 }

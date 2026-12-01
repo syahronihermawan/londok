@@ -14,9 +14,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/config"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/config"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // The project commands register projects in the configuration file; the
@@ -72,7 +72,31 @@ only their names are shown.`,
 		a.newProjectAddCommand(), a.newProjectUpdateCommand(), a.newProjectRemoveCommand())
 }
 
-const restartNote = "A DevDock that is already running uses the change after it is restarted."
+// reloadNote asks a running daemon for the configuration to read it again,
+// and says what that means. With no daemon, nothing runs with the old
+// configuration and there is nothing to say.
+func (a *program) reloadNote() string {
+	path, err := a.configPath()
+	if err != nil {
+		return ""
+	}
+	c, err := a.dialDaemon(path)
+	if err != nil {
+		return ""
+	}
+	defer c.Close()
+	if err := c.Reload(); err != nil {
+		return "The running Londok daemon could not read the change: " + err.Error()
+	}
+	return "The running Londok daemon uses the change now; an open TUI lists it after it is restarted."
+}
+
+// printReloadNote prints reloadNote, if any.
+func (a *program) printReloadNote(out io.Writer) {
+	if note := a.reloadNote(); note != "" {
+		fmt.Fprintln(out, note)
+	}
+}
 
 func (a *program) newProjectAddCommand() *cobra.Command {
 	var workspace string
@@ -88,8 +112,8 @@ dev server to it in the config file.
 
 The config file is edited in place: comments and layout are kept, and it is
 created if it does not exist.`,
-		Example: `  devdock project add shop ~/code/shop --workspace dev
-  devdock project add api .`,
+		Example: `  londok project add shop ~/code/shop --workspace dev
+  londok project add api .`,
 		Args: usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path, err := a.configPath()
@@ -120,7 +144,7 @@ created if it does not exist.`,
 			for _, w := range warnings {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
 			}
-			fmt.Fprintln(out, restartNote)
+			a.printReloadNote(out)
 			return nil
 		},
 	}
@@ -138,8 +162,8 @@ func (a *program) newProjectUpdateCommand() *cobra.Command {
 A project with tasks cannot be renamed, since its tasks, worktrees, and
 history refer to it by name. A project with active worktrees cannot be moved.
 Nothing on disk is moved: point the project at where its files already are.`,
-		Example: `  devdock project update shop --path ~/work/shop
-  devdock project update shop --name store`,
+		Example: `  londok project update shop --path ~/work/shop
+  londok project update shop --name store`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var c app.ProjectChange
@@ -153,7 +177,7 @@ Nothing on disk is moved: point the project at where its files already are.`,
 				return usageError{errors.New("give --name or --path")}
 			}
 			return a.withTasks(cmd, false, func(e *taskEnv) error {
-				svc := app.NewProjectService(e.cfg.Projects, a.configFile(e.cfg.Path), e.store, app.ProjectOptions{HomeDir: a.homeDir})
+				svc := app.NewProjectService(e.cfg.Projects, a.configFile(e.cfg.Path), e.store, app.ProjectOptions{HomeDir: a.homeDir, Layouts: e.store})
 				done, err := svc.Update(cmd.Context(), args[0], c)
 				if err != nil {
 					return err
@@ -170,7 +194,8 @@ Nothing on disk is moved: point the project at where its files already are.`,
 				if done.Path != nil {
 					fmt.Fprintf(out, ": path is now %s", *done.Path)
 				}
-				fmt.Fprintf(out, ".\n%s\n", restartNote)
+				fmt.Fprintln(out, ".")
+				a.printReloadNote(out)
 				return nil
 			})
 		},
@@ -196,7 +221,7 @@ cancel the tasks, and remove the worktrees, first.`,
 				if err != nil {
 					return err
 				}
-				svc := app.NewProjectService(e.cfg.Projects, a.configFile(e.cfg.Path), e.store, app.ProjectOptions{HomeDir: a.homeDir})
+				svc := app.NewProjectService(e.cfg.Projects, a.configFile(e.cfg.Path), e.store, app.ProjectOptions{HomeDir: a.homeDir, Layouts: e.store})
 				closed, err := svc.Remove(cmd.Context(), p.Name)
 				if err != nil {
 					return err
@@ -206,7 +231,7 @@ cancel the tasks, and remove the worktrees, first.`,
 				if closed > 0 {
 					fmt.Fprintf(out, "Its %d closed task(s) stay in the task history.\n", closed)
 				}
-				fmt.Fprintln(out, restartNote)
+				a.printReloadNote(out)
 				return nil
 			})
 		},
@@ -258,8 +283,8 @@ func (a *program) newWorkspaceCommand() *cobra.Command {
 		},
 	}
 
-	return newGroupCommand("workspace", "Inspect, start, add, and remove workspaces", list, a.newWorkspaceStartCommand(),
-		a.newWorkspaceAddCommand(), a.newWorkspaceRemoveCommand())
+	return newGroupCommand("workspace", "Inspect, start, stop, add, and remove workspaces", list, a.newWorkspaceStartCommand(),
+		a.newWorkspaceStopCommand(), a.newWorkspaceAddCommand(), a.newWorkspaceRemoveCommand())
 }
 
 func findProject(cfg *config.Config, name string) (domain.Project, error) {

@@ -9,13 +9,16 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
+	"github.com/syahronihermawan/londok/internal/terminal"
 )
 
 // The Workspaces view: a header, four panes on the left (projects,
 // processes, agents, tasks), the main pane on the right (the selected
-// process's output or details), and a status bar.
+// process's output or details), and a status line. Zoomed, the focused cell
+// takes the whole screen without a border, above the status line, which
+// then says what the cell shows.
 
 // geometry is the Workspaces view's layout for a w×h screen.
 type geometry struct {
@@ -29,8 +32,11 @@ func (m *model) geometry() geometry {
 	if w == 0 || h == 0 {
 		w, h = 100, 30
 	}
-	g := geometry{bodyH: max(h-3, 4)} // header, and two status lines
 	if m.zoom {
+		return geometry{mainW: w, bodyH: max(h-1, 4)} // the status line
+	}
+	g := geometry{bodyH: max(h-2, 4)} // the header and the status line
+	if m.sidebarHidden {
 		g.mainW = w
 		return g
 	}
@@ -66,37 +72,55 @@ func (m *model) paneHeights(bodyH int) [paneCount]int {
 		hs[p] += extra
 		left -= extra
 	}
-	// Share what is left evenly; the focused pane gets the remainder.
+	// Share what is left evenly; the processes pane gets the remainder. It
+	// does not follow the focus, so the panes stay put when it moves and a
+	// second click lands where the first did.
 	if left > 0 {
 		for _, p := range visible {
 			hs[p] += left / len(visible)
 		}
-		target := m.focus
-		if hs[target] == 0 {
-			target = paneProcesses
-		}
-		hs[target] += left % len(visible)
+		hs[paneProcesses] += left % len(visible)
 	}
 	return hs
 }
 
+// paneVisible reports whether a left pane can have focus. While the left
+// panes are hidden (zoom, b), they still can: the selection moves, and the
+// focused cell shows it.
 func (m *model) paneVisible(p int) bool {
-	return m.zoom || m.geometry().heights[p] > 0
+	return m.zoom || m.sidebarHidden || m.geometry().heights[p] > 0
 }
 
-// logHeight is how many output lines the main pane shows.
-func (m *model) logHeight() int { return max(m.geometry().bodyH-2, 1) }
+// focusedRect is the focused cell's rectangle.
+func (m *model) focusedRect() rect {
+	if r, ok := m.cellRects()[m.bench().focus]; ok {
+		return r
+	}
+	return m.mainArea()
+}
 
-// outputCount is how many lines the output has as shown.
+// inside is the part of a cell's rectangle its content is drawn in: inside
+// its border, or all of it when zoomed.
+func (m *model) inside(r rect) rect {
+	if m.zoom {
+		return r
+	}
+	return rect{x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2}
+}
+
+// logHeight is how many output lines the focused cell shows.
+func (m *model) logHeight() int { return max(m.inside(m.focusedRect()).h, 1) }
+
+// outputCount is how many lines the focused cell's output has as shown.
 func (m *model) outputCount() int {
-	return len(m.out.lines(m.logs, max(m.geometry().mainW-2, 1)))
+	return len(m.cell().out.lines(m.cell().logs, max(m.inside(m.focusedRect()).w, 1)))
 }
 
 func (m *model) renderWorkspaces(w, h int) string {
 	g := m.geometry()
-	main := m.mainPane(g.mainW, g.bodyH)
+	main := m.renderCells()
 	body := main
-	if !m.zoom {
+	if !m.zoom && !m.sidebarHidden {
 		var left []string
 		for p, render := range []func(int, int) string{m.projectsPane, m.processesPane, m.agentsPane, m.tasksPane} {
 			if g.heights[p] > 0 {
@@ -104,6 +128,9 @@ func (m *model) renderWorkspaces(w, h int) string {
 			}
 		}
 		body = lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.JoinVertical(lipgloss.Left, left...), main)
+	}
+	if m.zoom {
+		return lipgloss.JoinVertical(lipgloss.Left, main, m.footer(w))
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, m.header(w), body, m.footer(w))
 }
@@ -428,16 +455,63 @@ func (m *model) openSelectedTask() tea.Cmd {
 	return tea.Batch(m.loadTasks(), m.loadReview())
 }
 
-// mainPane shows the selected process's or agent's output, or its details.
-func (m *model) mainPane(w, h int) string {
-	_, def, st, started := m.selectedProcess()
+// renderCells draws the shown cells of the workbench into the main area.
+func (m *model) renderCells() string {
+	area := m.mainArea()
+	rects := m.cellRects()
+	if len(rects) == 1 {
+		for i, r := range rects {
+			if m.zoom {
+				return block(m.cellContent(i, r.w, r.h).lines, r.w, r.h)
+			}
+			return m.cellPane(i, r.w, r.h)
+		}
+	}
+	// Each cell is drawn at its offset in a canvas the size of the main area.
+	layers := make([]*lipgloss.Layer, 0, len(rects))
+	for i, r := range rects {
+		layers = append(layers, lipgloss.NewLayer(m.cellPane(i, r.w, r.h)).X(r.x-area.x).Y(r.y-area.y))
+	}
+	c := lipgloss.NewCanvas(area.w, area.h)
+	c.Compose(lipgloss.NewCompositor(layers...))
+	return c.Render()
+}
+
+// cellPane draws cell i in a border: the output or details of what it
+// shows. The focused cell's border is highlighted when there are several.
+func (m *model) cellPane(i, w, h int) string {
+	c := m.cellContent(i, w-2, h-2)
+	accent := c.typing || (i == m.bench().focus && len(m.cellRects()) > 1)
+	return box(c.title, c.right, c.lines, w, h, accent)
+}
+
+// cellText is what a cell shows: a title, the Output and Info tabs, and
+// its lines.
+type cellText struct {
+	title, right string
+	lines        []string
+	// typing is set while keys are typed into what the cell shows.
+	typing bool
+}
+
+// cellContent is what cell i shows in a w×h inside.
+func (m *model) cellContent(i, w, h int) cellText {
+	b := m.bench()
+	c := &b.cells[i]
+	focused := i == b.focus
+	_, def, st, started := m.target(i)
+	showInfo := focused && c.showInfo
 	tab := 0
-	if m.showInfo {
+	if showInfo {
 		tab = 1
 	}
 	right := tabs([]string{"Output", "Info"}, tab)
 	if def.Name == "" {
-		return box("Output", right, []string{faint.Render(" Select a process or an agent.")}, w, h, false)
+		hint := " Select a process or an agent."
+		if !focused {
+			hint = " Empty: focus it (] or a click), then select a process or an agent."
+		}
+		return cellText{title: "Output", right: right, lines: []string{faint.Render(hint)}}
 	}
 	row, _ := m.selectedRow()
 	title := def.Name
@@ -458,51 +532,116 @@ func (m *model) mainPane(w, h int) string {
 			title += " · " + lipgloss.NewStyle().Foreground(colorYellow).Render("changed: restart to apply")
 		}
 	}
-	if m.showInfo {
-		return box(title, right, m.infoLines(w-2), w, h, false)
+	if showInfo {
+		return cellText{title: title, right: right, lines: m.infoLines(w)}
 	}
-	innerH := h - 2
 	if !started {
-		return box(title, right, []string{faint.Render(" Not started; press enter to start it.")}, w, h, false)
+		return cellText{title: title, right: right, lines: []string{faint.Render(" Not started; press enter to start it.")}}
 	}
-	lines := m.out.lines(m.logs, w-2)
-	end := len(lines) - clamp(m.logScroll, 0, max(len(lines)-innerH, 0))
-	shown := lines[max(end-innerH, 0):end]
+	if shown, ok := m.screenProcessOf(i); ok {
+		if lines, ok := m.screenLines(i, shown.ID, w, h); ok {
+			if c.screenScroll > 0 {
+				title += fmt.Sprintf(" · scrolled %d lines · end: follow", c.screenScroll)
+			}
+			if focused && m.typing == shown.ID {
+				return cellText{title: "TYPING · " + title + " · " + terminal.DetachKeyName + ": leave", right: right, lines: lines, typing: true}
+			}
+			if focused {
+				hint := " · pgup: log"
+				if c.screen != nil && !c.screen.AltScreen {
+					hint = " · pgup: scroll back"
+				}
+				if shown.State == domain.StateRunning {
+					hint = " · enter: type · a: attach" + hint
+				}
+				title += hint
+			}
+			return cellText{title: title, right: right, lines: lines}
+		}
+	}
+	lines := c.out.lines(c.logs, w)
+	end := len(lines) - clamp(c.logScroll, 0, max(len(lines)-h, 0))
+	shown := lines[max(end-h, 0):end]
 	var notes []string
-	if m.out.filter != "" {
-		notes = append(notes, fmt.Sprintf("filter %q: %d lines (esc clears)", m.out.filter, len(lines)))
+	if c.out.filter != "" {
+		notes = append(notes, fmt.Sprintf("filter %q: %d lines (esc clears)", c.out.filter, len(lines)))
 	}
 	if end < len(lines) {
 		notes = append(notes, fmt.Sprintf("%d newer lines (end: follow)", len(lines)-end))
 	}
-	if m.out.wrap {
+	if c.out.wrap {
 		notes = append(notes, "wrapped")
 	}
 	if len(notes) > 0 {
 		title += " · " + strings.Join(notes, " · ")
 	}
-	if len(lines) == 0 && m.out.filter == "" {
+	if len(lines) == 0 && c.out.filter == "" {
 		shown = []string{faint.Render(" No output yet.")}
 	}
-	return box(title, right, shown, w, h, false)
+	return cellText{title: title, right: right, lines: shown}
 }
 
-// footer renders the status line and the keys for the focused pane.
+// block draws lines in a w×h area without a border, cut or padded to fit.
+func block(lines []string, w, h int) string {
+	out := make([]string, h)
+	for i := range out {
+		line := ""
+		if i < len(lines) {
+			line = ansi.Truncate(lines[i], w, "")
+		}
+		out[i] = line + strings.Repeat(" ", max(w-lipgloss.Width(line), 0))
+	}
+	return strings.Join(out, "\n")
+}
+
+// footer renders the status line: what is being typed or searched, a
+// recent message, or the keys for the focused pane. Zoomed, it says what the
+// cell shows in place of the keys.
 func (m *model) footer(w int) string {
+	if m.typing != "" {
+		msg := "TYPING into " + m.typingName() + " · " + terminal.DetachKeyName + " leave · twice: send it · then a key: leave and use it"
+		if m.typeArmed {
+			msg = "leaving typing; press " + terminal.DetachKeyName + " again to send it to " + m.typingName()
+		}
+		return statusLine(msg, lipgloss.NewStyle().Foreground(colorAccent), w)
+	}
 	if m.searching {
-		return m.search.View() + "\n" + faint.Render(ansi.Truncate("enter filter · esc cancel", w, "…"))
+		return ansi.Truncate(m.search.View()+faint.Render("  enter filter · esc cancel"), w, "…")
 	}
-	msg := m.message
-	style := lipgloss.NewStyle().Foreground(colorGreen)
+	if m.prompting {
+		return m.composerFooter(w)
+	}
 	switch {
-	case msg == "" && len(m.projects) == 0:
-		msg, style = "Press n to add your first project.", faint
-	case msg == "":
-		msg, style = "Select a workspace and press s to start it, or ? for all keys.", faint
-	case m.messageIsErr:
-		style = lipgloss.NewStyle().Foreground(colorRed)
+	case m.recentMessage() && m.messageIsErr:
+		return statusLine(m.message, lipgloss.NewStyle().Foreground(colorRed), w)
+	case m.recentMessage():
+		return statusLine(m.message, lipgloss.NewStyle().Foreground(colorGreen), w)
+	case len(m.projects) == 0:
+		return faint.Render(ansi.Truncate("Press n to add your first project, or ? for all keys.", w, "…"))
+	case m.zoom:
+		return m.zoomFooter(w)
 	}
-	return statusLine(msg, style, w) + "\n" + faint.Render(ansi.Truncate(m.workspaceHints(), w, "…"))
+	return faint.Render(ansi.Truncate(m.workspaceHints(), w, "…"))
+}
+
+// zoomFooter says what the zoomed cell shows, what waits for an answer,
+// and how to leave the zoom.
+func (m *model) zoomFooter(w int) string {
+	r, i := m.focusedRect(), m.bench().focus
+	left := " " + m.cellContent(i, r.w, r.h).title
+	if m.bench().cells[i].showInfo {
+		left += " · Info (i: output)" // the tabs are in the border otherwise
+	}
+	right := faint.Render("z unzoom · ? help ")
+	if n := len(m.inbox()); n > 0 {
+		right = lipgloss.NewStyle().Foreground(colorMagenta).Bold(true).Render(fmt.Sprintf("⚑ %d waiting", n)) + "  " + right
+	}
+	room := w - lipgloss.Width(right) - 1
+	if room < 10 {
+		return ansi.Truncate(left, w, "…")
+	}
+	left = ansi.Truncate(left, room, "…")
+	return left + strings.Repeat(" ", w-lipgloss.Width(left)-lipgloss.Width(right)) + right
 }
 
 // workspaceHints are the most useful keys for the focused pane.
@@ -512,13 +651,15 @@ func (m *model) workspaceHints() string {
 		return "s start · x stop · enter open · ←/→ fold · n add · D remove · 1-4 pane · z zoom · ? help · q quit"
 	case paneTasks:
 		return "enter open task · t tasks view · 1-4 pane · ? help · q quit"
+	case paneAgents:
+		return "enter start/type · r resume · a attach · p prompt · d stop · e edit · i info · z zoom · L layout · ] cell · b panes · 1-4 pane · ? help · q quit"
 	}
-	return "enter start/attach · d stop · e edit · i info · / filter · w wrap · z zoom · 1-4 pane · ? help · q quit"
+	return "enter start/type · a attach · p prompt · d stop · e edit · i info · / filter · w wrap · z zoom · L layout · ] cell · b panes · 1-4 pane · ? help · q quit"
 }
 
 func (m *model) startSearch() {
 	m.searching = true
-	m.search.SetValue(m.out.filter)
+	m.search.SetValue(m.cell().out.filter)
 	m.search.CursorEnd()
 	m.search.Focus()
 }
@@ -526,8 +667,8 @@ func (m *model) startSearch() {
 func (m *model) handleSearchKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "enter":
-		m.out.filter = strings.TrimSpace(m.search.Value())
-		m.searching, m.logScroll = false, 0
+		m.cell().out.filter = strings.TrimSpace(m.search.Value())
+		m.searching, m.cell().logScroll = false, 0
 		m.search.Blur()
 		return nil
 	case "esc":

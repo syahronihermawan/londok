@@ -10,7 +10,7 @@ import (
 
 // version is set at build time:
 //
-//	go build -ldflags "-X github.com/helloEmsah/devdock/internal/cli.version=v0.1.0"
+//	go build -ldflags "-X github.com/syahronihermawan/londok/internal/cli.version=v0.1.0"
 //
 // When unset, the module version and VCS information recorded by the Go
 // toolchain are used.
@@ -50,7 +50,7 @@ func versionString(ldflagsVersion string, info *debug.BuildInfo) string {
 		v = "dev"
 	}
 
-	s := "devdock " + v
+	s := "londok " + v
 	if revision != "" {
 		if len(revision) > 12 {
 			revision = revision[:12]

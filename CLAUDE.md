@@ -1,6 +1,6 @@
-# DevDock — Claude Code Project Instructions
+# Londok — Claude Code Project Instructions
 
-You are working on **DevDock**, a local-first, terminal-native AI coding workspace and orchestration application written in Go.
+You are working on **Londok**, a local-first, terminal-native AI coding workspace and orchestration application written in Go.
 
 ## Start here
 
@@ -18,9 +18,9 @@ Treat these documents as the current product and architecture baseline. If they 
 
 ## Product direction
 
-DevDock manages projects, workspaces, local processes, coding agents, and eventually multi-agent tasks through a CLI and interactive TUI.
+Londok manages projects, workspaces, local processes, coding agents, and eventually multi-agent tasks through a CLI and interactive TUI.
 
-**DevDock does not use tmux.** Do not add tmux as a dependency, execution backend, optional integration, or assumed prerequisite. Process execution and lifecycle are owned by DevDock.
+**Londok does not use tmux.** Do not add tmux as a dependency, execution backend, optional integration, or assumed prerequisite. Process execution and lifecycle are owned by Londok.
 
 The product is local-first. The initial agent provider is Claude Code, but provider-specific behavior must not leak into the domain layer.
 
@@ -53,8 +53,8 @@ The product is local-first. The initial agent provider is Claude Code, but provi
 
 ## Repository state
 
-- Module path: `github.com/helloEmsah/devdock`; `go.mod` declares `go 1.26.0` (see ADR-004).
-- Milestones 1–14 are implemented, including headless Claude Code agents (ADR-014), the TUI task form (ADR-015), project registration from the CLI (ADR-016) and the TUI (ADR-017), workspace and process editing in the TUI (ADR-018), the multi-pane layout with colored output (ADR-019), agents, notifications, mouse, and themes in the TUI (ADR-020), dependencies, readiness, and restarts (ADR-021), and CLI commands for workspaces, processes, and agents (ADR-022). No further milestone is planned; see the open items in `docs/ROADMAP.md`. Check `docs/ROADMAP.md` for milestone status rather than assuming later milestones exist.
+- Module path: `github.com/syahronihermawan/londok`; `go.mod` declares `go 1.26.0` (see ADR-004).
+- Milestones 1–16, M17a, and M18–M22 are implemented, including headless Claude Code agents (ADR-014), the TUI task form (ADR-015), project registration from the CLI (ADR-016) and the TUI (ADR-017), workspace and process editing in the TUI (ADR-018), the multi-pane layout with colored output (ADR-019), agents, notifications, mouse, and themes in the TUI (ADR-020), dependencies, readiness, and restarts (ADR-021), and CLI commands for workspaces, processes, and agents (ADR-022). M15 shows interactive processes in the TUI's main pane through an emulated screen (ADR-023) that can be typed into (ADR-024). M16 adds scrollback and one-line prompts (ADR-025). M17a moves processes and agents into a background daemon, one per configuration file (ADR-026, `internal/daemon`); the TUI and CLI are its clients. M18 makes the main pane a Workbench of up to four cells from preset layouts, kept per workspace in the task database (ADR-027). M19 adds opencode as a second agent provider (ADR-028, `internal/agent/opencode`). M20 adds task deletion, a multi-line prompt composer, task diffs, editor and Git tool suggestions, and one event file per agent (ADR-029). M21 resumes an agent's earlier conversations, whoever started them (ADR-030). M22 renames DevDock to Londok and moves its directories (ADR-032). M17b is deferred, and no milestone is planned after M22 yet: see Open items in `docs/ROADMAP.md`. Check `docs/ROADMAP.md` for milestone status rather than assuming later milestones exist.
 - Do not commit, push, or create remotes unless the user asks.
 
 ## Definition of done

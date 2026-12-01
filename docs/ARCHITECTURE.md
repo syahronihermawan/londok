@@ -2,7 +2,7 @@
 
 ## 1. Architectural style
 
-DevDock uses a **modular monolith** with explicit boundaries between domain logic, application use cases, presentation, and infrastructure.
+Londok uses a **modular monolith** with explicit boundaries between domain logic, application use cases, presentation, and infrastructure.
 
 It is a single local application, not a distributed system. Avoid microservices, plugin frameworks, and speculative abstractions until a concrete requirement exists.
 
@@ -34,10 +34,10 @@ The diagram shows dependency direction, not a requirement to create an interface
 
 ## 4. Package layout
 
-Current (M7):
+Current (M17a):
 
 ```text
-cmd/devdock/          entry point: signal-aware context, exit code
+cmd/londok/          entry point: signal-aware context, exit code
 internal/
   domain/             Project, Workspace, ProcessDefinition, Mode, name rules;
                       ProcessID, ProcessState, ProcessStatus, ProcessEvent, LogLine
@@ -45,48 +45,27 @@ internal/
   preflight/          launch checks shared by doctor and app (dirs, executables)
   app/                use cases (WorkspaceService with agents, TaskService, Orchestrator); Supervisor, AgentProvider, TaskStore, Git ports
   storage/
-    sqlite/           TaskStore on SQLite: migrations, tasks, history, agent sessions, worktrees
+    sqlite/           TaskStore on SQLite: migrations, tasks, history, agent sessions, worktrees,
+                      and the TUI's layouts (ADR-027)
   git/                Git CLI adapter for worktrees (never commits, merges, or pushes)
-  agent/              supported agent providers
+  agent/              registry of supported agent providers
     claude/           Claude Code adapter: flags, hook settings, event parsing
-  supervisor/         OS process and PTY supervision implementing app.Supervisor
+  supervisor/         OS process and PTY supervision implementing app.Supervisor;
+                      an x/vt emulator per interactive process keeps its screen
+  procstat/           per-process-group CPU and memory from /proc (Linux only)
+  detect/             process suggestions from package.json scripts and Makefile targets (reads files only)
   terminal/           terminal protocol for attach: mode tracking, detach key, raw proxy
-  tui/                Bubble Tea UI over app.WorkspaceService
+  daemon/             the daemon's socket protocol, server, client (implements app.Runtime and the
+                      TUI's service), lock, and run registry for crash recovery (ADR-026)
+  tui/                Bubble Tea UI over the daemon's client; the main pane is a Workbench of
+                      cells from preset layout trees (workbench.go, ADR-027)
   doctor/             environmental diagnostics
   cli/                Cobra commands; runs the TUI when started without arguments
 ```
 
-Ports are defined in the package that consumes them (`app.Supervisor`), not in a central `ports` package. The CLI wires `supervisor.New` into `app.NewWorkspaceService`; the TUI will do the same.
+Ports are defined in the package that consumes them (`app.Supervisor`, `app.Runtime`), not in a central `ports` package. The daemon (`londok daemon run`) wires the supervisor and providers into an `app.WorkspaceService` and serves it on a Unix socket; the TUI and CLI wire a `daemon.Client` into the task, orchestration, and project services and hand it to the TUI.
 
-Suggested eventual layout:
-
-```text
-cmd/devdock/
-internal/
-  app/
-    project/
-    workspace/
-    process/
-    agent/
-    task/
-  domain/
-  ports/
-  infrastructure/
-    process/
-    pty/
-    agent/
-      claude/
-    git/
-    storage/
-  config/
-  cli/
-  tui/
-docs/
-configs/
-.claude/rules/
-```
-
-Keep packages cohesive. The exact layout may be refined after implementation planning. Avoid empty packages created only to match this diagram.
+Ports stay in the consuming package; split packages only when one becomes hard to work in. Keep packages cohesive and avoid empty packages.
 
 ## 5. Domain boundaries
 
@@ -100,7 +79,7 @@ A logical grouping of process definitions and runtime process instances. It is n
 
 ### Process
 
-Represents an OS process launched by DevDock. It owns process lifecycle information such as PID, start time, exit code, and runtime state.
+Represents an OS process launched by Londok. It owns process lifecycle information such as PID, start time, exit code, and runtime state.
 
 ### Terminal session
 
@@ -133,7 +112,7 @@ type AgentProvider interface {
 }
 ```
 
-These are illustrative contracts, not a mandate to copy them verbatim. Refine signatures based on real lifecycle and streaming requirements. In particular, a long-running output stream may need a separate subscription interface and explicit close/cancellation semantics.
+These are illustrative contracts, not a mandate to copy them verbatim. As implemented, `app.AgentProvider` builds a launch (`Launch`, with an optional `Prepare` step), parses recorded events, and describes its options (`Info`) and risks; Claude Code (`internal/agent/claude`) and opencode (`internal/agent/opencode`) implement it (ADR-010, ADR-014, ADR-028). Refine signatures based on real lifecycle and streaming requirements. In particular, a long-running output stream may need a separate subscription interface and explicit close/cancellation semantics.
 
 Do not put `*exec.Cmd`, PTY file descriptors, or provider-specific SDK types in the domain model.
 
@@ -165,15 +144,15 @@ A PTY-backed interactive command differs from a normal process with captured pip
 
 Do not build a terminal emulator. Evaluate an established Go TUI/terminal rendering component and a maintained PTY library. The TUI must not block its event loop while waiting on PTY reads or process termination.
 
-Implemented approach (ADR-009): the TUI hands the whole terminal to an attach session via `tea.Exec`; `internal/terminal` proxies raw bytes to an `app.TerminalSession` and only tracks the mode-setting sequences needed to restore and reset the terminal.
+Implemented approach (ADR-009): the TUI hands the whole terminal to an attach session via `tea.Exec`; `internal/terminal` proxies raw bytes to an `app.TerminalSession` and only tracks the mode-setting sequences needed to restore and reset the terminal. Since ADR-023 the supervisor also feeds each interactive process's output to an established emulator library (`x/vt`), and the TUI shows that screen in its main pane without attaching; in typing mode it sends keys to the process (ADR-024).
 
 Treat PTY ownership and file-descriptor cleanup as explicit lifecycle concerns.
 
 ## 9. Agent integration
 
-Agent providers translate provider-specific commands, configuration, output, and events into DevDock's application-level model.
+Agent providers translate provider-specific commands, configuration, output, and events into Londok's application-level model.
 
-Start with Claude Code only. Keep provider-specific flags, JSON event schemas, and process details inside `infrastructure/agent/claude`.
+Start with Claude Code only. Keep provider-specific flags, JSON event schemas, and process details inside `internal/agent/claude`.
 
 Use documented structured/headless interfaces when available. Interactive terminal mode may be useful for direct user control, but it is not automatically a reliable machine-readable orchestration API.
 
@@ -195,7 +174,7 @@ Never automatically merge agent changes in the initial design. Never delete a wo
 
 Configuration is file-based initially. Runtime metadata persistence can be introduced when required for process/session recovery and task history.
 
-Runtime ownership is decided in ADR-005: in the MVP the TUI process owns its children, and a background supervisor daemon is the future direction. The M2 supervisor must be addressed by IDs through commands and events, without exposing `*os.Process`, `*exec.Cmd`, or PTY file descriptors to the application or TUI layers.
+Runtime ownership is decided in ADR-005: in the MVP the TUI process owned its children; since ADR-026 a background daemon, one per configuration file, owns them. The M2 supervisor must be addressed by IDs through commands and events, without exposing `*os.Process`, `*exec.Cmd`, or PTY file descriptors to the application or TUI layers.
 
 Before claiming detached processes survive an application crash or restart, design a reliable ownership and recovery mechanism. A PID file alone is not sufficient proof that a process is still the same managed child; account for PID reuse and stale metadata.
 

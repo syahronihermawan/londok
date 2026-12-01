@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 var ctx = context.Background()
@@ -76,7 +76,7 @@ func TestRepoAndRefs(t *testing.T) {
 	if b, err := g.CurrentBranch(ctx, repo); err != nil || b != "" {
 		t.Errorf("detached CurrentBranch = %q, %v", b, err)
 	}
-	if err := g.CheckBranchName(ctx, "devdock/T1-ok"); err != nil {
+	if err := g.CheckBranchName(ctx, "londok/T1-ok"); err != nil {
 		t.Error(err)
 	}
 	if err := g.CheckBranchName(ctx, "bad..name"); err == nil {
@@ -93,20 +93,20 @@ func TestWorktreeLifecycle(t *testing.T) {
 	wt := filepath.Join(filepath.Dir(repo), "repo.worktrees", "T1-x")
 	os.MkdirAll(filepath.Dir(wt), 0o755)
 
-	if ok, err := g.BranchExists(ctx, repo, "devdock/T1-x"); err != nil || ok {
+	if ok, err := g.BranchExists(ctx, repo, "londok/T1-x"); err != nil || ok {
 		t.Fatalf("BranchExists before = %v, %v", ok, err)
 	}
-	if err := g.AddWorktree(ctx, repo, wt, "devdock/T1-x", "main", true); err != nil {
+	if err := g.AddWorktree(ctx, repo, wt, "londok/T1-x", "main", true); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := g.BranchExists(ctx, repo, "devdock/T1-x"); !ok {
+	if ok, _ := g.BranchExists(ctx, repo, "londok/T1-x"); !ok {
 		t.Error("branch not created")
 	}
-	if err := g.AddWorktree(ctx, repo, wt+"-2", "devdock/T1-x", "main", true); err == nil {
+	if err := g.AddWorktree(ctx, repo, wt+"-2", "londok/T1-x", "main", true); err == nil {
 		t.Error("creating an existing branch succeeded")
 	}
 	branches, err := g.WorktreeBranches(ctx, repo)
-	if err != nil || branches[wt] != "devdock/T1-x" || branches[repo] != "main" {
+	if err != nil || branches[wt] != "londok/T1-x" || branches[repo] != "main" {
 		t.Errorf("WorktreeBranches = %v, %v", branches, err)
 	}
 
@@ -125,10 +125,10 @@ func TestWorktreeLifecycle(t *testing.T) {
 	}
 	sh(t, wt, "add", ".")
 	sh(t, wt, "commit", "-q", "-m", "work")
-	if n, err := g.CommitsAhead(ctx, repo, "main", "devdock/T1-x"); err != nil || n != 1 {
+	if n, err := g.CommitsAhead(ctx, repo, "main", "londok/T1-x"); err != nil || n != 1 {
 		t.Errorf("CommitsAhead = %d, %v", n, err)
 	}
-	if stat, err := g.DiffStat(ctx, repo, "main", "devdock/T1-x"); err != nil || stat == "" {
+	if stat, err := g.DiffStat(ctx, repo, "main", "londok/T1-x"); err != nil || stat == "" {
 		t.Errorf("DiffStat = %q, %v", stat, err)
 	}
 	if changes, _ := g.Changes(ctx, wt); len(changes) != 0 {
@@ -142,11 +142,11 @@ func TestWorktreeLifecycle(t *testing.T) {
 		t.Error("worktree directory still exists")
 	}
 	// The branch survives removal and refuses deletion while unmerged.
-	if err := g.DeleteMergedBranch(ctx, repo, "devdock/T1-x"); err == nil {
+	if err := g.DeleteMergedBranch(ctx, repo, "londok/T1-x"); err == nil {
 		t.Error("deleted an unmerged branch")
 	}
 	// It can be checked out again in a new worktree.
-	if err := g.AddWorktree(ctx, repo, wt, "devdock/T1-x", "", false); err != nil {
+	if err := g.AddWorktree(ctx, repo, wt, "londok/T1-x", "", false); err != nil {
 		t.Fatal(err)
 	}
 	// A directory deleted by hand is cleaned up by prune.
@@ -157,8 +157,8 @@ func TestWorktreeLifecycle(t *testing.T) {
 	if branches, _ := g.WorktreeBranches(ctx, repo); len(branches) != 1 {
 		t.Errorf("after prune: %v", branches)
 	}
-	sh(t, repo, "merge", "-q", "--no-ff", "-m", "merge", "devdock/T1-x")
-	if err := g.DeleteMergedBranch(ctx, repo, "devdock/T1-x"); err != nil {
+	sh(t, repo, "merge", "-q", "--no-ff", "-m", "merge", "londok/T1-x")
+	if err := g.DeleteMergedBranch(ctx, repo, "londok/T1-x"); err != nil {
 		t.Errorf("deleting a merged branch: %v", err)
 	}
 }
@@ -171,5 +171,39 @@ func TestErrorMessage(t *testing.T) {
 	}
 	if got := err.Error(); !strings.Contains(got, "git rev-parse HEAD:") {
 		t.Errorf("error = %q", got)
+	}
+}
+
+func TestDiff(t *testing.T) {
+	repo := newRepo(t)
+	g := Git{}
+	wt := filepath.Join(filepath.Dir(repo), "repo.worktrees", "T1-x")
+	os.MkdirAll(filepath.Dir(wt), 0o755)
+	if err := g.AddWorktree(ctx, repo, wt, "londok/T1-x", "main", true); err != nil {
+		t.Fatal(err)
+	}
+	// A textconv driver from the repository's attributes must not run.
+	marker := filepath.Join(t.TempDir(), "ran")
+	sh(t, wt, "config", "diff.evil.textconv", "touch "+marker+"; cat")
+	os.WriteFile(filepath.Join(wt, ".gitattributes"), []byte("* diff=evil\n"), 0o644)
+	os.WriteFile(filepath.Join(wt, "README"), []byte("committed\n"), 0o644)
+	sh(t, wt, "add", ".")
+	sh(t, wt, "commit", "-q", "-m", "work")
+	os.WriteFile(filepath.Join(wt, "README"), []byte("committed\nnot yet\n"), 0o644)
+
+	patch, cut, err := g.Diff(ctx, repo, "main", "londok/T1-x", 1<<20)
+	if err != nil || cut || !strings.Contains(patch, "+committed") || strings.Contains(patch, "not yet") {
+		t.Errorf("Diff = %q, %v, %v", patch, cut, err)
+	}
+	patch, cut, err = g.WorktreeDiff(ctx, wt, 1<<20)
+	if err != nil || cut || !strings.Contains(patch, "+not yet") || strings.Contains(patch, "+committed") {
+		t.Errorf("WorktreeDiff = %q, %v, %v", patch, cut, err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Error("showing a diff ran the repository's textconv driver")
+	}
+	patch, cut, err = g.Diff(ctx, repo, "main", "londok/T1-x", 10)
+	if err != nil || !cut || len(patch) != 10 {
+		t.Errorf("limited Diff = %q, %v, %v", patch, cut, err)
 	}
 }

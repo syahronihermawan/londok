@@ -14,16 +14,23 @@ type AgentDefinition struct {
 	// ModeHeadless (one prompt, no terminal, permissions decided in advance).
 	Mode Mode
 	// WorkingDir is an absolute, cleaned path, like a process's.
-	WorkingDir     string
+	WorkingDir string
+	// Env holds overrides applied on top of the inherited environment, such
+	// as CLAUDE_CONFIG_DIR for a second account. Variables the provider sets
+	// itself cannot be overridden.
+	Env            map[string]string
 	Model          string
 	PermissionMode string
 	AllowedTools   []string
+	// ProviderAgent names one of the provider's own agents to run as, for
+	// providers that have them; empty means the provider's default.
+	ProviderAgent string
 	// MaxBudgetUSD caps the spend of a headless session; zero means none.
 	MaxBudgetUSD float64
 	AutoStart    bool
 }
 
-// AgentID identifies one session of an agent definition while DevDock runs,
+// AgentID identifies one session of an agent definition while Londok runs,
 // in the form "project/workspace/agent#run". It equals the ID of the process
 // running the session.
 type AgentID string
@@ -49,7 +56,7 @@ const (
 	AgentFailed AgentState = "failed"
 	// AgentStopped: the session ended, normally or because it was stopped.
 	AgentStopped AgentState = "stopped"
-	// AgentUnknown: DevDock has no reliable signal about the agent's state.
+	// AgentUnknown: Londok has no reliable signal about the agent's state.
 	AgentUnknown AgentState = "unknown"
 )
 
@@ -63,10 +70,13 @@ func (s AgentState) Terminal() bool {
 type AgentEventKind string
 
 const (
-	AgentEventSessionStarted     AgentEventKind = "session_started"
-	AgentEventPromptSubmitted    AgentEventKind = "prompt_submitted"
-	AgentEventToolStarted        AgentEventKind = "tool_started"
-	AgentEventToolFinished       AgentEventKind = "tool_finished"
+	AgentEventSessionStarted  AgentEventKind = "session_started"
+	AgentEventPromptSubmitted AgentEventKind = "prompt_submitted"
+	AgentEventToolStarted     AgentEventKind = "tool_started"
+	AgentEventToolFinished    AgentEventKind = "tool_finished"
+	// AgentEventWorking reports that the agent is processing, without a
+	// more specific event such as a tool starting.
+	AgentEventWorking            AgentEventKind = "working"
 	AgentEventPermissionRequired AgentEventKind = "permission_required"
 	AgentEventTurnFinished       AgentEventKind = "turn_finished"
 	// AgentEventIdle reports that the agent has been waiting for a prompt.
@@ -88,6 +98,9 @@ type AgentEvent struct {
 	Subagent bool
 	// Tool names the tool involved, if any.
 	Tool string
+	// Target is what the tool acts on, such as a command or a file, when
+	// the provider says; it is shown, never interpreted.
+	Target string
 	// Detail is short, provider-supplied context such as an end reason.
 	Detail string
 }
@@ -102,7 +115,7 @@ func NextAgentState(cur AgentState, ev AgentEvent) AgentState {
 	switch ev.Kind {
 	case AgentEventSessionStarted, AgentEventTurnFinished, AgentEventIdle:
 		return AgentIdle
-	case AgentEventPromptSubmitted, AgentEventToolStarted, AgentEventToolFinished:
+	case AgentEventPromptSubmitted, AgentEventToolStarted, AgentEventToolFinished, AgentEventWorking:
 		return AgentWorking
 	case AgentEventPermissionRequired:
 		return AgentWaitingForInput

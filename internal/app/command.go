@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // SplitCommand splits a command line into words the way a shell would quote
@@ -105,7 +105,7 @@ func quoteWord(w string) string {
 }
 
 // shellSyntax lists text that means something to a shell but is passed on
-// literally by DevDock.
+// literally by Londok.
 var shellSyntax = []struct{ text, meaning string }{
 	{"&&", "&& (run the next command)"},
 	{"||", "|| (run on failure)"},
@@ -119,7 +119,7 @@ var shellSyntax = []struct{ text, meaning string }{
 	{"~", "~ (home directory)"},
 }
 
-// ShellFeatures names the shell syntax in a command's words, which DevDock
+// ShellFeatures names the shell syntax in a command's words, which Londok
 // passes to the program literally. A command that needs it can run a shell
 // explicitly: bash -c "...".
 func ShellFeatures(words []string) []string {

@@ -1,4 +1,4 @@
-// Package supervisor starts and supervises OS processes for DevDock. It is
+// Package supervisor starts and supervises OS processes for Londok. It is
 // the only package that holds *exec.Cmd and *os.Process values; callers see
 // plain data addressed by domain.ProcessID (see app.Supervisor).
 //
@@ -9,7 +9,7 @@
 // that move to another process group or session (setsid, daemonizing) escape
 // this cleanup.
 //
-// Processes live only as long as the DevDock process that owns them (ADR-005).
+// Processes live only as long as the Londok process that owns them (ADR-005).
 package supervisor
 
 import (
@@ -26,9 +26,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
-	"github.com/helloEmsah/devdock/internal/terminal"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Defaults for Options. They are constants in the MVP (ADR-008).
@@ -176,7 +175,7 @@ func (s *Supervisor) Start(ctx context.Context, spec app.LaunchSpec) (domain.Pro
 	}
 	if spec.Mode == domain.ModeInteractive {
 		p.stopSignal = syscall.SIGHUP
-		p.term = &ptyState{modes: terminal.NewModeTracker()}
+		p.term = newPTYState(spec.TerminalSize)
 	}
 	s.procs[id] = p
 	s.order = append(s.order, id)
@@ -201,14 +200,23 @@ func (s *Supervisor) Start(ctx context.Context, spec app.LaunchSpec) (domain.Pro
 	stderr := newLineWriter(s.opts.MaxLineBytes, func(text string) { s.output(p, domain.StreamStderr, text) })
 	cmd := exec.Command(spec.Executable, spec.Args...)
 	cmd.Dir = spec.Dir
-	cmd.Env = mergeEnv(os.Environ(), spec.Env)
+	env := os.Environ()
+	if p.term != nil {
+		// The program talks to Londok's emulator, an xterm with 24-bit
+		// color, not to the terminal Londok was started in; the definition
+		// may still set these.
+		env = mergeEnv(env, ptyEnv)
+	}
+	cmd.Env = mergeEnv(env, spec.Env)
+	if spec.Dir != "" {
+		// PWD is inherited from Londok, which runs in another directory
+		// (the daemon in "/"). Some programs, such as opencode, trust it over
+		// their real working directory, so it must name spec.Dir.
+		cmd.Env = mergeEnv(cmd.Env, map[string]string{"PWD": spec.Dir})
+	}
 	var startErr error
 	if p.term != nil {
-		size := spec.TerminalSize
-		if !size.Valid() {
-			size = domain.DefaultTerminalSize
-		}
-		p.term.master, startErr = startPTY(cmd, size)
+		p.term.master, startErr = startPTY(cmd, p.term.size)
 	} else {
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
@@ -237,6 +245,7 @@ func (s *Supervisor) Start(ctx context.Context, spec app.LaunchSpec) (domain.Pro
 	if p.term != nil {
 		// PTY output has a single stream; it is logged as stdout.
 		readerDone := make(chan struct{})
+		go p.term.answer()
 		go s.readPTY(p, stdout, readerDone)
 		go s.monitorPTY(p, readerDone)
 	} else {

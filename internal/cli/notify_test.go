@@ -19,7 +19,7 @@ func TestDesktopNotifier(t *testing.T) {
 	if err := n.Notify(context.Background(), title, body); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(got, "|") != "/usr/bin/notify-send|--app-name=DevDock|--|"+title+"|"+body {
+	if strings.Join(got, "|") != "/usr/bin/notify-send|--app-name=Londok|--|"+title+"|"+body {
 		t.Errorf("linux = %q", got)
 	}
 	n.goos = "darwin"

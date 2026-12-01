@@ -7,8 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/helloEmsah/devdock/internal/config"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/config"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 func fakeLookPath(found map[string]string) func(string) (string, error) {
@@ -212,5 +213,36 @@ func TestHeadlessBudgetWarning(t *testing.T) {
 		if r.Check == "agent app/dev/capped: budget" {
 			t.Errorf("capped agent warned: %+v", r)
 		}
+	}
+}
+
+func TestProviderAgentChecks(t *testing.T) {
+	dir := t.TempDir()
+	agent := func(name, providerAgent string, mode domain.Mode) domain.AgentDefinition {
+		return domain.AgentDefinition{Name: name, Provider: "opencode", Mode: mode, WorkingDir: dir, Model: "a/b", ProviderAgent: providerAgent}
+	}
+	cfg := &config.Config{Path: "/c.yaml", Version: 1, Projects: []domain.Project{{Name: "app", RootPath: dir,
+		Workspaces: []domain.Workspace{{Name: "dev", Agents: []domain.AgentDefinition{
+			agent("a", "", domain.ModeInteractive), agent("b", "plna", domain.ModeInteractive), agent("c", "plan", domain.ModeHeadless)}}}}}}
+	c := New()
+	c.GOOS, c.LookPath = "linux", fakeLookPath(map[string]string{"opencode": "/usr/bin/opencode"})
+	c.Version = func(string) (string, error) { return "1.18.29", nil }
+	var listedWith string
+	c.ProviderAgents = func(_ app.ProviderAgentLister, exe string, _ domain.AgentDefinition) ([]string, error) {
+		listedWith = exe
+		return []string{"build", "plan"}, nil
+	}
+	results := c.Run(cfg, nil)
+	if r := find(t, results, "agent app/dev/a: opencode"); r.Status != OK {
+		t.Errorf("version: %s %q", r.Status, r.Detail)
+	}
+	if r := find(t, results, "agent app/dev/a: provider_agent"); r.Status != OK || r.Detail != "build" || listedWith != "/usr/bin/opencode" {
+		t.Errorf("default agent: %s %q (listed with %q)", r.Status, r.Detail, listedWith)
+	}
+	if r := find(t, results, "agent app/dev/b: provider_agent"); r.Status != Fail || !strings.Contains(r.Detail, `"plna" is not one of the opencode agents`) {
+		t.Errorf("unknown agent: %s %q", r.Status, r.Detail)
+	}
+	if r := find(t, results, "agent app/dev/c: budget"); r.Status != Warn || r.Detail != "opencode cannot cap a headless run's spend" {
+		t.Errorf("budget: %s %q", r.Status, r.Detail)
 	}
 }

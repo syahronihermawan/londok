@@ -1,7 +1,7 @@
 // Package sqlite stores tasks, task history, and agent session records in a
 // SQLite database, implementing app.TaskStore.
 //
-// It uses modernc.org/sqlite, a pure-Go SQLite, so DevDock needs no C
+// It uses modernc.org/sqlite, a pure-Go SQLite, so Londok needs no C
 // toolchain. The database runs in WAL mode with a busy timeout so the CLI and
 // the TUI can use it at the same time.
 package sqlite
@@ -18,8 +18,8 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // migrations are applied in order; the database records how many ran.
@@ -97,6 +97,15 @@ var migrations = []string{
 		depends_on INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
 		PRIMARY KEY (task_id, depends_on)
 	);`,
+	// 4: the TUI's Workbench layout per workspace (ADR-027). The document is
+	// the TUI's, versioned on its own; this table only keeps it.
+	`CREATE TABLE ui_layouts (
+		project    TEXT NOT NULL,
+		workspace  TEXT NOT NULL,
+		document   TEXT NOT NULL,
+		updated_at INTEGER NOT NULL, -- Unix nanoseconds, of the change saved
+		PRIMARY KEY (project, workspace)
+	);`,
 }
 
 // Store implements app.TaskStore.
@@ -107,7 +116,7 @@ type Store struct {
 var _ app.TaskStore = (*Store)(nil)
 
 // Open opens (creating if needed) the database at path and applies pending
-// migrations. A database written by a newer DevDock is refused.
+// migrations. A database written by a newer Londok is refused.
 func Open(ctx context.Context, path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
@@ -147,7 +156,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	if version > len(migrations) {
-		return fmt.Errorf("database schema version %d is newer than this DevDock supports (%d)", version, len(migrations))
+		return fmt.Errorf("database schema version %d is newer than this Londok supports (%d)", version, len(migrations))
 	}
 	for i := version; i < len(migrations); i++ {
 		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
@@ -523,4 +532,83 @@ func (s *Store) SetDependency(ctx context.Context, task, on domain.TaskID, add b
 		return err
 	}
 	return tx.Commit()
+}
+
+// DeleteTask removes a task, its criteria, history, worktree records, and
+// its own dependencies (by cascade), unless it changed or something refers
+// to it; the checks run in the same statement as the delete.
+func (s *Store) DeleteTask(ctx context.Context, id domain.TaskID, version int) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM tasks WHERE id = ? AND version = ?
+		AND NOT EXISTS (SELECT 1 FROM agent_sessions WHERE task_id = ?)
+		AND NOT EXISTS (SELECT 1 FROM worktrees WHERE task_id = ?)
+		AND NOT EXISTS (SELECT 1 FROM task_dependencies WHERE depends_on = ?)`, id, version, id, id, id)
+	if err != nil {
+		return fmt.Errorf("delete task: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		if _, err := s.Task(ctx, id); err != nil {
+			return err
+		}
+		return fmt.Errorf("%s: %w", id, app.ErrConflict)
+	}
+	return nil
+}
+
+// Layouts returns every workspace's layout document.
+func (s *Store) Layouts(ctx context.Context) ([]app.Layout, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT project, workspace, document FROM ui_layouts`)
+	if err != nil {
+		return nil, fmt.Errorf("read layouts: %w", err)
+	}
+	defer rows.Close()
+	var list []app.Layout
+	for rows.Next() {
+		var l app.Layout
+		if err := rows.Scan(&l.Project, &l.Workspace, &l.Document); err != nil {
+			return nil, fmt.Errorf("read layouts: %w", err)
+		}
+		list = append(list, l)
+	}
+	return list, rows.Err()
+}
+
+// SaveLayout inserts or replaces a workspace's layout document, unless a
+// newer change is saved already (two TUIs, or a save that was still going on
+// when the TUI quit).
+func (s *Store) SaveLayout(ctx context.Context, l app.Layout) error {
+	at := l.ChangedAt
+	if at.IsZero() {
+		at = time.Now()
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO ui_layouts (project, workspace, document, updated_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT (project, workspace) DO UPDATE SET document = excluded.document, updated_at = excluded.updated_at
+		WHERE excluded.updated_at >= ui_layouts.updated_at`,
+		l.Project, l.Workspace, l.Document, at.UnixNano())
+	if err != nil {
+		return fmt.Errorf("save layout: %w", err)
+	}
+	return nil
+}
+
+// DeleteLayouts removes a workspace's layout, or every one of a project's
+// when workspace is empty.
+func (s *Store) DeleteLayouts(ctx context.Context, project, workspace string) error {
+	q, args := `DELETE FROM ui_layouts WHERE project = ?`, []any{project}
+	if workspace != "" {
+		q, args = q+` AND workspace = ?`, append(args, workspace)
+	}
+	if _, err := s.db.ExecContext(ctx, q, args...); err != nil {
+		return fmt.Errorf("delete layouts: %w", err)
+	}
+	return nil
+}
+
+// RenameLayouts moves a project's layouts to its new name.
+func (s *Store) RenameLayouts(ctx context.Context, from, to string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE ui_layouts SET project = ? WHERE project = ?`, to, from); err != nil {
+		return fmt.Errorf("rename layouts: %w", err)
+	}
+	return nil
 }

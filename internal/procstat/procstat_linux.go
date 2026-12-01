@@ -10,14 +10,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // clockTicks is USER_HZ, the unit of CPU times in /proc. It is 100 on every
 // Linux platform Go supports.
 const clockTicks = 100
 
-// Sampler measures process groups. DevDock starts every process as the
+// Sampler measures process groups. Londok starts every process as the
 // leader of its own group, so a group's ID is its leader's PID, and the
 // group includes the children it starts (a dev server under npm, say).
 type Sampler struct {

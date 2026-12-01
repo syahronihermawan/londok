@@ -10,8 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 func TestRuntimeInRows(t *testing.T) {
@@ -71,7 +71,7 @@ func TestStartAsksForDependencies(t *testing.T) {
 		t.Fatalf("no question:\n%s", view)
 	}
 	run(t, m, press(m, char('y')))
-	if got := svc.called(); got != "start app/dev/web 120x40 with dependencies" {
+	if got := svc.called(); got != "start app/dev/web 80x36 with dependencies" {
 		t.Errorf("calls = %q", got)
 	}
 }
@@ -85,7 +85,7 @@ func TestGaveUpNotifies(t *testing.T) {
 	svc.runtime["app/dev/web"] = domain.ProcessRuntime{GaveUp: true, Restarts: 5, Reason: "exited with code 1; gave up after 5 restarts in 10m0s"}
 	collect(m.refreshRuntime())
 	collect(m.refreshRuntime()) // once only
-	if len(n.got) != 1 || n.got[0] != "DevDock: web keeps failing: app/dev/web: exited with code 1; gave up after 5 restarts in 10m0s" {
+	if len(n.got) != 1 || n.got[0] != "Londok: web keeps failing: app/dev/web: exited with code 1; gave up after 5 restarts in 10m0s" {
 		t.Errorf("notified = %v", n.got)
 	}
 	// A crash of a process that restarts only rings the bell.

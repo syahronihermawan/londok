@@ -12,8 +12,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // fakeEditor records task edits made through the form.
@@ -232,5 +232,22 @@ func TestFormFitsTerminal(t *testing.T) {
 				t.Errorf("%dx%d: line %d is %d wide", size[0], size[1], i, w)
 			}
 		}
+	}
+}
+
+// The field in focus is explained: criteria are conditions for done.
+func TestTaskFormHints(t *testing.T) {
+	m, _ := editorModel(t)
+	press(m, char('n'))
+	m.form.focus = fieldCriteria
+	view := ansi.Strip(m.render())
+	for _, want := range []string{"conditions for done", "not questions for the agent", "run:test Tests pass"} {
+		if !strings.Contains(strings.Join(strings.Fields(view), " "), want) {
+			t.Errorf("criteria hint missing %q:\n%s", want, view)
+		}
+	}
+	m.form.focus = fieldDescription
+	if view := ansi.Strip(m.render()); !strings.Contains(view, "Say the goal") || strings.Contains(view, "conditions for done") {
+		t.Errorf("description hint:\n%s", view)
 	}
 }

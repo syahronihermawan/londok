@@ -5,6 +5,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // Mouse support: clicks select rows, panes, and tabs; a second click on the
@@ -20,7 +22,7 @@ type lastClick struct {
 }
 
 func (m *model) handleMouse(msg tea.Msg) tea.Cmd {
-	if m.quit != quitNone || m.cform != nil || m.form != nil || m.confirm != nil || m.menu != nil || m.searching {
+	if m.quit != quitNone || m.cform != nil || m.form != nil || m.confirm != nil || m.menu != nil || m.resume != nil || m.searching || m.prompting {
 		return nil
 	}
 	if m.popup != nil {
@@ -29,12 +31,42 @@ func (m *model) handleMouse(msg tea.Msg) tea.Cmd {
 		}
 		return nil
 	}
+	if wheel, ok := msg.(tea.MouseWheelMsg); ok && m.view == viewWorkspaces {
+		// The wheel acts on the cell under the pointer.
+		if i, _, inCell := m.cellAt(wheel.X, wheel.Y); inCell && i != m.bench().focus {
+			// The wheel moves the focus only to a cell that shows
+			// something, and not while typing.
+			if m.typing != "" || m.bench().cells[i].entry.Name == "" {
+				return nil
+			}
+			m.focusCell(i)
+		}
+		if cmd, ok := m.wheelToScreen(wheel); ok {
+			return cmd
+		}
+	}
+	if m.typing != "" {
+		// A click outside the cell typed into leaves typing and acts as
+		// usual; inside it, nothing. A wheel the program did not ask for
+		// scrolls its scrollback, if it has one.
+		if wheel, ok := msg.(tea.MouseWheelMsg); ok {
+			if m.inFocusedCell(wheel.X, wheel.Y) {
+				m.scrollScreen(map[bool]int{true: 3, false: -3}[wheel.Button == tea.MouseWheelUp])
+			}
+			return nil
+		}
+		click, ok := msg.(tea.MouseClickMsg)
+		if !ok || m.inFocusedCell(click.X, click.Y) {
+			return nil
+		}
+		m.stopTyping()
+	}
 	switch msg := msg.(type) {
 	case tea.MouseClickMsg:
 		if msg.Button != tea.MouseLeft {
 			return nil
 		}
-		if msg.Y == 0 {
+		if msg.Y == 0 && !(m.view == viewWorkspaces && m.zoom) {
 			return m.clickHeader(msg.X)
 		}
 		switch m.view {
@@ -140,13 +172,17 @@ func (m *model) leftPaneAt(y int, g geometry) (int, int, bool) {
 
 func (m *model) clickWorkspaces(x, y int) tea.Cmd {
 	g := m.geometry()
-	if y < 1 || y >= 1+g.bodyH {
+	if area := m.mainArea(); y < area.y || y >= area.y+area.h {
 		return nil
 	}
-	if m.zoom || x >= g.leftW {
-		if y == 1 {
-			m.clickMainTabs(x-g.leftW, g.mainW)
+	if i, r, ok := m.cellAt(x, y); ok {
+		m.focusCell(i)
+		if y == r.y && !m.zoom {
+			m.clickMainTabs(x-r.x, r.w)
+			return nil
 		}
+		// A click on a running interactive process's screen types into it.
+		m.startTyping()
 		return nil
 	}
 	p, line, ok := m.leftPaneAt(y, g)
@@ -175,10 +211,10 @@ func (m *model) clickWorkspaces(x, y int) tea.Cmd {
 			m.wsCursor = r
 			m.collapse(false)
 			return nil
-		} else {
-			m.wsCursor, m.procCursor, m.agentCursor = r, 0, 0
+		} else if r != m.wsCursor {
+			m.wsCursor = r
+			m.workspaceChanged()
 		}
-		m.loadLogs()
 	case paneProcesses, paneAgents:
 		if !rowOK {
 			return nil
@@ -210,6 +246,48 @@ func (m *model) clickWorkspaces(x, y int) tea.Cmd {
 	return nil
 }
 
+// wheelToScreen sends the wheel to the process whose screen is under the
+// pointer, if it asked for mouse events, whether or not keys are typed
+// into it: as in a terminal, the program scrolls its own view (Claude Code
+// its conversation). A program that did not ask gets nothing, and the
+// wheel scrolls Londok's output instead.
+func (m *model) wheelToScreen(msg tea.MouseWheelMsg) (tea.Cmd, bool) {
+	if m.view != viewWorkspaces || (msg.Button != tea.MouseWheelUp && msg.Button != tea.MouseWheelDown) {
+		return nil, false
+	}
+	st, ok := m.screenProcess()
+	if !ok || st.State != domain.StateRunning || m.cell().screen == nil || m.cell().screenID != st.ID {
+		return nil, false
+	}
+	x, y, ok := m.screenCell(msg.X, msg.Y)
+	if !ok {
+		return nil, false
+	}
+	b := encodeWheel(msg.Button == tea.MouseWheelUp, x, y, m.cell().screen.Input)
+	if b == nil || m.svc.WriteTerminal(st.ID, b) != nil {
+		return nil, false
+	}
+	return tea.Tick(typedRefresh, func(time.Time) tea.Msg { return typeRefreshMsg{} }), true
+}
+
+// screenCell returns the terminal cell of the focused cell's screen at a
+// screen position.
+func (m *model) screenCell(x, y int) (int, int, bool) {
+	r := m.inside(m.focusedRect())
+	cx, cy := x-r.x, y-r.y
+	if cx < 0 || cy < 0 || cx >= r.w || cy >= r.h {
+		return 0, 0, false
+	}
+	return cx, cy, true
+}
+
+// inFocusedCell reports whether a screen position is inside the focused
+// cell of the Workspaces view, below its top border if it has one.
+func (m *model) inFocusedCell(x, y int) bool {
+	r := m.focusedRect()
+	return m.view == viewWorkspaces && r.contains(x, y) && (m.zoom || y > r.y)
+}
+
 // clickMainTabs switches between Output and Info when their tab, at the
 // right of the main pane's top border, is clicked. x is relative to the
 // main pane.
@@ -220,16 +298,18 @@ func (m *model) clickMainTabs(x, w int) {
 	end := w - 2
 	switch {
 	case x >= end-info && x < end:
-		m.showInfo = true
+		m.cell().showInfo = true
 	case x >= end-info-output && x < end-info:
-		m.showInfo = false
+		m.cell().showInfo = false
 	}
 }
 
 func (m *model) wheelWorkspaces(x, y int, delta int) tea.Cmd {
 	g := m.geometry()
 	if m.zoom || x >= g.leftW {
-		m.scrollLogs(-3 * delta)
+		if !m.scrollScreen(-3 * delta) {
+			m.scrollLogs(-3 * delta)
+		}
 		return nil
 	}
 	p, _, ok := m.leftPaneAt(y, g)

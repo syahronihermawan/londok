@@ -8,8 +8,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 var ctrlS = tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
@@ -55,6 +55,25 @@ func TestAddWorkspaceForm(t *testing.T) {
 	}
 	if row, _ := m.selectedRow(); row.project.Name != "app" || row.workspace.Name != "ci" {
 		t.Errorf("selected %s/%s", row.project.Name, row.workspace.Name)
+	}
+}
+
+// Installed tools are offered, checked; unchecking one leaves it out.
+func TestAddWorkspaceFormTools(t *testing.T) {
+	m, pm := projectModel(t)
+	pm.tools = []string{"nvim", "lazygit"}
+	press(m, char('n'), char('w'))
+	view := ansi.Strip(m.render())
+	for _, want := range []string{"nvim", "lazygit", "Installed tools are added as interactive processes"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("form missing %q:\n%s", want, view)
+		}
+	}
+	typeInto(m, "review")
+	press(m, keyTab, keyTab, keyTab, keyFor("right")) // lazygit: no
+	saveForm(t, m)
+	if got := strings.Join(pm.calls, ";"); got != "add workspace app/review agent=true shell=zsh tools=nvim" {
+		t.Errorf("calls = %q", got)
 	}
 }
 
@@ -144,7 +163,7 @@ func TestEditProcess(t *testing.T) {
 	press(m, keyTab) // web
 	openForm(t, m, press(m, char('e')))
 	view := ansi.Strip(m.render())
-	for _, want := range []string{"Edit process web in app/dev", "pnpm run dev", "web", "A=1", "yes", "comments inside it are dropped", "Color       no"} {
+	for _, want := range []string{"Edit process web in app/dev", "pnpm run dev", "web", "A=1", "yes", "comments inside it are dropped", "Color          no"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("edit form missing %q:\n%s", want, view)
 		}

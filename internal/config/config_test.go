@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 func fakeHome() (string, error) { return "/home/test", nil }
@@ -616,6 +616,49 @@ func TestParseReadinessAndRestart(t *testing.T) {
 	} {
 		if err := cfg(tc.procs); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestParseOpencodeAgents(t *testing.T) {
+	cfg, err := Parse("t.yaml", []byte(`version: 1
+projects:
+  - name: app
+    path: /srv/app
+    workspaces:
+      - name: dev
+        agents:
+          - name: oc
+            provider: opencode
+            model: opencode/free
+`), fakeHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := cfg.Projects[0].Workspaces[0].Agents[0]; a.PermissionMode != "ask" || a.ProviderAgent != "" {
+		t.Errorf("agent = %+v", a)
+	}
+	_, err = Parse("t.yaml", []byte(`version: 1
+projects:
+  - name: app
+    path: /srv/app
+    workspaces:
+      - name: dev
+        agents:
+          - name: a
+            provider: opencode
+          - name: b
+            provider: opencode
+            model: x/y
+            mode: headless
+            max_budget_usd: 1
+          - name: c
+            provider: claude
+            provider_agent: plan
+`), fakeHome)
+	for _, want := range []string{"agents[0]: model is required for opencode", "agents[1]: max_budget_usd is not supported by opencode", "agents[2]: provider_agent is not supported by claude"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in %v", want, err)
 		}
 	}
 }

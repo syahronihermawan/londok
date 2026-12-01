@@ -4,8 +4,9 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // RunItem is one task in a run plan.
@@ -13,7 +14,7 @@ type RunItem struct {
 	Task      domain.Task
 	Readiness domain.Readiness
 	Reason    string
-	// Agent is the task's latest agent session in this DevDock, if any.
+	// Agent is the task's latest agent session in this Londok, if any.
 	Agent *domain.AgentStatus
 	// Warnings point out problems that do not stop the task, such as a
 	// completed dependency whose branch is not merged.
@@ -24,7 +25,7 @@ type RunItem struct {
 type RunPlan struct {
 	// Items are in dependency order.
 	Items []RunItem
-	// Running counts agent sessions running in this DevDock, including
+	// Running counts agent sessions running in this Londok, including
 	// ones started by hand; all of them count against Max.
 	Running int
 	Max     int
@@ -48,7 +49,7 @@ func (p RunPlan) Count(r domain.Readiness) int {
 // work, never retries a failed start or session, and never merges.
 type Orchestrator struct {
 	tasks *TaskService
-	ws    *WorkspaceService
+	ws    Runtime
 	max   int
 
 	mu       sync.Mutex // serializes Step
@@ -60,7 +61,7 @@ type Orchestrator struct {
 }
 
 // NewOrchestrator returns an orchestrator allowing max concurrent agents.
-func NewOrchestrator(tasks *TaskService, ws *WorkspaceService, max int) *Orchestrator {
+func NewOrchestrator(tasks *TaskService, ws Runtime, max int) *Orchestrator {
 	return &Orchestrator{tasks: tasks, ws: ws, max: max, startErr: map[domain.TaskID]string{}, verified: map[domain.AgentID]bool{}}
 }
 
@@ -153,7 +154,7 @@ func (o *Orchestrator) Plan(ctx context.Context) (RunPlan, error) {
 	return plan, nil
 }
 
-// situation combines this DevDock's sessions with the recorded ones, so a
+// situation combines this Londok's sessions with the recorded ones, so a
 // task whose session ended before a restart is not started again.
 func (o *Orchestrator) situation(ctx context.Context, t domain.Task, latest map[domain.TaskID]domain.AgentStatus) (domain.TaskSituation, *domain.AgentStatus, error) {
 	var s domain.TaskSituation
@@ -172,7 +173,7 @@ func (o *Orchestrator) situation(ctx context.Context, t domain.Task, latest map[
 		return s, nil, err
 	}
 	for _, r := range sessions {
-		// A recorded session that is not finished belonged to a DevDock
+		// A recorded session that is not finished belonged to a Londok
 		// that exited; it ended with it.
 		s.SessionEnded = true
 		s.SessionFailed = r.State == domain.AgentFailed
@@ -244,7 +245,9 @@ func (o *Orchestrator) start(ctx context.Context, id domain.TaskID, size domain.
 }
 
 // verifyEnded runs, once per session, the process criteria of a task whose
-// agent session has ended. Results are evidence only.
+// agent session has ended. Results are evidence only. A criterion already
+// run after the session ended is not run again: the daemon remembers ended
+// sessions, so another orchestrator (a TUI opened later) sees them too.
 func (o *Orchestrator) verifyEnded(ctx context.Context, plan RunPlan) {
 	for _, it := range plan.Items {
 		a := it.Agent
@@ -254,7 +257,7 @@ func (o *Orchestrator) verifyEnded(ctx context.Context, plan RunPlan) {
 		o.verified[a.ID] = true
 		var criteria []int
 		for i, c := range it.Task.Criteria {
-			if c.Process != "" {
+			if c.Process != "" && !verifiedSince(c, a.FinishedAt) {
 				criteria = append(criteria, i+1)
 			}
 		}
@@ -271,4 +274,9 @@ func (o *Orchestrator) verifyEnded(ctx context.Context, plan RunPlan) {
 			}
 		}()
 	}
+}
+
+// verifiedSince reports whether a criterion's process ran after t.
+func verifiedSince(c domain.Criterion, t time.Time) bool {
+	return !t.IsZero() && c.LastRun != nil && c.LastRun.At.After(t)
 }

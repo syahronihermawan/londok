@@ -18,13 +18,13 @@ import (
 
 	"github.com/charmbracelet/x/term"
 
-	"github.com/helloEmsah/devdock/internal/app"
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/app"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 // The test binary doubles as the helper process: when helperEnv is set, it
 // behaves as the requested helper instead of running tests.
-const helperEnv = "DEVDOCK_SUPERVISOR_HELPER"
+const helperEnv = "LONDOK_SUPERVISOR_HELPER"
 
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(helperEnv); mode != "" {
@@ -97,10 +97,35 @@ func runHelper(mode string, args []string) {
 	case "fullscreen": // enable alternate screen and bracketed paste, redraw on resize
 		fmt.Print("\x1b[?1049h\x1b[?2004hscreen\r\n")
 		reportResizes("redraw")
+	case "screen": // draw without newlines, ask for the cursor position, show the reply, report resizes
+		old, _ := term.MakeRaw(os.Stdin.Fd())
+		fmt.Print("\x1b[2J\x1b[3;5Hdrawn\x1b[6n")
+		var reply []byte
+		b := make([]byte, 1)
+		for len(reply) < 16 {
+			if n, err := os.Stdin.Read(b); n == 0 || err != nil {
+				break
+			}
+			reply = append(reply, b[0])
+			if b[0] == 'R' {
+				break
+			}
+		}
+		term.Restore(os.Stdin.Fd(), old)
+		fmt.Printf("\x1b[?1h\x1b[?2004h\x1b[>1u\x1b[?1002h\x1b[?1006h\x1b[1;1Hreply=%s\x1b[5;1H", strings.Trim(string(reply), "\x1b[R"))
+		reportResizes("winch")
+	case "raw-sleep": // put the terminal in raw mode, like a full-screen program, and never read
+		term.MakeRaw(os.Stdin.Fd())
+		fmt.Print("raw\r\n")
+		sleepForever()
+	case "termenv": // report the terminal variables
+		fmt.Printf("TERM=%s COLORTERM=%s\n", os.Getenv("TERM"), os.Getenv("COLORTERM"))
+		sleepForever()
 	case "env":
 		wd, _ := os.Getwd()
 		fmt.Println("var=" + os.Getenv("DD_TEST_VAR"))
 		fmt.Println("dir=" + wd)
+		fmt.Println("pwd=" + os.Getenv("PWD"))
 	default:
 		fmt.Fprintln(os.Stderr, "unknown helper mode", mode)
 		os.Exit(2)

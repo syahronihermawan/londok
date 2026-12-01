@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/helloEmsah/devdock/internal/domain"
+	"github.com/syahronihermawan/londok/internal/domain"
 )
 
 const (
@@ -58,6 +59,11 @@ type TaskStore interface {
 	// SetDependency adds or removes "task depends on on" and appends events
 	// atomically; adding returns ErrDependencyCycle for a cycle.
 	SetDependency(ctx context.Context, task, on domain.TaskID, add bool, events ...domain.TaskEvent) error
+	// DeleteTask removes a task with its criteria, history, and its own
+	// dependencies, provided its stored version still equals version and it
+	// has no agent session, no worktree record, and no dependents; otherwise
+	// it returns ErrConflict (or ErrNotFound).
+	DeleteTask(ctx context.Context, id domain.TaskID, version int) error
 }
 
 // AgentSessionStore records agent sessions durably.
@@ -82,14 +88,14 @@ type TaskService struct {
 	store    TaskStore
 	projects projectList
 	// ws runs criterion processes and agents; nil disables both.
-	ws               *WorkspaceService
+	ws               Runtime
 	criterionTimeout time.Duration
 	now              func() time.Time
 	git              Git
 }
 
 // NewTaskService returns a service over store for the configured projects.
-func NewTaskService(store TaskStore, projects []domain.Project, ws *WorkspaceService, opts TaskOptions) *TaskService {
+func NewTaskService(store TaskStore, projects []domain.Project, ws Runtime, opts TaskOptions) *TaskService {
 	s := &TaskService{store: store, projects: projectList{list: projects}, ws: ws, criterionTimeout: opts.CriterionTimeout, now: opts.Now, git: opts.Git}
 	if s.criterionTimeout <= 0 {
 		s.criterionTimeout = DefaultCriterionTimeout
@@ -275,6 +281,62 @@ func (s *TaskService) SetState(ctx context.Context, id domain.TaskID, to domain.
 		}
 		return []domain.TaskEvent{ev}, nil
 	})
+}
+
+// TaskInUseError explains why a task cannot be deleted.
+type TaskInUseError struct {
+	Task    domain.TaskID
+	Reasons []string
+}
+
+func (e *TaskInUseError) Error() string {
+	return fmt.Sprintf("%s cannot be deleted: %s; cancel it instead", e.Task, strings.Join(e.Reasons, ", "))
+}
+
+// Delete removes a task created by mistake. Only a task that nothing refers
+// to can go: no agent ever worked on it, it never had a worktree, no task
+// depends on it, and it is not in progress. Anything else is a
+// *TaskInUseError; such tasks are cancelled instead, which keeps their
+// history.
+func (s *TaskService) Delete(ctx context.Context, id domain.TaskID) error {
+	t, err := s.store.Task(ctx, id)
+	if err != nil {
+		return err
+	}
+	var reasons []string
+	if t.State == domain.TaskInProgress {
+		reasons = append(reasons, "it is in progress")
+	}
+	sessions, err := s.store.AgentSessions(ctx, id)
+	if err != nil {
+		return err
+	}
+	if len(sessions) > 0 {
+		reasons = append(reasons, fmt.Sprintf("agents worked on it (%d sessions)", len(sessions)))
+	}
+	if _, err := s.store.Worktree(ctx, id); err == nil {
+		reasons = append(reasons, "it has a worktree record")
+	} else if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	deps, err := s.store.Dependencies(ctx)
+	if err != nil {
+		return err
+	}
+	var dependents []domain.TaskID
+	for task, on := range deps {
+		if slices.Contains(on, id) {
+			dependents = append(dependents, task)
+		}
+	}
+	if len(dependents) > 0 {
+		slices.Sort(dependents)
+		reasons = append(reasons, joinIDs(dependents)+" depend on it")
+	}
+	if len(reasons) > 0 {
+		return &TaskInUseError{Task: id, Reasons: reasons}
+	}
+	return s.store.DeleteTask(ctx, id, t.Version)
 }
 
 // Complete marks a task completed. Unless force is set, every criterion must
