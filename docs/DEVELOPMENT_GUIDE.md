@@ -72,7 +72,7 @@ go vet ./...
 gofmt -w .
 ```
 
-Do not add a linter dependency unless the project explicitly chooses and documents it.
+Do not add a linter dependency unless the project explicitly chooses and documents it. CI (`.github/workflows/ci.yml`, ADR-031) also runs `make staticcheck` and `make vulncheck`, which fetch staticcheck and govulncheck with `go run` rather than adding them to `go.mod`; run them locally the same way.
 
 ## 6. Testing
 

@@ -3,7 +3,7 @@ MODULE  := github.com/helloEmsah/devdock
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X $(MODULE)/internal/cli.version=$(VERSION)
 
-.PHONY: all build test race vet fmt fmt-check lint run clean
+.PHONY: all build test race vet fmt fmt-check lint staticcheck vulncheck run clean
 
 all: lint test build
 
@@ -26,8 +26,14 @@ fmt:
 fmt-check:
 	@out="$$(gofmt -l .)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
-# No third-party linter is used yet; see docs/DEVELOPMENT_GUIDE.md.
 lint: fmt-check vet
+
+# Run by CI (ADR-031) at their latest versions, without adding them to go.mod.
+staticcheck:
+	go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+
+vulncheck:
+	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 # Example: make run ARGS="doctor --config configs/config.example.yaml"
 run:

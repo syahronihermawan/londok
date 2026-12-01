@@ -443,6 +443,8 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - The multi-agent run pauses while the TUI is closed (M17b); its agents keep running.
 - Notifications need the TUI; nothing notifies while it is closed.
 
+**Amendment (2026-11-30): stopping a daemon of another version.** A handshake that finds another protocol version is reported as `daemon.MismatchError`, with the daemon's version; daemons of every version send their protocol when refusing. Such a daemon cannot be asked what runs, so `daemon stop` and `daemon restart` find its PID from the socket itself (`SO_PEERCRED`, checked to be the same user), ask for confirmation (or `--yes`) without the number of processes, and send it SIGTERM, which it handles as `daemon stop`: its processes are stopped first. Before this, a protocol change would have left `daemon restart`, the command its message names, refused like any other. Linux only, as the peer credentials are; elsewhere the message says to stop it with `kill`.
+
 ## ADR-027: Workbench (M18)
 
 **Status:** Accepted (2026-11-27). The design is in `docs/design/M18-workbench.md`.
@@ -534,4 +536,18 @@ This file records decisions that shape the initial product. Add a dated entry wh
 - The transcript format is Claude Code's own and undocumented; it was read as of 2.1.311. A transcript that cannot be read is listed by its ID.
 - Claude Code shortens directory names of very long working directories; those are not found.
 - opencode can list (`opencode session list --format json`) and continue (`--session`, `--fork`) sessions, but is not a `ConversationLister` yet: its plugin's events on resume are unverified.
+
+## ADR-031: Continuous integration
+
+**Status:** Accepted (2026-11-30).
+
+**Decisions:**
+- GitHub Actions (`.github/workflows/ci.yml`) on every push to `main` and `dev` and every pull request: `make lint` (gofmt and go vet) and `make race` (the tests with the race detector) in one job; `make staticcheck` and `make vulncheck` in another, so a finding there does not hide test results.
+- staticcheck and govulncheck run through `go run …@latest`: no dependency in `go.mod`, and the newest checks for the Go version in `go.mod`. Pinning them is a later choice if a release breaks the build.
+- The workflow reads the repository only (`permissions: contents: read`), and a newer push cancels a running check of the same branch.
+- Tests that need what the runner lacks (a real Claude Code or opencode, a PTY, git, make) skip themselves, as they do locally.
+
+**Limitations:**
+- Linux only; macOS is not tested (ROADMAP, Open items).
+- staticcheck had not been run on the code before; its first run may report findings to fix.
 

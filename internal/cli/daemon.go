@@ -209,10 +209,14 @@ func (a *program) stopDaemon(cmd *cobra.Command, yes bool) error {
 	}
 	out := cmd.OutOrStdout()
 	c, err := a.dialDaemon(path)
-	if errors.Is(err, daemon.ErrNoDaemon) {
+	var mismatch *daemon.MismatchError
+	switch {
+	case errors.Is(err, daemon.ErrNoDaemon):
 		fmt.Fprintf(out, "No DevDock daemon is running for %s.\n", path)
 		return nil
-	} else if err != nil {
+	case errors.As(err, &mismatch):
+		return a.stopOtherDaemon(cmd, path, mismatch, yes)
+	case err != nil:
 		return err
 	}
 	defer c.Close()
@@ -234,16 +238,58 @@ func (a *program) stopDaemon(cmd *cobra.Command, yes bool) error {
 	if err := c.StopDaemon(); err != nil {
 		return err
 	}
-	// The socket goes away first; the daemon exits once its processes are
-	// stopped.
+	if err := waitDaemonExit(in.PID); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "Stopped the DevDock daemon.")
+	return nil
+}
+
+// stopOtherDaemon stops a daemon that speaks another protocol version, so
+// cannot be asked what it runs: by SIGTERM, which it handles as daemon stop
+// (its processes are stopped first). Its PID comes from the socket.
+func (a *program) stopOtherDaemon(cmd *cobra.Command, path string, mismatch *daemon.MismatchError, yes bool) error {
+	sock, err := a.socketPath(path)
+	if err != nil {
+		return err
+	}
+	pid, err := daemon.PeerPID(sock)
+	if err != nil {
+		return fmt.Errorf("%v: %w", mismatch, err)
+	}
+	if !yes {
+		ok, err := confirmPrompt(cmd.ErrOrStderr(), fmt.Sprintf(
+			"The DevDock daemon (pid %d) is from another version (%s), so this one cannot see what it runs. Stop it and every process it runs?",
+			pid, mismatch.DaemonVersion))
+		switch {
+		case errors.Is(err, errNotInteractive):
+			return fmt.Errorf("the DevDock daemon (pid %d) is from another version (%s); pass --yes to stop it and every process it runs", pid, mismatch.DaemonVersion)
+		case err != nil:
+			return err
+		case !ok:
+			return errors.New("not stopped")
+		}
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		return fmt.Errorf("stop the DevDock daemon (pid %d): %w", pid, err)
+	}
+	if err := waitDaemonExit(pid); err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Stopped the DevDock daemon of another version (%s).\n", mismatch.DaemonVersion)
+	return nil
+}
+
+// waitDaemonExit waits for a stopping daemon to exit: the socket goes away
+// first, the process once its processes are stopped.
+func waitDaemonExit(pid int) error {
 	deadline := time.Now().Add(shutdownTimeout + 5*time.Second)
 	for {
-		if errors.Is(syscall.Kill(in.PID, 0), syscall.ESRCH) {
-			fmt.Fprintln(out, "Stopped the DevDock daemon.")
+		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the DevDock daemon (pid %d) did not stop", in.PID)
+			return fmt.Errorf("the DevDock daemon (pid %d) did not stop", pid)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

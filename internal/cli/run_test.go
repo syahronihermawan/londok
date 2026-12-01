@@ -34,6 +34,8 @@ func TestMain(m *testing.M) {
 		os.Exit(runTests(m))
 	case "tty":
 		runTTYHelper()
+	case "olddaemon":
+		runOldDaemon()
 	case "serve":
 		fmt.Println("ready")
 		for {

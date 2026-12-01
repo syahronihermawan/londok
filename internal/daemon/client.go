@@ -21,6 +21,19 @@ var ErrNoDaemon = errors.New("no DevDock daemon is running")
 // ErrLost is returned by calls after the connection to the daemon ended.
 var ErrLost = errors.New("lost the connection to the DevDock daemon")
 
+// MismatchError is returned when the daemon speaks another protocol version:
+// it cannot be asked anything, but it can be stopped by its PID (see
+// PeerPID). Daemons of every version report their protocol when refusing.
+type MismatchError struct {
+	DaemonVersion  string
+	DaemonProtocol int
+}
+
+func (e *MismatchError) Error() string {
+	return fmt.Sprintf("the DevDock daemon (%s, protocol %d) does not match this devdock (protocol %d); run 'devdock daemon restart'",
+		e.DaemonVersion, e.DaemonProtocol, ProtocolVersion)
+}
+
 // callTimeout bounds calls that take no context, such as listing processes,
 // so a stuck daemon cannot freeze a client.
 const callTimeout = 10 * time.Second
@@ -74,6 +87,10 @@ func open(path, version string, h hello) (net.Conn, *bufio.Reader, welcome, erro
 		return nil, nil, welcome{}, fmt.Errorf("connect to the DevDock daemon: %w", err)
 	}
 	conn.SetDeadline(time.Time{})
+	if w.Protocol != ProtocolVersion {
+		conn.Close()
+		return nil, nil, welcome{}, &MismatchError{DaemonVersion: w.Version, DaemonProtocol: w.Protocol}
+	}
 	if w.Error != nil {
 		conn.Close()
 		return nil, nil, welcome{}, fromWire(w.Error)

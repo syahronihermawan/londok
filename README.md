@@ -1,5 +1,7 @@
 # DevDock
 
+[![CI](https://github.com/helloEmsah/devdock/actions/workflows/ci.yml/badge.svg)](https://github.com/helloEmsah/devdock/actions/workflows/ci.yml)
+
 **A terminal-native AI coding workspace and orchestration tool.**
 
 DevDock is a local-first Go application for managing development projects, workspaces, local processes, and coding agents from one CLI/TUI.

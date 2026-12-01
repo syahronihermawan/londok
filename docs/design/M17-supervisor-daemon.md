@@ -91,7 +91,7 @@ Each phase ends with a review.
 | Risk | Mitigation |
 |---|---|
 | A large change to wiring in `internal/cli` | `app.Runtime` first, with no behavior change, as its own step with the existing tests passing |
-| Client and daemon of different builds | handshake refuses protocol mismatches; `daemon status` shows both versions |
+| Client and daemon of different builds | handshake refuses protocol mismatches; `daemon status` shows both versions; `daemon stop`/`restart` stop a daemon of another protocol by its PID from the socket (ADR-026's amendment) |
 | Slow or stuck daemon freezes the TUI | every call has a timeout; the TUI shows "daemon not responding" and keeps drawing |
 | Socket hijacking by another user | 0700 directory, 0600 socket, peer UID check |
 | Lost processes after a crash | run registry with start-time check; orphans reported, never silently killed |
