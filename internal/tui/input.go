@@ -172,23 +172,80 @@ func encodePaste(text string, modes app.TerminalInputModes) []byte {
 	return []byte("\x1b[200~" + text + "\x1b[201~")
 }
 
-// encodeWheel returns what a terminal sends to a program that asked for
-// mouse events when the wheel turns over cell x, y (from 0), or nil if the
-// program did not ask or the cell cannot be encoded. Without SGR, the
+// Mouse buttons as xterm reports them.
+const (
+	mouseLeft      = 0
+	mouseMiddle    = 1
+	mouseRight     = 2
+	mouseWheelUp   = 64
+	mouseWheelDown = 65
+)
+
+// mouseButton is the xterm code of a button, or false for one a terminal
+// does not report.
+func mouseButton(b tea.MouseButton) (int, bool) {
+	switch b {
+	case tea.MouseLeft:
+		return mouseLeft, true
+	case tea.MouseMiddle:
+		return mouseMiddle, true
+	case tea.MouseRight:
+		return mouseRight, true
+	}
+	return 0, false
+}
+
+// mouseEvent is a mouse event to send to a program: a button pressed,
+// released, or held while the mouse moves (motion), at cell x, y from 0.
+type mouseEvent struct {
+	button          int
+	release, motion bool
+	mod             tea.KeyMod
+	x, y            int
+}
+
+// encodeMouse returns what a terminal sends to a program that asked for
+// mouse events, or nil if the program did not ask or the cell cannot be
+// encoded. Without SGR, a release does not say which button, and the
 // original encoding only reaches 223 columns and rows.
-func encodeWheel(up bool, x, y int, modes app.TerminalInputModes) []byte {
-	if !modes.Mouse || x < 0 || y < 0 {
+func encodeMouse(ev mouseEvent, modes app.TerminalInputModes) []byte {
+	if !modes.Mouse || ev.x < 0 || ev.y < 0 || (ev.motion && !modes.MouseDrag) {
 		return nil
 	}
-	button := 65
-	if up {
-		button = 64
+	code := ev.button
+	if ev.release && !modes.MouseSGR {
+		code = 3
+	}
+	if ev.motion {
+		code += 32
+	}
+	if ev.mod.Contains(tea.ModShift) {
+		code += 4
+	}
+	if ev.mod.Contains(tea.ModAlt) {
+		code += 8
+	}
+	if ev.mod.Contains(tea.ModCtrl) {
+		code += 16
 	}
 	if modes.MouseSGR {
-		return fmt.Appendf(nil, "\x1b[<%d;%d;%dM", button, x+1, y+1)
+		final := 'M'
+		if ev.release {
+			final = 'm'
+		}
+		return fmt.Appendf(nil, "\x1b[<%d;%d;%d%c", code, ev.x+1, ev.y+1, final)
 	}
-	if x+1+32 > 255 || y+1+32 > 255 {
+	if ev.x+1+32 > 255 || ev.y+1+32 > 255 {
 		return nil
 	}
-	return []byte{0x1b, '[', 'M', byte(32 + button), byte(32 + x + 1), byte(32 + y + 1)}
+	return []byte{0x1b, '[', 'M', byte(32 + code), byte(32 + ev.x + 1), byte(32 + ev.y + 1)}
+}
+
+// encodeWheel is encodeMouse for the wheel turning over cell x, y.
+func encodeWheel(up bool, x, y int, modes app.TerminalInputModes) []byte {
+	button := mouseWheelDown
+	if up {
+		button = mouseWheelUp
+	}
+	return encodeMouse(mouseEvent{button: button, x: x, y: y}, modes)
 }

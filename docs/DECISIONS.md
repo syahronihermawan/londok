@@ -401,8 +401,10 @@ This file records decisions that shape the initial product. Add a dated entry wh
 
 **Limitations:**
 - Kitty keyboard flags other than "disambiguate" (such as reporting all keys as escape codes) are not supported; keys they would change are sent as without them.
-- Clicks and drags are not sent to the program, only the wheel. (A program without mouse events, such as a shell, scrolls back through its scrollback since ADR-025.)
+- Clicks and drags are not sent to the program, only the wheel. (A program without mouse events, such as a shell, scrolls back through its scrollback since ADR-025.) Changed by the amendment below.
 - Keys that the user's terminal does not report distinctly to Londok (for example Shift+Enter in a terminal without the kitty protocol) cannot be sent; Alt+Enter also gives a newline in Claude Code.
+
+**Amendment (2026-12-08): clicks and drags.** Claude Code's jump-to-bottom arrow and Neovim (`mouse=nvi`) could not be clicked: only the wheel reached them. Now a left, middle, or right click in the focused cell goes to a program that asked for mouse events (modes 1000, 1002, 1003; SGR 1006 or the original encoding), with Shift, Alt, and Ctrl, and starts typing into it. Its release, and motion while it is held if the program asked for that (1002 or 1003, `TerminalInputModes.MouseDrag`), follow it there, held inside the cell, even past its edge. A click on another cell only focuses it; one on the cell's border (its Output and Info tabs), or while the cell shows scrollback, the log, a filter, or Info, is the TUI's as before, since its cells are not the program's. Motion without a button (hover, 1003 alone) is not sent: the TUI would have to ask for every mouse move. Shift+drag still selects text in the user's terminal.
 
 ## ADR-025: Scrollback, one-line prompts, and a startup fix (M16)
 

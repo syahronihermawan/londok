@@ -169,6 +169,10 @@ func (t *ModeTracker) BracketedPaste() bool { return t.set[2004] }
 // drag, or all motion).
 func (t *ModeTracker) MouseTracking() bool { return t.set[1000] || t.set[1002] || t.set[1003] }
 
+// MouseDrag reports whether the program asked for motion events while a
+// button is held (button-event or any-event tracking).
+func (t *ModeTracker) MouseDrag() bool { return t.set[1002] || t.set[1003] }
+
 // MouseSGR reports whether the program asked for mouse events in the SGR
 // encoding, rather than the original one limited to 223 columns and rows.
 func (t *ModeTracker) MouseSGR() bool { return t.set[1006] }

@@ -98,3 +98,30 @@ func TestEncodeWheel(t *testing.T) {
 		}
 	}
 }
+
+func TestEncodeMouse(t *testing.T) {
+	sgr := app.TerminalInputModes{Mouse: true, MouseSGR: true}
+	drag := app.TerminalInputModes{Mouse: true, MouseSGR: true, MouseDrag: true}
+	legacy := app.TerminalInputModes{Mouse: true, MouseDrag: true}
+	for _, c := range []struct {
+		name  string
+		ev    mouseEvent
+		modes app.TerminalInputModes
+		want  string
+	}{
+		{"sgr press", mouseEvent{button: mouseLeft}, sgr, "\x1b[<0;1;1M"},
+		{"sgr release keeps the button", mouseEvent{button: mouseRight, release: true, x: 2, y: 1}, sgr, "\x1b[<2;3;2m"},
+		{"motion not asked for", mouseEvent{button: mouseLeft, motion: true}, sgr, ""},
+		{"sgr drag", mouseEvent{button: mouseLeft, motion: true, x: 9, y: 4}, drag, "\x1b[<32;10;5M"},
+		{"modifiers", mouseEvent{button: mouseMiddle, mod: tea.ModCtrl | tea.ModShift}, sgr, "\x1b[<21;1;1M"},
+		{"legacy press", mouseEvent{button: mouseLeft, x: 1, y: 1}, legacy, "\x1b[M \"\""},
+		{"legacy release is button 3", mouseEvent{button: mouseLeft, release: true}, legacy, "\x1b[M#!!"},
+		{"legacy drag", mouseEvent{button: mouseLeft, motion: true}, legacy, "\x1b[M@!!"},
+		{"legacy too far", mouseEvent{button: mouseLeft, x: 223}, legacy, ""},
+		{"no mouse", mouseEvent{button: mouseLeft}, app.TerminalInputModes{MouseSGR: true}, ""},
+	} {
+		if got := string(encodeMouse(c.ev, c.modes)); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}

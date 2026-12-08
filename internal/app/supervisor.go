@@ -97,8 +97,9 @@ type TerminalInputModes struct {
 	// KittyFlags are the kitty keyboard protocol flags in effect.
 	KittyFlags int
 	// Mouse is set when the program asked for mouse events; MouseSGR when
-	// in the SGR encoding.
-	Mouse, MouseSGR bool
+	// in the SGR encoding; MouseDrag when it also wants motion while a
+	// button is held.
+	Mouse, MouseSGR, MouseDrag bool
 }
 
 // Supervisor owns OS processes. Everything crossing this boundary is plain

@@ -31,6 +31,9 @@ func (m *model) handleMouse(msg tea.Msg) tea.Cmd {
 		}
 		return nil
 	}
+	if cmd, ok := m.mouseToScreen(msg); ok {
+		return cmd
+	}
 	if wheel, ok := msg.(tea.MouseWheelMsg); ok && m.view == viewWorkspaces {
 		// The wheel acts on the cell under the pointer.
 		if i, _, inCell := m.cellAt(wheel.X, wheel.Y); inCell && i != m.bench().focus {
@@ -244,6 +247,87 @@ func (m *model) clickWorkspaces(x, y int) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// mouseDown is a button pressed on a program's screen.
+type mouseDown struct {
+	id     domain.ProcessID
+	button int
+}
+
+// mouseToScreen passes a click in the focused cell on to the program shown
+// there, if it asked for mouse events, and types into it: Neovim moves its
+// cursor, Claude Code jumps to the bottom. The release, and motion while
+// the button is held (if the program asked for it), follow the press there,
+// held inside the cell. A click on another cell only focuses it, and one on
+// the cell's border, or while it shows something other than the live screen
+// (scrollback, the log, a filter, Info), is the TUI's as before.
+func (m *model) mouseToScreen(msg tea.Msg) (tea.Cmd, bool) {
+	switch msg := msg.(type) {
+	case tea.MouseClickMsg:
+		return m.pressOnScreen(msg.Mouse())
+	case tea.MouseReleaseMsg:
+		return m.followOnScreen(msg.Mouse(), true)
+	case tea.MouseMotionMsg:
+		return m.followOnScreen(msg.Mouse(), false)
+	}
+	return nil, false
+}
+
+func (m *model) pressOnScreen(ms tea.Mouse) (tea.Cmd, bool) {
+	m.mouseDown = nil
+	button, ok := mouseButton(ms.Button)
+	if !ok || m.view != viewWorkspaces {
+		return nil, false
+	}
+	i, r, inCell := m.cellAt(ms.X, ms.Y)
+	b := m.bench()
+	c := &b.cells[i]
+	if !inCell || i != b.focus || (!m.zoom && ms.Y == r.y) ||
+		c.showInfo || c.out.filter != "" || c.logScroll > 0 || c.screenScroll > 0 {
+		return nil, false
+	}
+	st, ok := m.screenProcessOf(i)
+	if !ok || st.State != domain.StateRunning || c.screen == nil || c.screenID != st.ID || !c.screen.Input.Mouse {
+		return nil, false
+	}
+	x, y, ok := m.screenCell(ms.X, ms.Y)
+	if !ok {
+		return nil, false
+	}
+	if m.typing != st.ID && !m.startTyping() {
+		return nil, false
+	}
+	data := encodeMouse(mouseEvent{button: button, mod: ms.Mod, x: x, y: y}, c.screen.Input)
+	if data == nil || m.svc.WriteTerminal(st.ID, data) != nil {
+		return nil, true
+	}
+	m.mouseDown = &mouseDown{id: st.ID, button: button}
+	return tea.Tick(typedRefresh, func(time.Time) tea.Msg { return typeRefreshMsg{} }), true
+}
+
+// followOnScreen passes a release or a motion on to the program the press
+// went to, at the nearest cell of its screen.
+func (m *model) followOnScreen(ms tea.Mouse, release bool) (tea.Cmd, bool) {
+	down := m.mouseDown
+	if down == nil {
+		return nil, true // nothing of the TUI's acts on these
+	}
+	if release {
+		m.mouseDown = nil
+	}
+	c := m.cell()
+	if c.screen == nil || c.screenID != down.id {
+		m.mouseDown = nil
+		return nil, true
+	}
+	r := m.inside(m.focusedRect())
+	x, y := clamp(ms.X-r.x, 0, r.w-1), clamp(ms.Y-r.y, 0, r.h-1)
+	data := encodeMouse(mouseEvent{button: down.button, release: release, motion: !release, mod: ms.Mod, x: x, y: y}, c.screen.Input)
+	if data == nil || m.svc.WriteTerminal(down.id, data) != nil {
+		return nil, true
+	}
+	return tea.Tick(typedRefresh, func(time.Time) tea.Msg { return typeRefreshMsg{} }), true
 }
 
 // wheelToScreen sends the wheel to the process whose screen is under the

@@ -141,3 +141,21 @@ func TestDetachScanner(t *testing.T) {
 		})
 	}
 }
+
+// Button tracking alone asks for clicks; button-event or any-event tracking
+// also for drags, as Neovim's mouse=a does.
+func TestModeTrackerMouse(t *testing.T) {
+	m := NewModeTracker()
+	m.Feed([]byte("\x1b[?1000h\x1b[?1006h"))
+	if !m.MouseTracking() || !m.MouseSGR() || m.MouseDrag() {
+		t.Errorf("1000: tracking %v sgr %v drag %v", m.MouseTracking(), m.MouseSGR(), m.MouseDrag())
+	}
+	m.Feed([]byte("\x1b[?1002h"))
+	if !m.MouseDrag() {
+		t.Error("1002 does not report drags")
+	}
+	m.Feed([]byte("\x1b[?1002l\x1b[?1000l"))
+	if m.MouseTracking() || m.MouseDrag() {
+		t.Error("still tracking after reset")
+	}
+}

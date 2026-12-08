@@ -120,7 +120,7 @@ func TestScreen(t *testing.T) {
 	if scr.CursorX != 0 || scr.CursorY != 4 || !scr.CursorVisible {
 		t.Errorf("cursor at %d,%d visible=%v; want 0,4 visible", scr.CursorX, scr.CursorY, scr.CursorVisible)
 	}
-	if want := (app.TerminalInputModes{CursorKeys: true, BracketedPaste: true, KittyFlags: 1, Mouse: true, MouseSGR: true}); scr.Input != want {
+	if want := (app.TerminalInputModes{CursorKeys: true, BracketedPaste: true, KittyFlags: 1, Mouse: true, MouseSGR: true, MouseDrag: true}); scr.Input != want {
 		t.Errorf("input modes = %+v, want %+v", scr.Input, want)
 	}
 

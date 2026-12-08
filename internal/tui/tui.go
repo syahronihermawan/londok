@@ -279,6 +279,9 @@ type model struct {
 	// typeArmed marks a single Ctrl-] press, the armSeq-th.
 	typing    domain.ProcessID
 	typeArmed bool
+	// mouseDown is the button pressed on a program's screen and passed on
+	// to it, whose release and motion follow it there; nil otherwise.
+	mouseDown *mouseDown
 	armSeq    int
 
 	width, height int
@@ -795,7 +798,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 
-	case tea.MouseClickMsg, tea.MouseWheelMsg:
+	case tea.MouseClickMsg, tea.MouseReleaseMsg, tea.MouseMotionMsg, tea.MouseWheelMsg:
 		return m, m.handleMouse(msg)
 	}
 	return m, nil

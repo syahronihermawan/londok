@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -179,5 +180,72 @@ func TestWheelToScreen(t *testing.T) {
 	wheel(g.leftW+5, 5, tea.MouseWheelUp)
 	if len(svc.written) != n {
 		t.Errorf("sent a wheel the program did not ask for: %s", svc.writes())
+	}
+}
+
+// A click on a program that asked for mouse events reaches it, and types
+// into it; the release and drags follow it, held inside the cell.
+func TestClickToScreen(t *testing.T) {
+	m, svc, id := typingModel(t)
+	m.stopTyping()
+	svc.screen.Input.Mouse, svc.screen.Input.MouseSGR, svc.screen.Input.MouseDrag = true, true, true
+	m.refreshScreen()
+	g, r := m.geometry(), m.inside(m.focusedRect())
+	click := func(x, y int) { m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft}) }
+	release := func(x, y int) { m.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft}) }
+	move := func(x, y int) { m.Update(tea.MouseMotionMsg{X: x, Y: y, Button: tea.MouseLeft}) }
+
+	click(r.x+4, r.y+3)
+	move(r.x+6, r.y+3)
+	move(r.x+r.w+5, r.y+3) // past the cell's right edge
+	release(r.x+6, r.y+3)
+	release(r.x+6, r.y+3) // no press to follow
+	want := fmt.Sprintf(`%[1]s "\x1b[<0;5;4M"; %[1]s "\x1b[<32;7;4M"; %[1]s "\x1b[<32;%[2]d;4M"; %[1]s "\x1b[<0;7;4m"`, id, r.w)
+	if got := svc.writes(); got != want || m.typing != id {
+		t.Errorf("typing %q, written = %s\nwant      %s", m.typing, got, want)
+	}
+
+	// The cell's top border is the TUI's: its tabs.
+	n := len(svc.written)
+	click(g.leftW+10, r.y-1)
+	// So is a screen scrolled back: its cells are not the program's.
+	m.cell().screenScroll = 3
+	click(r.x+4, r.y+3)
+	m.cell().screenScroll = 0
+	// And a program that did not ask for mouse events gets nothing, but is
+	// typed into as before.
+	svc.screen.Input.Mouse = false
+	m.refreshScreen()
+	m.stopTyping()
+	click(r.x+4, r.y+3)
+	if len(svc.written) != n || m.typing != id {
+		t.Errorf("typing %q, sent %s", m.typing, svc.writes())
+	}
+
+	// Zoomed, the screen starts at the top left corner.
+	svc.screen.Input.Mouse = true
+	m.stopTyping()
+	press(m, char('z'))
+	m.refreshScreen()
+	click(4, 3)
+	release(4, 3)
+	if got := strings.Join(svc.written[n:], "; "); got != fmt.Sprintf(`%[1]s "\x1b[<0;5;4M"; %[1]s "\x1b[<0;5;4m"`, id) {
+		t.Errorf("zoomed: %s", got)
+	}
+}
+
+// A click on another cell only focuses it.
+func TestClickOtherCellOnlyFocuses(t *testing.T) {
+	m, svc, _ := typingModel(t)
+	m.stopTyping()
+	svc.screen.Input.Mouse, svc.screen.Input.MouseSGR = true, true
+	m.refreshScreen()
+	m.cycleLayout() // side by side: the shell, and an empty cell
+	rects := m.cellRects()
+	other := rects[1-m.bench().focus]
+	before := m.bench().focus
+	m.Update(tea.MouseClickMsg{X: other.x + 3, Y: other.y + 3, Button: tea.MouseLeft})
+	if m.bench().focus == before || len(svc.written) != 0 {
+		t.Errorf("focus %d (was %d), written %s", m.bench().focus, before, svc.writes())
 	}
 }

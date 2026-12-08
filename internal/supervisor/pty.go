@@ -257,7 +257,7 @@ func (s *Supervisor) Screen(id domain.ProcessID, scroll int) (app.TerminalScreen
 	t.screenMu.Unlock()
 	t.mu.Lock()
 	scr.Input = app.TerminalInputModes{CursorKeys: t.modes.CursorKeys(), BracketedPaste: t.modes.BracketedPaste(), KittyFlags: t.modes.KittyFlags(),
-		Mouse: t.modes.MouseTracking(), MouseSGR: t.modes.MouseSGR()}
+		Mouse: t.modes.MouseTracking(), MouseSGR: t.modes.MouseSGR(), MouseDrag: t.modes.MouseDrag()}
 	t.mu.Unlock()
 	return scr, nil
 }
